@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getKubernetesClusters, type KubernetesCluster } from '../api/kubernetes';
 import {
   getKubernetesOverview, getKubernetesResource, getKubernetesResources,
-  refreshKubernetesOverview, type KubernetesOverview,
+  refreshKubernetesOverview, type KubernetesOverview, type KubernetesResourceDetail, type KubernetesResourceList,
 } from '../api/kubernetesOverview';
 import { KubernetesOverviewPage } from './KubernetesOverviewPage';
 
@@ -24,6 +24,7 @@ const cluster = {
 const completeResource = { state: 'complete', observed_count: 2, total: 2, error_code: null } as const;
 const overview: KubernetesOverview = {
   cluster_id: cluster.id, collection_state: 'complete', freshness: 'fresh', run_id: 'run-one',
+  snapshot_run_id: 'run-one',
   observed_at: '2026-11-17T01:00:00Z', last_success_at: '2026-11-17T01:00:00Z',
   counts: { nodes: 2, nodes_ready: 1, nodes_not_ready: 1, namespaces: 4, pods: 12, pods_abnormal: 2,
     deployments: 3, statefulsets: 1, daemonsets: 2, services: 7, warning_events: 1 },
@@ -37,6 +38,19 @@ const overview: KubernetesOverview = {
     source: 'metrics.k8s.io', error_code: null },
   warnings: [{ reason: 'BackOff', target: 'Pod/api-123', namespace: 'production', count: 3, last_seen: '2026-11-17T01:00:00Z' }],
   errors: [],
+};
+const item = {
+  kind: 'Node', uid: 'node-one', name: 'node-a', namespace: null,
+  ready: true, kubelet_version: 'v1.31.2',
+};
+const resourceList: KubernetesResourceList = {
+  cluster_id: cluster.id, kind: 'nodes', run_id: 'run-one', state: 'complete',
+  observed_at: overview.observed_at, resource_state: 'complete', resource_total: 1,
+  partial: false, browse_complete: true, available_count: 1, total: 1, items: [item],
+};
+const resourceDetail: KubernetesResourceDetail = {
+  cluster_id: cluster.id, kind: 'nodes', run_id: 'run-one',
+  state: 'complete', observed_at: overview.observed_at, item,
 };
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -55,20 +69,8 @@ beforeEach(() => {
   vi.mocked(refreshKubernetesOverview).mockResolvedValue({
     cluster_id: cluster.id, run_id: 'run-two', state: 'queued', merged: false,
   });
-  vi.mocked(getKubernetesResources).mockResolvedValue({
-    cluster_id: cluster.id, kind: 'nodes', run_id: 'run-one', state: 'complete',
-    partial: false, total: 1, items: [{
-      kind: 'Node', uid: 'node-one', name: 'node-a', namespace: null,
-      ready: true, kubelet_version: 'v1.31.2',
-    }],
-  });
-  vi.mocked(getKubernetesResource).mockResolvedValue({
-    cluster_id: cluster.id, kind: 'nodes', run_id: 'run-one', state: 'complete',
-    item: {
-      kind: 'Node', uid: 'node-one', name: 'node-a', namespace: null,
-      ready: true, kubelet_version: 'v1.31.2',
-    },
-  });
+  vi.mocked(getKubernetesResources).mockResolvedValue(resourceList);
+  vi.mocked(getKubernetesResource).mockResolvedValue(resourceDetail);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -114,7 +116,7 @@ describe('KubernetesOverviewPage', () => {
     show();
     expect(await screen.findByText('数据已过期')).toBeInTheDocument();
     expect(screen.getAllByText('部分成功').length).toBeGreaterThan(0);
-    expect(screen.getByText('已观测 5 条')).toBeInTheDocument();
+    expect(screen.getByText('已观测 5 条 · 总数未知')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
     expect(screen.queryByText('unsafe-private-response')).not.toBeInTheDocument();
   });
@@ -188,28 +190,104 @@ describe('KubernetesOverviewPage', () => {
     fireEvent.click(screen.getByText('只读查看'));
     expect(await screen.findByText('node-a')).toBeInTheDocument();
     expect(getKubernetesResources).toHaveBeenCalledWith(
-      cluster.id, 'nodes', { search: '', namespace: '', status: '' }, expect.any(AbortSignal),
+      cluster.id, 'nodes', { search: '', namespace: '', status: '', offset: 0, limit: 50, snapshot_run_id: 'run-one' },
+      expect.any(AbortSignal),
     );
     fireEvent.click(screen.getByRole('button', { name: '查看' }));
     expect(await screen.findByText('Node详情')).toBeInTheDocument();
     expect(getKubernetesResource).toHaveBeenCalledWith(
-      cluster.id, 'nodes', 'node-one', expect.any(AbortSignal),
+      cluster.id, 'nodes', 'node-one', 'run-one', expect.any(AbortSignal),
     );
     expect(screen.getAllByText('v1.31.2').length).toBeGreaterThanOrEqual(2);
   });
 
   it('shows partial resource snapshots without presenting a fake total', async () => {
     vi.mocked(getKubernetesResources).mockResolvedValue({
-      cluster_id: cluster.id, kind: 'pods', run_id: 'run-one', state: 'partial',
-      partial: true, total: null, items: [{
-        kind: 'Pod', uid: 'pod-one', name: 'web', namespace: 'default', phase: 'Running',
-      }],
+      ...resourceList, state: 'partial', resource_state: 'partial', resource_total: null,
+      partial: true, browse_complete: false, total: null,
     });
     show();
     await screen.findByText('12.5%');
     fireEvent.click(screen.getByText('只读查看'));
-    expect(await screen.findByText('当前清单为部分采集结果，数量未知，不能据此判断集群没有其他资源。')).toBeInTheDocument();
+    expect(await screen.findByText('部分采集 · 总数未知')).toBeInTheDocument();
+    expect(screen.getByText('可浏览 1 条')).toBeInTheDocument();
     expect(screen.queryByText('共 0 条')).not.toBeInTheDocument();
+  });
+
+  it('shows a complete Node inventory when metrics fail and a newer attempt is queued', async () => {
+    vi.mocked(getKubernetesOverview).mockResolvedValue({
+      ...overview, run_id: 'queued-attempt', collection_state: 'queued',
+      counts: { ...overview.counts, nodes: 1 },
+      resources: { ...overview.resources, nodes: { ...completeResource, observed_count: 1, total: 1 } },
+      metrics: { ...overview.metrics, state: 'unavailable', cpu_percent: null, memory_percent: null },
+    });
+    vi.mocked(getKubernetesResources).mockResolvedValue({ ...resourceList, state: 'partial' });
+    show();
+    expect(await screen.findByText('指标不可用')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('k8s-count-nodes')).toHaveTextContent('1'));
+    expect(screen.getByTestId('k8s-count-nodes').parentElement).toHaveTextContent('完整清单');
+    fireEvent.click(screen.getByText('只读查看'));
+    expect(await screen.findByText('完整清单 · 节点 1 个')).toBeInTheDocument();
+    expect(screen.queryByText('部分采集 · 总数未知')).not.toBeInTheDocument();
+    expect(getKubernetesResources).toHaveBeenCalledWith(
+      cluster.id, 'nodes', expect.objectContaining({ snapshot_run_id: 'run-one' }), expect.any(AbortSignal),
+    );
+  });
+
+  it('keeps a known total distinct from a truncated browser and pins each page', async () => {
+    vi.mocked(getKubernetesResources).mockResolvedValue({
+      ...resourceList, resource_total: 1200, partial: true, browse_complete: false,
+      available_count: 75, total: null,
+    });
+    show();
+    await screen.findByText('12.5%');
+    fireEvent.click(screen.getByText('只读查看'));
+    expect(await screen.findByText('完整清单 · 节点 1200 个')).toBeInTheDocument();
+    expect(screen.getByText('清单仅展示部分资源')).toBeInTheDocument();
+    expect(screen.getByText('可浏览 75 条')).toBeInTheDocument();
+    const page = document.querySelector('.ant-pagination-item-2 button, .ant-pagination-item-2 a');
+    if (!page) throw new Error('Expected a second page of available resources');
+    fireEvent.click(page);
+    await waitFor(() => expect(getKubernetesResources).toHaveBeenLastCalledWith(
+      cluster.id, 'nodes', expect.objectContaining({ offset: 50, snapshot_run_id: 'run-one' }), expect.any(AbortSignal),
+    ));
+  });
+
+  it('updates an open detail with its list and clears it when the cluster changes', async () => {
+    const second = { ...cluster, id: 'cluster-two', name: '研发集群' };
+    const pendingOldDetail = deferred<KubernetesResourceDetail>();
+    vi.mocked(getKubernetesClusters).mockResolvedValue({ total: 2, items: [cluster, second] });
+    vi.mocked(getKubernetesOverview).mockResolvedValueOnce(overview).mockResolvedValueOnce({
+      ...overview, run_id: 'run-two', snapshot_run_id: 'run-two',
+    }).mockResolvedValueOnce({ ...overview, cluster_id: second.id, snapshot_run_id: 'second-run' });
+    vi.mocked(getKubernetesResources).mockImplementation(async (id, kind, params) => ({
+      ...resourceList, cluster_id: id, kind, run_id: params?.snapshot_run_id ?? null,
+      items: [{ ...item, name: id === second.id ? 'node-b' : 'node-a' }],
+    }));
+    vi.mocked(getKubernetesResource).mockImplementation((_, __, ___, run) =>
+      run === 'run-one' ? pendingOldDetail.promise : Promise.resolve({
+        ...resourceDetail, run_id: run, item: { ...item, kubelet_version: 'v1.32.0' },
+      }));
+    show();
+    await screen.findByText('12.5%');
+    fireEvent.click(screen.getByText('只读查看'));
+    expect(await screen.findByText('node-a')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '采集最新数据' }));
+    expect(await within(screen.getByRole('dialog')).findByText('v1.32.0')).toBeInTheDocument();
+    expect(getKubernetesResources).toHaveBeenLastCalledWith(
+      cluster.id, 'nodes', expect.objectContaining({ snapshot_run_id: 'run-two' }), expect.any(AbortSignal),
+    );
+    await act(async () => pendingOldDetail.resolve(resourceDetail));
+    expect(within(screen.getByRole('dialog')).queryByText('v1.31.2')).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: '选择 Kubernetes 集群' }));
+    fireEvent.click(await screen.findByText('研发集群', { selector: '.ant-select-item-option-content' }));
+    expect(await screen.findByText('node-b')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(getKubernetesResources).toHaveBeenLastCalledWith(
+      second.id, 'nodes', expect.objectContaining({ snapshot_run_id: 'second-run' }), expect.any(AbortSignal),
+    );
   });
 
 });

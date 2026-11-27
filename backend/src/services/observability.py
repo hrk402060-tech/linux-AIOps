@@ -50,7 +50,7 @@ def get_services(
                 now, freshness_threshold,
             )
     evidence = get_probe_evidence(
-        session, grouped, now, freshness_threshold, visible_asset_ids is not None,
+        session, grouped, now, freshness_threshold, visible_asset_ids,
     )
     services = [
         apply_health(_finalize(row), evidence[key], visible_asset_ids is not None)

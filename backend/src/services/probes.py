@@ -1,8 +1,9 @@
 import logging
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,8 @@ from src.models.asset import Asset, AssetLifecycleStatus
 from src.models.cmdb import CmdbApplication, CmdbBusiness, CmdbChangeAudit, CmdbLifecycle, CmdbService, CmdbServiceApi, CmdbServiceAsset, ServiceAssetStatus
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.schemas.probes import ProbeCreate
+from src.services.observability import DEFAULT_MONITORING_INTERVAL_SECONDS, freshness_threshold_seconds
+from src.services.observability_evidence import evaluate_probe_evidence, get_latest_probe_runs
 from src.services.probe_access import require_context, scope_context
 from src.services.probe_http import check_http, validate_url
 
@@ -52,27 +55,27 @@ def serialize_run(run: HttpProbeRun) -> dict[str, object]:
     return {column.name: getattr(run, column.name) for column in run.__table__.columns}
 
 
-def _latest_run(
-    session: Session, probe_id: str, visible_asset_ids: set[str] | None,
-) -> HttpProbeRun | None:
-    statement = scope_context(
-        select(HttpProbeRun).where(HttpProbeRun.probe_id == probe_id),
-        HttpProbeRun, visible_asset_ids,
+def _probe_payload(
+    probe: HttpProbe, latest: HttpProbeRun | None, service: CmdbService | None, asset: Asset | None,
+) -> dict[str, object]:
+    result = {column.name: getattr(probe, column.name) for column in probe.__table__.columns}
+    result.update(
+        service_name=service.name if service else probe.service_id,
+        asset_name=asset.name if asset else probe.asset_id,
+        asset_host=asset.host if asset else "",
+        latest_run=serialize_run(latest) if latest else None,
     )
-    return session.scalar(statement.order_by(
-        HttpProbeRun.checked_at.desc(), HttpProbeRun.id.desc()
-    ).limit(1))
+    return result
 
 
 def serialize_probe(
     session: Session, probe: HttpProbe, visible_asset_ids: set[str] | None = None,
 ) -> dict[str, object]:
-    result = {column.name: getattr(probe, column.name) for column in probe.__table__.columns}
-    latest = _latest_run(session, probe.id, visible_asset_ids)
-    service = session.get(CmdbService, probe.service_id)
-    asset = session.get(Asset, probe.asset_id)
-    result.update(service_name=service.name if service else probe.service_id, asset_name=asset.name if asset else probe.asset_id, asset_host=asset.host if asset else "", latest_run=serialize_run(latest) if latest else None)
-    return result
+    latest = get_latest_probe_runs(session, [probe.id], visible_asset_ids)
+    return _probe_payload(
+        probe, latest.get(probe.id), session.get(CmdbService, probe.service_id),
+        session.get(Asset, probe.asset_id),
+    )
 
 
 def create_probe(
@@ -97,9 +100,31 @@ def _validate_api(session: Session, api_id: str | None, url: str, method: str) -
             raise ValueError("Probe method and path must match the selected GET/HEAD API")
 
 
+def _listed_probe(
+    row: Row[tuple[HttpProbe, CmdbService | None, CmdbApplication | None, CmdbBusiness | None,
+                   Asset | None, CmdbServiceAsset | None, CmdbServiceApi | None]],
+    latest: HttpProbeRun | None, now: datetime, threshold: timedelta,
+) -> dict[str, object]:
+    probe, service, application, business, asset, relation, api = row
+    catalog_active = relation is not None and all(
+        item and item.lifecycle_status == CmdbLifecycle.ACTIVE for item in (service, application, business)
+    )
+    evidence = evaluate_probe_evidence(
+        probe, latest, now, threshold,
+        business_id=business.id if catalog_active and business else None,
+        application_id=application.id if catalog_active and application else None,
+        api=api, asset_disabled=asset is None or asset.lifecycle_status != AssetLifecycleStatus.ENABLED,
+    )
+    return {
+        **_probe_payload(probe, latest, service, asset),
+        "current_status": evidence["status"], "current_reason_code": evidence["reason_code"],
+    }
+
+
 def list_probes(
     session: Session, service_id: str | None, asset_id: str | None, status: str | None,
-    offset: int, limit: int, visible_asset_ids: set[str] | None = None,
+    offset: int, limit: int, visible_asset_ids: set[str] | None = None, *,
+    monitoring_interval_seconds: int = DEFAULT_MONITORING_INTERVAL_SECONDS,
 ) -> dict[str, object]:
     statement = scope_context(select(HttpProbe), HttpProbe, visible_asset_ids)
     if service_id:
@@ -111,12 +136,26 @@ def list_probes(
             raise ValueError("Invalid probe status")
         statement = statement.where(HttpProbe.status == status)
     total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-    rows = session.scalars(
-        statement.order_by(HttpProbe.created_at.desc(), HttpProbe.id.desc())
+    rows = session.execute(
+        statement.outerjoin(CmdbService, CmdbService.id == HttpProbe.service_id)
+        .outerjoin(CmdbApplication, CmdbApplication.id == CmdbService.application_id)
+        .outerjoin(CmdbBusiness, CmdbBusiness.id == CmdbApplication.business_id)
+        .outerjoin(Asset, Asset.id == HttpProbe.asset_id)
+        .outerjoin(CmdbServiceAsset, (
+            (CmdbServiceAsset.service_id == HttpProbe.service_id)
+            & (CmdbServiceAsset.asset_id == HttpProbe.asset_id)
+            & (CmdbServiceAsset.status == ServiceAssetStatus.ACTIVE)
+        ))
+        .outerjoin(CmdbServiceApi, CmdbServiceApi.id == HttpProbe.api_id)
+        .add_columns(CmdbService, CmdbApplication, CmdbBusiness, Asset, CmdbServiceAsset, CmdbServiceApi)
+        .order_by(HttpProbe.created_at.desc(), HttpProbe.id.desc())
         .offset(offset).limit(limit)
     ).all()
+    latest = get_latest_probe_runs(session, [row[0].id for row in rows], visible_asset_ids)
+    now = datetime.now(timezone.utc)
+    threshold = timedelta(seconds=freshness_threshold_seconds(monitoring_interval_seconds))
     return {
-        "items": [serialize_probe(session, row, visible_asset_ids) for row in rows],
+        "items": [_listed_probe(row, latest.get(row[0].id), now, threshold) for row in rows],
         "total": total,
     }
 

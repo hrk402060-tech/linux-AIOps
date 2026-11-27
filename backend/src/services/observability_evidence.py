@@ -8,6 +8,7 @@ from src.models.alert import Alert
 from src.models.cmdb import CmdbLifecycle, CmdbServiceApi
 from src.models.monitoring import MonitoringAlertState
 from src.models.probes import HttpProbe, HttpProbeRun
+from src.services.probe_access import scope_context
 
 
 def is_stale(observed_at: datetime, now: datetime, threshold: timedelta) -> bool:
@@ -52,14 +53,14 @@ def get_alerts(session: Session, asset_ids: list[str]) -> dict[str, list[dict[st
 
 def get_probe_evidence(
     session: Session, rows: dict[str, dict[str, object]], now: datetime,
-    threshold: timedelta, scoped: bool,
+    threshold: timedelta, visible_asset_ids: set[str] | None,
 ) -> dict[str, dict[str, object]]:
     if not rows:
         return {}
     probes = list(session.scalars(select(HttpProbe).where(
         HttpProbe.service_id.in_(rows),
     ).order_by(HttpProbe.name, HttpProbe.id)))
-    latest = _latest_runs(session, [probe.id for probe in probes])
+    latest = get_latest_probe_runs(session, [probe.id for probe in probes], visible_asset_ids)
     apis = list(session.scalars(select(CmdbServiceApi).where(
         CmdbServiceApi.service_id.in_(rows), CmdbServiceApi.lifecycle_status == CmdbLifecycle.ACTIVE,
     )))
@@ -72,50 +73,60 @@ def get_probe_evidence(
             continue
         if probe.api_id is not None and probe.api_id not in api_map:
             continue
-        item = _probe_row(probe, latest.get(probe.id), row, api_map, now, threshold)
-        if assets[probe.asset_id]["status"] == "disabled":
-            item.update(status="disabled", reason_code="asset_disabled",
-                        checked_at=None, latency_ms=None, http_status=None)
+        item = evaluate_probe_evidence(
+            probe, latest.get(probe.id), now, threshold,
+            business_id=str(row["business_id"]), application_id=str(row["application_id"]),
+            api=api_map.get(probe.api_id or ""), asset_disabled=assets[probe.asset_id]["status"] == "disabled",
+        )
         result[probe.service_id]["probes"].append(item)  # type: ignore[union-attr]
     for service_id, row in result.items():
         # A restricted user must not learn hidden API coverage or asset counts.
         row["api_count"] = (
             len({item["api_id"] for item in row["probes"] if item["api_id"]})  # type: ignore[union-attr]
-            if scoped else sum(api.service_id == service_id for api in apis)
+            if visible_asset_ids is not None else sum(api.service_id == service_id for api in apis)
         )
     return result
 
 
-def _latest_runs(session: Session, probe_ids: list[str]) -> dict[str, HttpProbeRun]:
+def get_latest_probe_runs(
+    session: Session, probe_ids: list[str], visible_asset_ids: set[str] | None,
+) -> dict[str, HttpProbeRun]:
     if not probe_ids:
         return {}
-    ranked = select(
+    eligible = scope_context(
+        select(HttpProbeRun).where(HttpProbeRun.probe_id.in_(probe_ids)),
+        HttpProbeRun, visible_asset_ids,
+    )
+    ranked = eligible.with_only_columns(
         HttpProbeRun.id.label("id"),
         func.row_number().over(
             partition_by=HttpProbeRun.probe_id,
             order_by=(HttpProbeRun.checked_at.desc(), HttpProbeRun.id.desc()),
         ).label("position"),
-    ).where(HttpProbeRun.probe_id.in_(probe_ids)).subquery()
+    ).subquery()
     runs = session.scalars(select(HttpProbeRun).join(
         ranked, ranked.c.id == HttpProbeRun.id,
     ).where(ranked.c.position == 1))
     return {run.probe_id: run for run in runs}
 
 
-def _probe_row(
-    probe: HttpProbe, run: HttpProbeRun | None, row: dict[str, object],
-    apis: dict[str, CmdbServiceApi], now: datetime, threshold: timedelta,
+def evaluate_probe_evidence(
+    probe: HttpProbe, run: HttpProbeRun | None, now: datetime, threshold: timedelta,
+    *, business_id: str | None, application_id: str | None, api: CmdbServiceApi | None,
+    asset_disabled: bool,
 ) -> dict[str, object]:
     item: dict[str, object] = {
         "probe_id": probe.id, "probe_name": probe.name, "asset_id": probe.asset_id,
         "api_id": probe.api_id, "status": "unobserved", "reason_code": "never_run",
         "checked_at": None, "latency_ms": None, "http_status": None,
     }
+    if asset_disabled:
+        return {**item, "status": "disabled", "reason_code": "asset_disabled"}
     if probe.status != "active":
         return {**item, "status": "disabled", "reason_code": "probe_disabled"}
     if run is None:
         return item
-    context = {"business_id": row["business_id"], "application_id": row["application_id"],
+    context = {"business_id": business_id, "application_id": application_id,
                "service_id": probe.service_id, "asset_id": probe.asset_id, "api_id": probe.api_id}
     if any(getattr(run, key) != value for key, value in context.items()):
         return {**item, "reason_code": "context_changed"}
@@ -123,9 +134,11 @@ def _probe_row(
         "url", "method", "expected_status", "timeout_seconds",
     )):
         return {**item, "reason_code": "config_changed"}
-    api = apis.get(probe.api_id or "")
-    if api and (api.service_id != probe.service_id or api.http_method != probe.method
-                or api.path != (urlsplit(probe.url).path or "/")):
+    if probe.api_id and (
+        not api or api.lifecycle_status != CmdbLifecycle.ACTIVE
+        or api.service_id != probe.service_id or api.http_method != probe.method
+        or api.path != (urlsplit(probe.url).path or "/")
+    ):
         return {**item, "reason_code": "api_changed"}
     item.update(checked_at=run.checked_at, http_status=run.http_status, latency_ms=run.latency_ms)
     if is_stale(run.checked_at, now, threshold):

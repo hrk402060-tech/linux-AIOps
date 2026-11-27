@@ -219,7 +219,10 @@ def _complete_resource_run(
         run.finished_at = now
         run.projection = {
             "resources": {
-                "pods": {"observed_count": 2 if state == "complete" else 1},
+                "pods": {
+                    "state": state, "observed_count": 2,
+                    "total": 2 if state == "complete" else None,
+                },
             },
         }
         session.add_all([
@@ -253,6 +256,8 @@ def test_resource_list_is_unobserved_until_a_valid_snapshot_exists(kclient: Test
     assert response.json() == {
         "cluster_id": cluster["id"], "kind": "pods", "run_id": None,
         "state": "unobserved", "partial": False, "total": None, "items": [],
+        "resource_state": "unobserved", "resource_total": None, "browse_complete": False,
+        "available_count": 0, "observed_at": None,
     }
 
 

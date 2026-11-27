@@ -1,6 +1,6 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { useState } from 'react';
-import { Alert, Button, Descriptions, Drawer, Empty, Input, Progress, Select, Spin, Table, Tabs, Tag, Tooltip } from 'antd';
+import { Alert, Button, Descriptions, Drawer, Empty, Input, Pagination, Progress, Select, Spin, Table, Tabs, Tag, Tooltip } from 'antd';
 import { Activity, Boxes, CircleAlert, Cpu, Database, Eye, HardDrive, Layers, Network, RefreshCw, Server } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
@@ -19,6 +19,7 @@ const stateLabels: Record<KubernetesCollectionState, string> = {
 const resourceLabels: Record<string, string> = {
   nodes: '节点', namespaces: '命名空间', pods: 'Pod', deployments: 'Deployment',
   statefulsets: 'StatefulSet', daemonsets: 'DaemonSet', services: 'Service', events: '事件',
+  metrics: '资源指标',
 };
 const resourceKinds: Array<{ value: KubernetesResourceKind; label: string }> = [
   { value: 'nodes', label: 'Node' }, { value: 'namespaces', label: 'Namespace' },
@@ -52,7 +53,7 @@ function bytes(value: number | null | undefined): string {
 function resourceHint(data: KubernetesOverview | null, resource: string): string {
   const summary = data?.resources[resource];
   if (!summary || summary.state === 'unobserved') return '未采集';
-  if (summary.state === 'partial') return `已观测 ${summary.observed_count} 条`;
+  if (summary.state === 'partial') return `已观测 ${summary.observed_count} 条 · 总数未知`;
   return summary.state === 'failed' ? '读取失败' : '完整清单';
 }
 function Usage({ title, value, detail }: { title: string; value: number | null | undefined; detail: string }) {
@@ -92,7 +93,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
   const [resourceNamespace, setResourceNamespace] = useState('');
   const [resourceStatusFilter, setResourceStatusFilter] = useState('');
   const resources = useKubernetesResources(
-    view.selectedId, resourceKind,
+    view.selectedId, view.data?.snapshot_run_id, resourceKind,
     { search: resourceSearch, namespace: resourceNamespace, status: resourceStatusFilter },
     allowed && resourceTab === 'resources',
   );
@@ -106,7 +107,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
   const unavailableMetrics = !metrics || metrics.state === 'unavailable';
   const state = data?.collection_state ?? 'unobserved';
   const stateColor = ['failed', 'cancelled'].includes(state) ? 'red' : state === 'partial' ? 'gold' : 'default';
-  return <section className="k8s-overview" aria-label="Kubernetes 集群总览">
+  return <section className="k8s-overview" aria-label="Kubernetes 集群总览" data-snapshot-id={data?.snapshot_run_id ?? undefined}>
     <div className="page-heading">
       <h1>集群总览</h1>
       <Button type="primary" icon={<RefreshCw size={16} />} aria-label="采集最新数据"
@@ -178,7 +179,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
         <div className="k8s-statusline k8s-times">
           <span>{metrics?.source ?? 'metrics.k8s.io'}</span>
           <Tooltip title="参与用量和可分配资源汇总的同一组有效节点"><span>
-            {metrics?.covered_nodes ?? 0} / {metrics?.total_nodes ?? '—'} 个节点
+            {unavailableMetrics ? '—' : `${metrics?.covered_nodes} / ${metrics?.total_nodes ?? '—'}`} 个节点
           </span></Tooltip>
           <span>样本时间 {date(metrics?.sample_time)}</span><span>采样窗口 {metrics?.window ?? '—'}</span>
         </div>
@@ -202,7 +203,8 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
             data?.resources.events?.state === 'complete' ? '暂无 Warning 事件' : '尚无完整事件数据'
           } /> }} /></div>
       </section>
-      <section className="k8s-resource-browser" aria-label="集群资源清单">
+      <section className="k8s-resource-browser" aria-label="集群资源清单"
+        data-snapshot-id={resources.data?.run_id ?? undefined}>
         <div className="k8s-section-heading">
           <h2>资源清单</h2>
           <Tabs activeKey={resourceTab} onChange={setResourceTab} items={[
@@ -231,8 +233,18 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
               ]} />
           </div>
           {resources.error ? <Alert showIcon type="error" message={resources.error} /> : null}
-          {resources.data?.partial ? <Alert showIcon type="warning"
-            message="当前清单为部分采集结果，数量未知，不能据此判断集群没有其他资源。" /> : null}
+          {resources.data ? <div className="k8s-statusline k8s-times">
+            {resources.data.resource_state === 'complete' ? <Tag color="success">
+              完整清单 · {resourceLabels[resourceKind]} {resources.data.resource_total} 个
+            </Tag> : <Tag color={resources.data.resource_state === 'failed' ? 'error' : 'warning'}>{
+              resources.data.resource_state === 'partial' ? '部分采集 · 总数未知'
+                : resources.data.resource_state === 'failed' ? '读取失败 · 总数未知' : '未采集'
+            }</Tag>}
+            {!resources.data.browse_complete && resources.data.resource_state === 'complete'
+              ? <Tag color="warning">清单仅展示部分资源</Tag> : null}
+            <span>可浏览 {resources.data.available_count} 条</span>
+            <span>采集时间 {date(resources.data.observed_at)}</span>
+          </div> : null}
           <div className="table-frame">
             <Table<KubernetesResourceItem> dataSource={resources.items} loading={resources.loading}
               rowKey="uid" scroll={{ x: 760 }} pagination={false} columns={[
@@ -247,18 +259,24 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
                     查看
                   </Button> },
               ]} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={resources.loading ? '正在加载资源' : '暂无资源快照'} /> }} />
+                description={resources.loading ? '正在加载资源' : resources.data
+                  ? resources.data.browse_complete ? '没有匹配的资源' : '当前快照没有可浏览的匹配条目'
+                  : '暂无资源快照'} /> }} />
           </div>
-          {resources.data?.total !== null && resources.data?.total !== undefined
-            ? <div className="k8s-resource-total">共 {resources.data.total} 条</div> : null}
+          {resources.data && resources.data.available_count > resources.pageSize ? <Pagination
+            className="k8s-resource-total" current={resources.page} pageSize={resources.pageSize}
+            total={resources.data.available_count} showSizeChanger={false} onChange={resources.setPage} /> : null}
           <Drawer title={`${resourceKinds.find((item) => item.value === resourceKind)?.label ?? '资源'}详情`}
-            open={Boolean(resources.detail) || resources.detailLoading} onClose={resources.clearDetail}
+            open={resources.detailOpen} onClose={resources.clearDetail}
             loading={resources.detailLoading} width={520}>
             {resources.detailError ? <Alert showIcon type="error" message={resources.detailError} /> : null}
-            {resources.detail?.item ? <Descriptions column={1} size="small" bordered>
+            {resources.detail?.item ? <div data-snapshot-id={resources.detail.run_id}>
+              <div className="k8s-statusline k8s-times">采集时间 {date(resources.detail.observed_at)}</div>
+              <Descriptions column={1} size="small" bordered>
               {Object.entries(resources.detail.item).map(([key, value]) =>
                 <Descriptions.Item key={key} label={key}>{resourceDetailValue(value)}</Descriptions.Item>)}
-            </Descriptions> : null}
+              </Descriptions>
+            </div> : null}
           </Drawer>
         </> : <div className="k8s-resource-summary">
           <span>在当前采集快照中按资源类型查看只读对象。</span>

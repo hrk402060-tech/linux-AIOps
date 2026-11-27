@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   getKubernetesResource, getKubernetesResources,
   type KubernetesResourceDetail, type KubernetesResourceItem, type KubernetesResourceKind,
@@ -6,80 +6,80 @@ import {
 } from '../api/kubernetesOverview';
 import { kubernetesRequestError } from '../api/kubernetes';
 
+type Result<T> = { key: string; data?: T; error?: string };
+const PAGE_SIZE = 50;
+const mismatchedSnapshot = '资源与当前快照不一致，请重新加载总览';
+
 export function useKubernetesResources(
   clusterId: string | undefined,
+  snapshotRunId: string | null | undefined,
   kind: KubernetesResourceKind,
   filters: { namespace?: string; search?: string; status?: string },
   enabled: boolean,
 ) {
-  const [data, setData] = useState<KubernetesResourceList | null>(null);
-  const [detail, setDetail] = useState<KubernetesResourceDetail | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [detailError, setDetailError] = useState<string | null>(null);
-  const detailController = useRef<AbortController | null>(null);
-  const detailRequest = useRef(0);
+  const { namespace, search, status } = filters;
+  const scope = enabled && clusterId ? JSON.stringify([clusterId, kind]) : '';
+  const query = JSON.stringify([scope, snapshotRunId, namespace, search, status]);
+  const [pagination, setPagination] = useState({ query, page: 1 });
+  const page = pagination.query === query ? pagination.page : 1;
+  const listKey = JSON.stringify([query, page]);
+  const [listResult, setListResult] = useState<Result<KubernetesResourceList>>();
+  const [selection, setSelection] = useState<{ scope: string; uid: string }>();
+  const detailUid = scope && selection?.scope === scope ? selection.uid : undefined;
+  const detailKey = JSON.stringify([scope, snapshotRunId, detailUid]);
+  const [detailResult, setDetailResult] = useState<Result<KubernetesResourceDetail>>();
+  const ready = Boolean(scope && snapshotRunId);
 
   useEffect(() => {
-    detailController.current?.abort();
-    detailController.current = null;
-    detailRequest.current += 1;
-    setDetail(null);
-    setDetailError(null);
-    setDetailLoading(false);
-    if (!enabled || !clusterId) {
-      setData(null);
-      setError(null);
-      return;
-    }
+    setSelection((previous) => previous?.scope === scope ? previous : undefined);
+  }, [scope]);
+
+  useEffect(() => {
+    if (!ready || !clusterId || !snapshotRunId) return;
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    void getKubernetesResources(clusterId, kind, filters, controller.signal)
-      .then(setData)
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setError(kubernetesRequestError(failure));
+    setListResult(undefined);
+    void getKubernetesResources(clusterId, kind, {
+      search, namespace, status, snapshot_run_id: snapshotRunId, offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE,
+    }, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setListResult(data.cluster_id === clusterId && data.kind === kind && data.run_id === snapshotRunId
+          ? { key: listKey, data } : { key: listKey, error: mismatchedSnapshot });
       })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setListResult({ key: listKey, error: kubernetesRequestError(failure) });
       });
     return () => controller.abort();
-  }, [clusterId, enabled, filters.namespace, filters.search, filters.status, kind]);
+  }, [ready, clusterId, snapshotRunId, kind, namespace, search, status, listKey, page]);
 
-  const openDetail = (uid: string) => {
-    if (!clusterId) return;
-    detailController.current?.abort();
+  useEffect(() => {
+    if (!ready || !clusterId || !snapshotRunId || !detailUid) return;
     const controller = new AbortController();
-    detailController.current = controller;
-    const requestId = ++detailRequest.current;
-    setDetailLoading(true);
-    setDetail(null);
-    setDetailError(null);
-    void getKubernetesResource(clusterId, kind, uid, controller.signal)
-      .then((value) => {
-        if (!controller.signal.aborted && requestId === detailRequest.current) setDetail(value);
+    setDetailResult(undefined);
+    void getKubernetesResource(clusterId, kind, detailUid, snapshotRunId, controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        const matches = data.cluster_id === clusterId && data.kind === kind
+          && data.run_id === snapshotRunId && data.item.uid === detailUid;
+        setDetailResult(matches ? { key: detailKey, data } : { key: detailKey, error: mismatchedSnapshot });
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted && requestId === detailRequest.current) {
-          setDetailError(kubernetesRequestError(failure));
+        if (!controller.signal.aborted) {
+          setDetailResult({ key: detailKey, error: kubernetesRequestError(failure) });
         }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && requestId === detailRequest.current) setDetailLoading(false);
       });
-  };
+    return () => controller.abort();
+  }, [ready, clusterId, snapshotRunId, kind, detailUid, detailKey]);
 
+  const list = ready && listResult?.key === listKey ? listResult : undefined;
+  const detailOpen = Boolean(ready && detailUid);
+  const selected = detailOpen && detailResult?.key === detailKey ? detailResult : undefined;
   return {
-    data, items: data?.items ?? ([] as KubernetesResourceItem[]), detail, loading, detailLoading,
-    error, detailError, openDetail,
-    clearDetail: () => {
-      detailController.current?.abort();
-      detailController.current = null;
-      detailRequest.current += 1;
-      setDetail(null);
-      setDetailError(null);
-      setDetailLoading(false);
-    },
+    data: list?.data, items: list?.data?.items ?? ([] as KubernetesResourceItem[]), loading: ready && !list,
+    page, pageSize: PAGE_SIZE, setPage: (next: number) => setPagination({ query, page: next }),
+    detail: selected?.data, detailOpen, detailLoading: detailOpen && !selected,
+    error: list?.error, detailError: selected?.error,
+    openDetail: (uid: string) => setSelection({ scope, uid }),
+    clearDetail: () => setSelection(undefined),
   };
 }

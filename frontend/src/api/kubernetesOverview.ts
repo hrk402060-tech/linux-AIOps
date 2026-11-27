@@ -27,6 +27,7 @@ export interface KubernetesOverview {
   collection_state: KubernetesCollectionState;
   freshness: 'unobserved' | 'fresh' | 'stale' | 'unavailable';
   run_id: string | null;
+  snapshot_run_id: string | null;
   observed_at: string | null;
   last_success_at: string | null;
   counts: Record<'nodes' | 'nodes_ready' | 'nodes_not_ready' | 'namespaces' | 'pods' |
@@ -59,6 +60,11 @@ export interface KubernetesResourceList {
   kind: KubernetesResourceKind;
   run_id: string | null;
   state: KubernetesCollectionState | 'unobserved';
+  observed_at: string | null;
+  resource_state: KubernetesResourceSummary['state'];
+  resource_total: number | null;
+  browse_complete: boolean;
+  available_count: number;
   partial: boolean;
   total: number | null;
   items: KubernetesResourceItem[];
@@ -68,6 +74,7 @@ export interface KubernetesResourceDetail {
   kind: KubernetesResourceKind;
   run_id: string;
   state: KubernetesCollectionState;
+  observed_at: string | null;
   item: KubernetesResourceItem;
 }
 const root = '/api/v1/kubernetes/clusters';
@@ -80,7 +87,7 @@ export function refreshKubernetesOverview(id: string, signal?: AbortSignal): Pro
 }
 export function getKubernetesResources(
   id: string, kind: KubernetesResourceKind,
-  params: { namespace?: string; search?: string; status?: string; offset?: number; limit?: number } = {},
+  params: { namespace?: string; search?: string; status?: string; offset?: number; limit?: number; snapshot_run_id?: string } = {},
   signal?: AbortSignal,
 ): Promise<KubernetesResourceList> {
   const query = new URLSearchParams();
@@ -93,10 +100,11 @@ export function getKubernetesResources(
   );
 }
 export function getKubernetesResource(
-  id: string, kind: KubernetesResourceKind, uid: string, signal?: AbortSignal,
+  id: string, kind: KubernetesResourceKind, uid: string, snapshotRunId: string, signal?: AbortSignal,
 ): Promise<KubernetesResourceDetail> {
+  const query = new URLSearchParams({ snapshot_run_id: snapshotRunId });
   return request<KubernetesResourceDetail>(
-    `${root}/${encodeURIComponent(id)}/resources/${encodeURIComponent(kind)}/${encodeURIComponent(uid)}`,
+    `${root}/${encodeURIComponent(id)}/resources/${encodeURIComponent(kind)}/${encodeURIComponent(uid)}?${query}`,
     { signal },
   );
 }

@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProbesPage } from './ProbesPage';
-import { getProbePolicy, getProbes, getProbeResults, runProbe, updateProbePolicy } from '../api/probes';
+import { getProbePolicy, getProbes, getProbeResults, runProbe, updateProbePolicy, type HttpProbe, type ProbeResult } from '../api/probes';
 import { getCmdbTree } from '../api/cmdb';
+import { formatPlatformDateTime } from '../utils/platformPreferences';
 
 vi.mock('../api/cmdb', () => ({ getCmdbTree: vi.fn().mockResolvedValue({ businesses: [] }) }));
 vi.mock('../api/probes', () => ({
@@ -11,13 +12,50 @@ vi.mock('../api/probes', () => ({
   getProbes: vi.fn(), getProbeResults: vi.fn(), runProbe: vi.fn(), createProbe: vi.fn(), updateProbe: vi.fn(), updateProbePolicy: vi.fn(),
 }));
 const currentUser = { id: 'u', username: 'admin', display_name: '管理员', role: 'admin' as const, enabled: true, must_change_password: false, created_at: '', last_login_at: null };
-const target = { id: 'p', name: 'API 健康', service_id: 's', service_name: '订单服务', asset_id: 'a', asset_name: 'api-01', api_id: null, url: 'http://192.0.2.40/health', method: 'HEAD' as const, expected_status: 200, timeout_seconds: 5, enabled: true, created_at: '', latest_result: null };
+const target: HttpProbe = { id: 'p', name: 'API 健康', service_id: 's', service_name: '订单服务', asset_id: 'a', asset_name: 'api-01', api_id: null, url: 'http://192.0.2.40/health', method: 'HEAD', expected_status: 200, timeout_seconds: 5, enabled: true, created_at: '', latest_result: null, current_status: 'unobserved' };
+const lastSuccess: ProbeResult = {
+  id: 'r', probe_id: 'p', status: 'healthy', http_status: 200, latency_ms: 14,
+  checked_at: '2026-11-08T04:08:00Z', error_message: null, error_code: null,
+  config_snapshot: { url: target.url, method: target.method, expected_status: 200 },
+  operator_username: 'operator', trace_id: 'fixture-trace', business_id: 'b', application_id: 'app',
+  service_id: 's', asset_id: 'a', api_id: null, url: target.url, method: target.method, expected_status: 200,
+};
 
 describe('ProbesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getProbePolicy).mockResolvedValue({ allowed_cidrs: ['192.0.2.0/24'], configured: true, source: '平台配置' });
     vi.mocked(getCmdbTree).mockResolvedValue({ businesses: [] });
+  });
+  it('separates current health from historical outcome and execution time', async () => {
+    const failed: ProbeResult = { ...lastSuccess, status: 'unhealthy', http_status: 503 };
+    const targets: HttpProbe[] = [
+      { ...target, id: 'fresh', name: '新鲜成功', current_status: 'healthy', latest_result: lastSuccess },
+      { ...target, id: 'failed', name: '新鲜失败', current_status: 'failed', latest_result: failed },
+      { ...target, id: 'stale', name: 'Jenkins HTTP 健康检查', current_status: 'stale', latest_result: lastSuccess },
+      { ...target, id: 'disabled', name: '停用目标', enabled: false, current_status: 'disabled', latest_result: lastSuccess },
+      { ...target, id: 'changed', name: '配置有变', current_reason_code: 'config_changed', latest_result: lastSuccess },
+      { ...target, id: 'never', name: '全新目标' },
+    ];
+    vi.mocked(getProbes).mockResolvedValue({ items: targets, total: targets.length });
+    render(<ProbesPage currentUser={currentUser} />);
+    await screen.findByRole('columnheader', { name: '当前状态' });
+    const cases = [
+      ['新鲜成功', '通过', '上次通过'],
+      ['新鲜失败', '失败', '上次失败'],
+      ['Jenkins HTTP 健康检查', '已过期', '上次通过'],
+      ['停用目标', '已停用', '上次通过'],
+      ['配置有变', '配置已变更', '上次通过'],
+      ['全新目标', '未检查', '—'],
+    ];
+    for (const [name, state, outcome] of cases) {
+      const row = within(screen.getByRole('row', { name: new RegExp(name) }));
+      const cells = row.getAllByRole('cell');
+      expect(cells[3]).toHaveTextContent(state);
+      expect(cells[4]).toHaveTextContent(outcome);
+      expect(cells[5]).toHaveTextContent(name === '全新目标'
+        ? '—' : formatPlatformDateTime(lastSuccess.checked_at, { hour12: false }));
+    }
   });
   it('runs only on human action and shows append-only history', async () => {
     vi.mocked(getProbes).mockResolvedValue({ items: [target], total: 1 });

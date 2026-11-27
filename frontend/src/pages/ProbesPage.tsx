@@ -9,6 +9,31 @@ import { createProbe, getProbePolicy, getProbeResults, getProbes, runProbe, upda
 import type { CmdbServiceTree } from '../types/cmdb';
 
 const errorLabels: Record<string, string> = { timeout: '超时', tls_error: 'TLS 校验失败', connection_error: '连接失败', http_status_mismatch: 'HTTP 状态不符合预期' };
+const currentLabels = {
+  healthy: { text: '通过', color: 'green' }, failed: { text: '失败', color: 'red' },
+  stale: { text: '已过期', color: 'gold' }, disabled: { text: '已停用' },
+  unobserved: { text: '未检查' }, unknown: { text: '状态未知' },
+} satisfies Record<HttpProbe['current_status'], { text: string; color?: string }>;
+const recheckLabels: Record<string, string> = {
+  config_changed: '配置已变更', context_changed: '关联已变更', api_changed: '关联 API 已变更',
+  invalid_result: '结果不可用',
+};
+function currentTag(probe: HttpProbe) {
+  const { text, color } = currentLabels[probe.current_status] as { text: string; color?: string };
+  const changed = probe.current_status === 'unobserved' && probe.current_reason_code
+    ? recheckLabels[probe.current_reason_code] : undefined;
+  return <Tag color={changed ? 'gold' : color}>{changed ?? text}</Tag>;
+}
+function historicalResult(result: ProbeResult | null) {
+  if (!result) return '—';
+  const outcome = result.status === 'healthy' ? '上次通过' : '上次失败';
+  const detail = [
+    result.http_status,
+    result.latency_ms === null ? null : `${result.latency_ms} ms`,
+    result.error_code ? errorLabels[result.error_code] : null,
+  ].filter((value) => value !== null && value !== undefined);
+  return <div><span>{outcome}</span>{detail.length ? <div>{detail.join(' · ')}</div> : null}</div>;
+}
 function resultTag(result: ProbeResult | null) {
   return result ? <Tag color={result.status === 'healthy' ? 'green' : 'red'}>{result.status === 'healthy' ? '通过' : errorLabels[result.error_code ?? ''] ?? '失败'}</Tag> : <Tag>未检查</Tag>;
 }
@@ -109,7 +134,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe }: {
   useEffect(() => {
     if (!initialProbe || initialHistoryOpened) return;
     setInitialHistoryOpened(true);
-    const target: HttpProbe = { ...initialProbe, service_id: initialServiceId ?? '', service_name: '', asset_id: '', asset_name: '', api_id: null, url: '', method: 'HEAD', expected_status: 200, timeout_seconds: 5, enabled: true, created_at: '', latest_result: null };
+    const target: HttpProbe = { ...initialProbe, service_id: initialServiceId ?? '', service_name: '', asset_id: '', asset_name: '', api_id: null, url: '', method: 'HEAD', expected_status: 200, timeout_seconds: 5, enabled: true, created_at: '', latest_result: null, current_status: 'unobserved' };
     void readHistory(target);
   }, [initialProbe, initialHistoryOpened, initialServiceId]);
   const save = async (payload: ProbeCreate) => {
@@ -123,12 +148,13 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe }: {
     {policyError ? <Alert type="error" showIcon message="批准网段读取失败" description={<>{policyError}<Button type="link" aria-label="重试读取批准网段" onClick={() => void loadPolicy()}>重试</Button></>} /> : null}
     <Space style={{ margin: '16px 0' }}><Select aria-label="筛选服务" style={{ width: 240 }} allowClear placeholder="全部服务" value={filter} onChange={(value) => { setFilter(value); setPage(1); }} options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Space>
     {!hasLoaded && loading ? <Spin aria-label="正在读取拨测目标" /> : null}
-    {hasLoaded ? <Table rowKey="id" loading={loading} dataSource={items} scroll={{ x: 1050 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total, showSizeChanger: false, onChange: setPage }} columns={[
+    {hasLoaded ? <Table rowKey="id" loading={loading} dataSource={items} scroll={{ x: 1210 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total, showSizeChanger: false, onChange: setPage }} columns={[
       { title: '目标 / 服务', width: 200, render: (_, item: HttpProbe) => <div><strong>{item.name}</strong><div>{item.service_name} · {item.asset_name}</div></div> },
       { title: '地址', dataIndex: 'url', width: 300, render: (value: string) => <span style={{ overflowWrap: 'anywhere' }}>{value}</span> },
       { title: '规则', width: 110, render: (_, item: HttpProbe) => `${item.method} → ${item.expected_status}` },
-      { title: '最新结果', width: 160, render: (_, item: HttpProbe) => <div>{resultTag(item.latest_result)}<div>{item.latest_result ? `${item.latest_result.http_status ?? '-'} · ${item.latest_result.latency_ms}ms` : '-'}</div></div> },
-      { title: '检查时间', width: 180, render: (_, item: HttpProbe) => item.latest_result ? time(item.latest_result.checked_at) : '未检查' },
+      { title: '当前状态', width: 130, render: (_, item: HttpProbe) => currentTag(item) },
+      { title: '最近一次执行结果', width: 160, render: (_, item: HttpProbe) => historicalResult(item.latest_result) },
+      { title: '执行时间', width: 170, render: (_, item: HttpProbe) => item.latest_result ? time(item.latest_result.checked_at) : '—' },
       { title: '操作', width: 170, render: (_, item: HttpProbe) => <Space><Tooltip title="人工检查"><Button aria-label={`检查 ${item.name}`} icon={<Play size={15} />} loading={busy === item.id} disabled={readOnly || !canProbe || !item.enabled || Boolean(busy)} onClick={() => void run(item)} /></Tooltip><Tooltip title="检查历史"><Button aria-label={`历史 ${item.name}`} icon={<History size={15} />} onClick={() => void readHistory(item)} /></Tooltip><Button size="small" disabled={readOnly || Boolean(busy)} onClick={() => void toggle(item)}>{item.enabled ? '停用' : '启用'}</Button></Space> },
     ]} /> : null}
     <Modal title="新增拨测目标" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnClose>

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getKubernetesOverview, refreshKubernetesOverview } from './kubernetesOverview';
+import {
+  getKubernetesOverview, getKubernetesResource, getKubernetesResources, refreshKubernetesOverview,
+} from './kubernetesOverview';
 import { testKubernetesCluster } from './kubernetes';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -26,6 +28,15 @@ describe('Kubernetes overview requests', () => {
     expect(fetch.mock.calls[0][0]).toBe('/api/v1/kubernetes/clusters/cluster-1/refresh');
     expect(fetch.mock.calls[0][1]).toMatchObject({ method: 'POST' });
     expect((fetch.mock.calls[0][1] as RequestInit).body).toBeUndefined();
+  });
+
+  it('pins paginated lists and resource detail to the requested snapshot', async () => {
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')));
+    vi.stubGlobal('fetch', fetch);
+    await getKubernetesResources('one', 'nodes', { snapshot_run_id: 'run/a', offset: 50 });
+    await getKubernetesResource('one', 'nodes', 'node/a', 'run/a');
+    expect(fetch.mock.calls[0][0]).toBe('/api/v1/kubernetes/clusters/one/resources/nodes?snapshot_run_id=run%2Fa&offset=50');
+    expect(fetch.mock.calls[1][0]).toBe('/api/v1/kubernetes/clusters/one/resources/nodes/node%2Fa?snapshot_run_id=run%2Fa');
   });
 
   it('does not reflect upstream errors and preserves authentication status', async () => {

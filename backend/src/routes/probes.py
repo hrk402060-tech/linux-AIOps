@@ -44,6 +44,7 @@ def _error(exc: ValueError | LookupError | ProbeAccessError) -> HTTPException:
 
 @router.get("")
 def list_probes(
+    request: Request,
     service_id: str | None = Query(None, max_length=36),
     asset_id: str | None = Query(None, max_length=36),
     status: str | None = Query(None),
@@ -55,6 +56,7 @@ def list_probes(
         return probes.list_probes(
             session, service_id, asset_id, status, offset, limit,
             asset_access.visible_asset_ids(session, principal),
+            monitoring_interval_seconds=request.app.state.platform_runtime["connection"]["collection_interval_seconds"],
         )
     except ValueError as exc:
         raise _error(exc) from exc

@@ -58,6 +58,12 @@ def read(client: TestClient) -> dict[str, object]:
     return response.json()["services"][0]
 
 
+def read_probe(client: TestClient) -> dict[str, object]:
+    response = client.get("/api/v1/probes")
+    assert response.status_code == 200, response.text
+    return response.json()["items"][0]
+
+
 def test_online_host_is_not_business_health(client: TestClient, database_session: Session) -> None:
     seed(database_session)
     row = read(client)
@@ -79,16 +85,25 @@ def test_probe_evidence_controls_health(
     run_status: str, age: int, probe_status: str, health: str, evidence: str,
 ) -> None:
     target = seed(database_session)
-    add_probe(database_session, target, status=run_status, age=age, probe_status=probe_status)
+    _, run = add_probe(database_session, target, status=run_status, age=age, probe_status=probe_status)
     row = read(client)
     assert row["status"] == health
     assert row["probes"][0]["status"] == evidence
     assert "url" not in row["probes"][0]
+    listed = read_probe(client)
+    assert listed["current_status"] == evidence
+    assert listed["current_reason_code"] == row["probes"][0]["reason_code"]
+    assert listed["latest_run"]["id"] == run.id
+    assert listed["latest_run"]["status"] == run_status
 
 
-@pytest.mark.parametrize("mutation", ["url", "method", "expected_status", "timeout_seconds", "context", "no_run", "api_path"])
+@pytest.mark.parametrize(("mutation", "reason"), [
+    ("url", "config_changed"), ("method", "config_changed"),
+    ("expected_status", "config_changed"), ("timeout_seconds", "config_changed"),
+    ("context", "context_changed"), ("no_run", "never_run"), ("api_path", "api_changed"),
+])
 def test_obsolete_probe_evidence_is_not_reused(
-    client: TestClient, database_session: Session, mutation: str,
+    client: TestClient, database_session: Session, mutation: str, reason: str,
 ) -> None:
     target = seed(database_session)
     probe, run = add_probe(database_session, target)
@@ -106,6 +121,64 @@ def test_obsolete_probe_evidence_is_not_reused(
     assert row["status"] == "unobserved"
     assert row["probes"][0]["status"] == "unobserved"
     assert row["probes"][0]["latency_ms"] is None
+    listed = read_probe(client)
+    assert listed["current_status"] == "unobserved"
+    assert listed["current_reason_code"] == row["probes"][0]["reason_code"] == reason
+    if mutation == "no_run":
+        assert listed["latest_run"] is None
+    else:
+        assert listed["latest_run"]["id"] == run.id
+        assert listed["latest_run"]["status"] == "healthy"
+
+
+def test_jenkins_old_success_stays_visible_as_historical_evidence(
+    client: TestClient, database_session: Session, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from src.services import observability, probes
+
+    class AcceptanceClock(datetime):
+        @classmethod
+        def now(cls, tz: timezone | None = None) -> datetime:
+            value = datetime(2026, 11, 24, 4, tzinfo=timezone.utc)
+            return value.astimezone(tz) if tz is not None else value.replace(tzinfo=None)
+
+    monkeypatch.setattr(observability, "datetime", AcceptanceClock)
+    monkeypatch.setattr(probes, "datetime", AcceptanceClock)
+    target = seed_target(database_session, "Jenkins", "192.0.2.80")
+    probe, run = add_probe(database_session, target)
+    probe.name = "Jenkins HTTP"
+    run.checked_at = datetime(2026, 11, 8, 1, 30, tzinfo=timezone.utc)
+    database_session.commit()
+    listed = read_probe(client)
+    evidence = read(client)["probes"][0]
+    assert listed["current_status"] == evidence["status"] == "stale"
+    assert listed["current_reason_code"] == evidence["reason_code"] == "evidence_expired"
+    assert listed["latest_run"]["status"] == "healthy"
+    assert listed["latest_run"]["checked_at"] == evidence["checked_at"] == "2026-11-08T01:30:00"
+
+
+def test_both_pages_use_the_current_collection_interval(client: TestClient, database_session: Session) -> None:
+    target = seed(database_session)
+    add_probe(database_session, target, age=1200)
+    connection = client.app.state.platform_runtime["connection"]
+    connection["collection_interval_seconds"] = 600
+    assert read_probe(client)["current_status"] == read(client)["probes"][0]["status"] == "healthy"
+    connection["collection_interval_seconds"] = 300
+    assert read_probe(client)["current_status"] == read(client)["probes"][0]["status"] == "stale"
+
+
+def test_both_pages_mark_the_probe_disabled_when_its_asset_is_disabled(
+    client: TestClient, database_session: Session,
+) -> None:
+    target = seed(database_session)
+    probe, run = add_probe(database_session, target)
+    database_session.get(Asset, probe.asset_id).lifecycle_status = AssetLifecycleStatus.DISABLED
+    database_session.commit()
+    listed = read_probe(client)
+    evidence = read(client)["probes"][0]
+    assert listed["current_status"] == evidence["status"] == "disabled"
+    assert listed["current_reason_code"] == evidence["reason_code"] == "asset_disabled"
+    assert listed["latest_run"]["id"] == run.id
 
 
 def test_latest_run_uses_id_tie_break_and_missing_api_coverage(
