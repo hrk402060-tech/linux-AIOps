@@ -51,6 +51,7 @@ export default function App() {
   const [terminalAssetId, setTerminalAssetId] = useState<string | null>(null);
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [searchNavigationId, setSearchNavigationId] = useState(0);
+  const [catalogTarget, setCatalogTarget] = useState<{ page: 'observability' | 'probes'; id: string; name: string }>();
   const [serviceProbeContext, setServiceProbeContext] = useState<{ serviceId: string; probe: { id: string; name: string } }>();
   const [serviceAlertContext, setServiceAlertContext] = useState<{ assetId: string; tab: 'activity' | 'external'; alertId?: string }>();
   const [serviceAssistantContext, setServiceAssistantContext] = useState<{ assetId: string; context: string }>();
@@ -61,6 +62,7 @@ export default function App() {
     setFindingAssetId(null);
     setTerminalAssetId(null);
     setSearchTarget(null);
+    setCatalogTarget(undefined);
     setServiceProbeContext(undefined);
     setServiceAlertContext(undefined);
     setServiceAssistantContext(undefined);
@@ -83,6 +85,7 @@ export default function App() {
     }
     if (!['settings', 'security-settings'].includes(nextPage)) {
       setSearchTarget(null);
+      setCatalogTarget(undefined);
       setServiceProbeContext(undefined);
       setServiceAlertContext(undefined);
       setServiceAssistantContext(undefined);
@@ -129,8 +132,19 @@ export default function App() {
   };
   const openServiceProbeHistory = (serviceId: string, probe: { id: string; name: string }) => {
     if (!allowed('probes')) return;
-    setServiceProbeContext({ serviceId, probe }); setPage('probes');
+    const origin = catalogTarget;
+    navigate('probes');
+    if (origin?.id === serviceId) setCatalogTarget({ ...origin, page: 'probes' });
+    setServiceProbeContext({ serviceId, probe });
   };
+  const openCatalogTarget = (target: 'observability' | 'probes', service: { id: string; name: string }) => {
+    if (!allowed('cmdb') || !allowed(target)) return;
+    navigate(target);
+    setCatalogTarget({ page: target, id: service.id, name: service.name });
+  };
+  const returnToCatalog = catalogTarget && allowed('cmdb')
+    ? () => navigateToSearchResult({ page: 'cmdb', serviceId: catalogTarget.id })
+    : undefined;
   const openServiceAlerts = (assetId: string, tab: 'activity' | 'external' = 'activity', alertId?: string) => {
     if (!allowed('alerts')) return;
     setServiceAlertContext({ assetId, tab, alertId }); setPage('alerts');
@@ -162,7 +176,7 @@ export default function App() {
     return <AppShell key={scopeKey} currentUser={currentUser} onLogout={() => void signOut()} selectedPage="dashboard"
       onNavigate={navigate} onSearchNavigate={navigateToSearchResult}>
       {terminalNoticeHolder}
-      <DashboardPreviewPage onNavigate={navigate} />
+      <DashboardPreviewPage onNavigate={navigate} canNavigate={allowed} />
     </AppShell>;
   }
   if (standaloneTerminalAssetId) {
@@ -179,11 +193,11 @@ export default function App() {
       onNavigate={navigate} onSearchNavigate={navigateToSearchResult}>
       {terminalNoticeHolder}
       <div className="workspace-settings-underlay" hidden={settingsOpen} key={scopeKey}>
-      {contentPage === 'dashboard' ? <DashboardPage onNavigate={navigate} onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal} />
+      {contentPage === 'dashboard' ? <DashboardPage onNavigate={navigate} canNavigate={allowed} onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal} />
         : contentPage === 'server-monitoring' ? <ServerMonitoringPreviewPage key={scopeKey} canManage={allowed('server-monitoring', 'write')} />
         : contentPage === 'cmdb' ? <CmdbPage currentUser={currentUser}
           key={searchTarget?.page === 'cmdb' ? `${searchTarget.serviceId}:${searchNavigationId}` : 'cmdb'}
-          initialServiceId={searchTarget?.page === 'cmdb' ? searchTarget.serviceId : undefined} />
+          initialServiceId={searchTarget?.page === 'cmdb' ? searchTarget.serviceId : undefined} onOpenService={openCatalogTarget} />
         : contentPage === 'system' ? <SystemStatusPage />
         : contentPage === 'user-authorization' ? <SystemPage currentUser={currentUser} onLogout={() => void signOut()} usersOnly />
         : contentPage === 'user-security' ? <UserSecurityPage onLogout={() => void signOut()} />
@@ -195,9 +209,13 @@ export default function App() {
           initialTab={serviceAlertContext?.tab} initialAlertId={serviceAlertContext?.alertId}
           onOpenTerminal={openAssetTerminal} onOpenIncidents={() => navigate('incidents')} />
         : contentPage === 'incidents' ? <IncidentsPage currentUser={currentUser} />
-        : contentPage === 'observability' ? <ObservabilityPage onOpenProbeHistory={openServiceProbeHistory} onOpenAlerts={openServiceAlerts}
+        : contentPage === 'observability' ? <ObservabilityPage key={`observability:${catalogTarget?.id ?? ''}`}
+          catalogService={catalogTarget?.page === 'observability' ? catalogTarget : undefined} onBackToService={returnToCatalog}
+          onOpenProbeHistory={openServiceProbeHistory} onOpenAlerts={openServiceAlerts}
           onOpenFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal} onOpenAssistant={openServiceAssistant} />
-        : contentPage === 'probes' ? <ProbesPage currentUser={currentUser} initialServiceId={serviceProbeContext?.serviceId} initialProbe={serviceProbeContext?.probe} />
+        : contentPage === 'probes' ? <ProbesPage key={`probes:${catalogTarget?.id ?? ''}`} currentUser={currentUser}
+          initialServiceId={catalogTarget?.page === 'probes' ? catalogTarget.id : serviceProbeContext?.serviceId}
+          initialProbe={serviceProbeContext?.probe} onBackToService={returnToCatalog} />
         : contentPage === 'terminal' ? <TerminalPage initialAssetId={terminalAssetId}
           canConnect={allowed('terminal', 'write')} canUseAssistant={allowed('ops-assistant')} />
         : contentPage === 'ops-assistant' ? <OperationsAssistantPage userId={currentUser.id}

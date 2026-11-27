@@ -1,5 +1,5 @@
 import { Alert, Button, Descriptions, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, message } from 'antd';
-import { ChevronRight, GitBranch, Link2, Pencil, RotateCcw, Server, Unlink } from 'lucide-react';
+import { Activity, ChevronRight, GitBranch, Link2, Network, Pencil, RotateCcw, Server, Unlink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { createServiceDependency, getServiceDependencies, updateServiceDependency } from '../api/cmdb';
@@ -14,6 +14,8 @@ interface Props {
   assets: Asset[];
   services: CmdbServiceTree[];
   canWrite: boolean;
+  onViewMonitoring?: () => void;
+  onViewProbes?: () => void;
   onClose: () => void;
   onEdit: (row: CmdbEntityRow) => void;
   onBind: (serviceId: string, assetId: string, role: string) => Promise<void>;
@@ -29,7 +31,9 @@ function relatedAssets(row: CmdbEntityRow): CmdbServiceAsset[] {
     .filter((relation) => relation.status === 'active').map((relation) => [relation.asset_id, relation])).values());
 }
 
-export function CmdbDetailPanel({ row, assets, services, canWrite, onClose, onEdit, onBind, onUnbind, onRestore }: Props) {
+export function CmdbDetailPanel({
+  row, assets, services, canWrite, onClose, onEdit, onBind, onUnbind, onRestore, onViewMonitoring, onViewProbes,
+}: Props) {
   const [bindOpen, setBindOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<{ asset_id: string; relation_role: string }>();
@@ -108,6 +112,10 @@ export function CmdbDetailPanel({ row, assets, services, canWrite, onClose, onEd
         <Tooltip title="收起详情"><Button type="text" aria-label="收起详情" icon={<ChevronRight size={18} />} onClick={onClose} /></Tooltip>
       </header>
       <div className="cmdb-inspector-body">
+        {service && (onViewMonitoring || onViewProbes) ? <Space wrap>
+          {onViewMonitoring ? <Button size="small" icon={<Activity size={15} />} onClick={onViewMonitoring}>查看服务监控</Button> : null}
+          {onViewProbes ? <Button size="small" icon={<Network size={15} />} onClick={onViewProbes}>查看 API 拨测</Button> : null}
+        </Space> : null}
         <section aria-label="基本信息"><div className="cmdb-inspector-section-heading"><h3>基本信息</h3>
           {canWrite ? <Button size="small" type="text" icon={<Pencil size={14} />} onClick={() => onEdit(row)}>编辑</Button> : null}</div>
           <Descriptions size="small" column={1} items={descriptionItems} />

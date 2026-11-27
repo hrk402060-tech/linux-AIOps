@@ -51,10 +51,10 @@ describe('DashboardPreviewPage', () => {
     render(<ConfigProvider><DashboardPreviewPage onNavigate={vi.fn()} /></ConfigProvider>);
 
     expect(await screen.findByRole('heading', { name: '综合总览' })).toBeInTheDocument();
-    expect(screen.getByText('需要关注')).toBeInTheDocument();
+    expect(await screen.findByText('需要关注')).toBeInTheDocument();
     expect(screen.getByText('服务运行态势')).toBeInTheDocument();
     expect(screen.getByText('统一待办')).toBeInTheDocument();
-    expect(screen.getByText('CMDB 编目')).toBeInTheDocument();
+    expect(screen.getByText('业务服务', { exact: true })).toBeInTheDocument();
     expect(screen.getByText('资源使用趋势')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'CPU 内存 磁盘资源趋势图' })).toBeInTheDocument();
     expect(screen.getByText('数据库连接耗尽')).toBeInTheDocument();
@@ -68,9 +68,17 @@ describe('DashboardPreviewPage', () => {
     await screen.findByText('生产环境巡检');
     fireEvent.click(screen.getByRole('button', { name: '进入服务监控' }));
     fireEvent.click(screen.getByRole('button', { name: '进入漏洞治理' }));
+    fireEvent.click(screen.getByRole('button', { name: /Kubernetes/ }));
+    fireEvent.click(screen.getByRole('button', { name: /服务器状态/ }));
+    fireEvent.click(screen.getByRole('button', { name: '查看业务服务' }));
+    fireEvent.click(screen.getByRole('button', { name: /当前待办/ }));
 
     expect(onNavigate).toHaveBeenNthCalledWith(1, 'observability');
     expect(onNavigate).toHaveBeenNthCalledWith(2, 'findings');
+    expect(onNavigate).toHaveBeenNthCalledWith(3, 'kubernetes-clusters');
+    expect(onNavigate).toHaveBeenNthCalledWith(4, 'server-monitoring');
+    expect(onNavigate).toHaveBeenNthCalledWith(5, 'cmdb');
+    expect(screen.getByRole('region', { name: '统一待办' })).toHaveFocus();
   });
 
   it('shows a recoverable error without leaving stale preview data', async () => {

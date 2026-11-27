@@ -279,6 +279,10 @@ def test_scoped_evidence_cannot_leak_or_claim_full_health(
     assert hidden["asset"] not in str(row)
     assert "192.0.2.99" not in str(row)
     assert row["asset_count"] == 1
+    exact = client.get("/api/v1/observability/services", params={"service_id": target["service"]})
+    assert [item["service_id"] for item in exact.json()["services"]] == [target["service"]]
+    outside = client.get("/api/v1/observability/services", params={"service_id": hidden["service"]})
+    assert outside.json()["services"] == []
     relation = database_session.scalar(select(CmdbServiceAsset).where(
         CmdbServiceAsset.asset_id == target["asset"],
     ))

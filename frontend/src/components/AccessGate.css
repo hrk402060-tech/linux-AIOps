@@ -29,7 +29,7 @@
 .platform-login .pl-mark span:nth-child(2) { background: #6e98f5; }
 .platform-login .pl-mark span:nth-child(3) { background: #5fbdab; }
 .platform-login .pl-header-help { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px; color: var(--pl-muted); font-size: 13px; background: none; border: 0; }
-.platform-login .pl-header-help:hover, .platform-login .pl-contact:hover, .platform-login .pl-forgot:hover { color: var(--pl-blue); }
+.platform-login .pl-header-help:hover, .platform-login .pl-forgot:hover { color: var(--pl-blue); }
 .platform-login .pl-main {
   display: grid;
   flex: 1;
@@ -78,8 +78,7 @@
 .platform-login .pl-submit.ant-btn-primary:hover { color: #fff; background: #1d4ed8; border-color: #1d4ed8; }
 .platform-login .pl-submit.ant-btn-primary:disabled { color: #fff; background: #6c95ec; border-color: #6c95ec; }
 .platform-login .pl-auth-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 27px; padding-top: 20px; color: #717c89; font-size: 12px; border-top: 1px solid var(--pl-line); }
-.platform-login .pl-auth-bottom > span, .platform-login .pl-contact { display: inline-flex; align-items: center; gap: 6px; }
-.platform-login .pl-contact { min-height: 32px; padding: 5px 0; color: #576b83; font-size: 12px; background: none; border: 0; }
+.platform-login .pl-auth-bottom > span { display: inline-flex; align-items: center; gap: 6px; }
 .platform-login .pl-footer { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 20px; width: 100%; min-height: 66px; margin: 0; padding: 19px var(--pl-gutter); color: #737e8a; font-size: 11px; border-top: 1px solid #e2e7ed; }
 .platform-login .pl-footer > span:last-child { display: inline-flex; align-items: center; gap: 7px; }
 .platform-login .pl-help-text { padding: 8px 0; color: #5d6978; font-size: 14px; line-height: 1.8; }
@@ -132,6 +131,6 @@
   .platform-login *, .platform-login *::before, .platform-login *::after { animation: none !important; transition: none !important; }
 }
 @media (pointer: coarse) {
-  .platform-login .pl-header-help, .platform-login .pl-contact, .platform-login .pl-forgot, .platform-login .pl-eye { min-height: 44px; min-width: 44px; }
+  .platform-login .pl-header-help, .platform-login .pl-forgot, .platform-login .pl-eye { min-height: 44px; min-width: 44px; }
   .platform-login .pl-forgot { top: -10px; }
 }

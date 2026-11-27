@@ -17,8 +17,8 @@ type ChangeFields = { additional_nodes?: number; target_version?: string; namesp
 const PAGE_SIZE = 50;
 const actions: Array<{ value: Action; label: string }> = [
   { value: 'scale', label: '节点扩容' }, { value: 'upgrade', label: '版本升级' },
-  { value: 'backup', label: '集群备份' }, { value: 'restore', label: '集群恢复' },
-  { value: 'helm', label: 'Helm 部署' },
+  { value: 'backup', label: '备份预检' }, { value: 'restore', label: '恢复预检' },
+  { value: 'helm', label: 'Helm 预检' },
 ];
 const labelPattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const statuses = {
@@ -185,6 +185,8 @@ export function KubernetesChangesPage({ initialCluster }: { initialCluster?: Kub
       {total > PAGE_SIZE && <Pagination simple current={page} pageSize={PAGE_SIZE} total={total} disabled={busy || loading}
         onChange={(value) => { clearResult(); setPage(value); }} />}
     </Space>
+    {action === 'backup' && <Alert type="info" message="支持登记已有备份及校验文件。生成备份暂未开放。" />}
+    {action === 'restore' && <Alert type="info" message="支持校验文件、登记候选目标及恢复预检。执行恢复暂未开放。" />}
     {capabilityError && <Alert type="error" showIcon message={capabilityError} />}
     {capabilities && <section className="k8s-change-capabilities" aria-label="变更能力">
       <div className="k8s-change-capabilities-heading">
@@ -196,7 +198,7 @@ export function KubernetesChangesPage({ initialCluster }: { initialCluster?: Kub
           <Tag color={item.status === 'preview_only' ? 'warning' : 'error'}>
             {item.status === 'preview_only' ? '仅预检' : '不可用'}
           </Tag>
-          <span>{item.label}</span>
+          <span>{actions.find(({ value }) => value === item.action)?.label ?? item.label}</span>
           <small>{item.reason}</small>
         </div>)}
       </div>
@@ -212,7 +214,8 @@ export function KubernetesChangesPage({ initialCluster }: { initialCluster?: Kub
         </Form.Item></>}
       </Form.Item>}</div>
       <Button type="primary" htmlType="submit" icon={<ListChecks size={16} />}
-        disabled={!cluster || loading || !!listError} loading={busy}>运行预检</Button>
+        disabled={!cluster || loading || !!listError || (action === 'helm' && !helmEnabled)}
+        loading={busy}>{action === 'restore' ? '运行恢复预检' : '运行预检'}</Button>
     </Form>
     {error && <Alert type="error" showIcon message={error} />}
     {result && <PreflightResult result={result} />}

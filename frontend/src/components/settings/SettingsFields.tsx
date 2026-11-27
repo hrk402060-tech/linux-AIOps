@@ -14,6 +14,10 @@ export function SettingsFields({ category, tab }: { category: SettingsCategory; 
         ['Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'Asia/Singapore', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles']
           .map((value) => ({ value, label: value }))
       } /></Form.Item>
+      <Form.Item name="login_support_url" label="登录页支持地址"
+        rules={[{ max: 512 }, { pattern: /^(?:https:\/\/\S+)?$/, message: '请输入 HTTPS 地址' }]}>
+        <Input maxLength={512} placeholder="https://support.example.com" />
+      </Form.Item>
     </> : null}
     {category === 'basic' && tab === 'display' ? <>
       <Form.Item name="display_density" label="显示密度" rules={[{ required: true }]}><Select options={[{ value: 'comfortable', label: '舒适' }, { value: 'compact', label: '紧凑' }]} /></Form.Item>

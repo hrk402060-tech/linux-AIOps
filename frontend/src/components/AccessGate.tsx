@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Form, Input, Modal, QRCode, Segmented } from 'antd';
-import { ArrowRight, CircleHelp, Eye, EyeOff, Headphones, KeyRound, Layers, LockKeyhole, UserRound } from 'lucide-react';
+import { ArrowRight, CircleHelp, ExternalLink, Eye, EyeOff, KeyRound, Layers, LockKeyhole, UserRound } from 'lucide-react';
 
 import { ApiError } from '../api/client';
 import {
@@ -13,6 +13,14 @@ import { getIdentityOptions, loginLdap, type IdentityOptions } from '../api/iden
 import { IdentityMfaGate } from './IdentityMfaGate';
 import './AccessGate.css';
 
+function publicSupportUrl(value?: string): string | undefined {
+  if (!value) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
+  } catch { return; }
+}
+
 export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUser) => void }) {
   const [loading, setLoading] = useState(false);
   const [petState, setPetState] = useState<PetState>('idle');
@@ -22,7 +30,7 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
   const [enrollmentError, setEnrollmentError] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [help, setHelp] = useState<'account' | 'password'>();
   const [identityOptions, setIdentityOptions] = useState<IdentityOptions>({ local_login_enabled: true, ldap_enabled: false, oidc_enabled: false });
   const [loginMethod, setLoginMethod] = useState<'local' | 'ldap'>('local');
   const [identityMfa, setIdentityMfa] = useState(() => new URLSearchParams(window.location.search).has('identity_mfa'));
@@ -104,8 +112,8 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
             <span className="pl-mark" aria-hidden="true"><span /><span /><span /><span /></span>
             <span>LINUX OPS</span>
           </div>
-          <button className="pl-header-help" type="button" aria-label="帮助与支持" onClick={() => setHelpOpen(true)}>
-            <CircleHelp size={17} aria-hidden="true" /><span>帮助与支持</span>
+          <button className="pl-header-help" type="button" aria-label="登录帮助" onClick={() => setHelp('account')}>
+            <CircleHelp size={17} aria-hidden="true" /><span>登录帮助</span>
           </button>
         </header>
         <div className="pl-main">
@@ -136,7 +144,7 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
                   onBlur={() => { if (!loadingRef.current) setPetState('idle'); }} />
               </Form.Item>
               <div className="pl-password-field">
-                <button className="pl-forgot" type="button" onClick={() => setHelpOpen(true)}>忘记密码？</button>
+                <button className="pl-forgot" type="button" onClick={() => setHelp('password')}>忘记密码？</button>
                 <Form.Item name="password" label="密码" rules={[{ required: true, message: '请输入密码' }]}>
                   <Input size="large" type={passwordVisible ? 'text' : 'password'}
                     prefix={<LockKeyhole size={18} aria-hidden="true" />}
@@ -173,9 +181,6 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
               ? <p className="pl-error" role="alert">{errorMessage}</p> : null}
             <div className="pl-auth-bottom">
               <span><KeyRound size={14} aria-hidden="true" />统一身份认证</span>
-              <button className="pl-contact" type="button" onClick={() => setHelpOpen(true)}>
-                <Headphones size={15} aria-hidden="true" />联系管理员
-              </button>
             </div>
           </section>
         </div>
@@ -184,10 +189,16 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
           <span><Layers size={13} aria-hidden="true" />资产 · 监控 · 自动化 · 治理</span>
         </footer>
       </div>
-      <Modal title="账号帮助" open={helpOpen} onCancel={() => setHelpOpen(false)}
+      <Modal title={help === 'password' ? '重置密码' : '登录帮助'} open={help !== undefined} onCancel={() => setHelp(undefined)}
         getContainer={false} width={400} closable={false}
-        footer={<Button type="primary" onClick={() => setHelpOpen(false)}>知道了</Button>}>
-        <p className="pl-help-text">账号开通、密码重置或二次验证问题，请联系平台管理员。</p>
+        footer={<Button type="primary" onClick={() => setHelp(undefined)}>关闭</Button>}>
+        {help === 'password' ? <p className="pl-help-text">{loginMethod === 'ldap'
+          ? 'LDAP / AD 密码由组织的身份系统管理，请通过组织的密码重置流程处理。'
+          : '向平台管理员提供用户名并申请重置。收到临时密码后登录，并按提示设置新密码。'}</p>
+          : <p className="pl-help-text">账号未开通、MFA 验证器丢失或统一身份登录异常时，请通过组织的支持渠道提交工单，并提供用户名和报错信息。</p>}
+        {publicSupportUrl(identityOptions.support_url) ? <Button type="link" icon={<ExternalLink size={15} />}
+          href={publicSupportUrl(identityOptions.support_url)} target="_blank" rel="noopener noreferrer">打开支持渠道</Button>
+          : <p className="pl-help-text">请在公司服务台提交账号支持工单。无法访问服务台时，由直属负责人协助联系平台管理员。</p>}
       </Modal>
       {identityMfa ? <IdentityMfaGate onAuthenticated={(user) => {
         clearIdentityFlow(); onAuthenticated(user);

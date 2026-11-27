@@ -34,7 +34,7 @@ async function openHelmPage() {
   render(<KubernetesChangesPage initialCluster={target} />);
   await waitFor(() => expect(screen.getByRole('button', { name: '运行预检' })).toBeEnabled());
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '变更类型' }));
-  fireEvent.click((await screen.findAllByText('Helm 部署')).at(-1)!);
+  fireEvent.click((await screen.findAllByText('Helm 预检')).at(-1)!);
 }
 
 describe('Kubernetes change preflight', () => {

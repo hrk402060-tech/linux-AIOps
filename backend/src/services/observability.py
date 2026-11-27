@@ -30,12 +30,13 @@ def get_services(
     health_status: str | None = None,
     visible_asset_ids: set[str] | None = None,
     monitoring_interval_seconds: int = DEFAULT_MONITORING_INTERVAL_SECONDS,
+    *, service_id: str | None = None,
 ) -> dict[str, object]:
     if health_status and health_status not in HEALTH_STATES:
         raise ValueError("无效的服务健康状态")
     freshness_limit_seconds = freshness_threshold_seconds(monitoring_interval_seconds)
     freshness_threshold = timedelta(seconds=freshness_limit_seconds)
-    catalog = _catalog_rows(session, query.strip(), business_id, visible_asset_ids)
+    catalog = _catalog_rows(session, query.strip(), business_id, visible_asset_ids, service_id)
     asset_ids = list({relation.asset_id for _, _, _, relation, _ in catalog if relation})
     snapshots = get_latest_snapshots(session, asset_ids)
     alerts = get_alerts(session, asset_ids)
@@ -72,6 +73,7 @@ def get_services(
 def _catalog_rows(
     session: Session, query: str, business_id: str | None,
     visible_asset_ids: set[str] | None,
+    service_id: str | None,
 ) -> list[tuple[CmdbBusiness, CmdbApplication, CmdbService, CmdbServiceAsset | None, Asset | None]]:
     statement = (
         select(CmdbBusiness, CmdbApplication, CmdbService, CmdbServiceAsset, Asset)
@@ -93,6 +95,8 @@ def _catalog_rows(
     )
     if business_id:
         statement = statement.where(CmdbBusiness.id == business_id)
+    if service_id:
+        statement = statement.where(CmdbService.id == service_id)
     if visible_asset_ids is not None:
         statement = statement.where(Asset.id.in_(visible_asset_ids))
     if query:

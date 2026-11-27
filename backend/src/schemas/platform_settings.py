@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -10,6 +11,24 @@ class BasicSettings(BaseModel):
     timezone: str = Field(min_length=1, max_length=64)
     display_density: Literal["comfortable", "compact"] = "comfortable"
     default_page: Literal["dashboard", "server-monitoring"] = "dashboard"
+    login_support_url: str = Field(default="", max_length=512)
+
+    @field_validator("login_support_url")
+    @classmethod
+    def validate_login_support_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        if any(char.isspace() or ord(char) < 32 or char == "\\" for char in value):
+            raise ValueError("请输入有效的 HTTPS 支持地址")
+        try:
+            parsed = urlsplit(value)
+            parsed.port
+        except ValueError as error:
+            raise ValueError("请输入有效的 HTTPS 支持地址") from error
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.password is not None:
+            raise ValueError("请输入不含登录凭据的 HTTPS 支持地址")
+        return value
 
     @field_validator("timezone")
     @classmethod

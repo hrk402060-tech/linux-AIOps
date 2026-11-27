@@ -1,7 +1,7 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { useState } from 'react';
-import { Alert, Button, Descriptions, Drawer, Empty, Input, Pagination, Progress, Select, Spin, Table, Tabs, Tag, Tooltip } from 'antd';
-import { Activity, Boxes, CircleAlert, Cpu, Database, Eye, HardDrive, Layers, Network, RefreshCw, Server } from 'lucide-react';
+import { Alert, Button, Descriptions, Drawer, Empty, Input, Pagination, Progress, Select, Spin, Table, Tag, Tooltip } from 'antd';
+import { Activity, ArrowLeft, Boxes, CircleAlert, Cpu, Database, Eye, HardDrive, Layers, List, Network, RefreshCw, Server } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
 import { kubernetesFailureMessage, type KubernetesCluster } from '../api/kubernetes';
@@ -28,7 +28,7 @@ const resourceKinds: Array<{ value: KubernetesResourceKind; label: string }> = [
   { value: 'services', label: 'Service' }, { value: 'events', label: 'Warning 事件' },
 ];
 const stats: Array<{
-  key: keyof KubernetesOverview['counts']; title: string; resource: string;
+  key: keyof KubernetesOverview['counts']; title: string; resource: KubernetesResourceKind;
   icon: LucideIcon;
 }> = [
   { key: 'nodes', title: '节点', resource: 'nodes', icon: Server },
@@ -82,6 +82,42 @@ function resourceDetailValue(value: unknown): string {
   return String(value);
 }
 
+function nodeInternalAddresses(value: unknown): string {
+  if (!Array.isArray(value)) return '—';
+  const addresses = value.flatMap((entry: unknown) =>
+    entry && typeof entry === 'object' && 'type' in entry && entry.type === 'InternalIP'
+      && 'address' in entry && typeof entry.address === 'string' && entry.address ? [entry.address] : [],
+  );
+  return [...new Set(addresses)].join('、') || '—';
+}
+
+function ResourceDetailFields({ item, observedAt, node }: {
+  item: KubernetesResourceItem; observedAt: string | null; node: boolean;
+}) {
+  const technical = <Descriptions column={1} size="small" bordered>
+    {Object.entries(item).filter(([key]) => !node || !['name', 'ready', 'kubelet_version'].includes(key)).map(([key, value]) =>
+      <Descriptions.Item key={key} label={key}>{resourceDetailValue(value)}</Descriptions.Item>)}
+  </Descriptions>;
+  if (!node) return <><div className="k8s-statusline k8s-times">采集时间 {date(observedAt)}</div>{technical}</>;
+  return <>
+    <Descriptions column={1} size="small" bordered>
+      <Descriptions.Item label="节点">{item.name}</Descriptions.Item>
+      <Descriptions.Item label="就绪状态">
+        <Tag color={item.ready === true ? 'success' : item.ready === false ? 'error' : 'default'}>
+          {item.ready === true ? '已就绪' : item.ready === false ? '未就绪' : '未知'}
+        </Tag>
+      </Descriptions.Item>
+      <Descriptions.Item label="内部 IP">{nodeInternalAddresses(item.addresses)}</Descriptions.Item>
+      <Descriptions.Item label="Kubelet 版本">{resourceDetailValue(item.kubelet_version)}</Descriptions.Item>
+      <Descriptions.Item label="采集时间">{date(observedAt)}</Descriptions.Item>
+    </Descriptions>
+    <details className="k8s-technical-fields">
+      <summary>技术字段</summary>
+      {technical}
+    </details>
+  </>;
+}
+
 export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConnections }: {
   currentUser: Pick<AuthUser, 'role'>; initialCluster?: KubernetesCluster; onOpenConnections: () => void;
 }) {
@@ -107,12 +143,29 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
   const unavailableMetrics = !metrics || metrics.state === 'unavailable';
   const state = data?.collection_state ?? 'unobserved';
   const stateColor = ['failed', 'cancelled'].includes(state) ? 'red' : state === 'partial' ? 'gold' : 'default';
+  const metricStatus = <Tag color={unavailableMetrics ? 'default' : metrics?.state === 'partial' ? 'gold' : 'green'}>
+    {unavailableMetrics ? '指标不可用' : metrics?.state === 'partial' ? '指标部分覆盖' : '指标已采集'}
+  </Tag>;
+  const openResources = (kind = resourceKind) => {
+    if (kind !== resourceKind) {
+      setResourceKind(kind);
+      setResourceStatusFilter('');
+      setResourceNamespace('');
+      setResourceSearch('');
+    }
+    setResourceTab('resources');
+  };
   return <section className="k8s-overview" aria-label="Kubernetes 集群总览" data-snapshot-id={data?.snapshot_run_id ?? undefined}>
     <div className="page-heading">
       <h1>集群总览</h1>
-      <Button type="primary" icon={<RefreshCw size={16} />} aria-label="采集最新数据"
-        loading={view.busy} disabled={!cluster || Boolean(disabled) || view.busy || view.collecting || Boolean(view.listError)}
-        onClick={() => void view.refresh()}>采集最新数据</Button>
+      <div className="k8s-heading-actions">
+        {resourceTab === 'resources'
+          ? <Button icon={<ArrowLeft size={16} />} onClick={() => setResourceTab('summary')}>返回总览</Button>
+          : <Button icon={<List size={16} />} disabled={!view.selectedId} onClick={() => openResources()}>资源清单</Button>}
+        <Button type="primary" icon={<RefreshCw size={16} />} aria-label="采集最新数据"
+          loading={view.busy} disabled={!cluster || Boolean(disabled) || view.busy || view.collecting || Boolean(view.listError)}
+          onClick={() => void view.refresh()}>采集最新数据</Button>
+      </div>
     </div>
     <div className="k8s-controls">
       <Select aria-label="选择 Kubernetes 集群" value={view.selectedId || undefined}
@@ -152,12 +205,14 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
           disabled={view.busy || !cluster || Boolean(disabled)} onChange={view.setCollectionInterval}
           options={[{ value: 0, label: '手动采集' }, { value: 60, label: '60 秒' }, { value: 300, label: '5 分钟' }]} />
       </div>
+      {resourceTab === 'summary' ? <>
       <div className="k8s-stats">
-        {stats.map(({ key, title, resource, icon: Icon }) => <div className="k8s-stat" key={key}>
-          <div><Icon size={17} /><span>{title}</span></div>
+        {stats.map(({ key, title, resource, icon: Icon }) => <button className="k8s-stat" key={key}
+          type="button" aria-label={`查看${title}资源清单`} onClick={() => openResources(resource)}>
+          <span className="k8s-stat-label"><Icon size={17} /><span>{title}</span></span>
           <strong data-testid={`k8s-count-${key}`}>{counts?.[key] ?? '—'}</strong>
           <small>{resourceHint(data, resource)}</small>
-        </div>)}
+        </button>)}
       </div>
       <div className="k8s-condition-row">
         <span>节点就绪 <strong>{counts?.nodes_ready ?? '—'}</strong></span>
@@ -166,9 +221,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
       </div>
       <section className="k8s-resources" aria-label="集群资源使用">
         <div className="k8s-section-heading"><h2>资源使用</h2>
-          <Tag color={unavailableMetrics ? 'default' : metrics?.state === 'partial' ? 'gold' : 'green'}>
-            {unavailableMetrics ? '指标不可用' : metrics?.state === 'partial' ? '部分覆盖' : '已采集'}
-          </Tag>
+          {metricStatus}
         </div>
         <div className="k8s-usage-grid">
           <Usage title="CPU 使用率" value={metrics?.cpu_percent}
@@ -203,16 +256,12 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
             data?.resources.events?.state === 'complete' ? '暂无 Warning 事件' : '尚无完整事件数据'
           } /> }} /></div>
       </section>
-      <section className="k8s-resource-browser" aria-label="集群资源清单"
+      </> : <section className="k8s-resource-browser" aria-label="集群资源清单"
         data-snapshot-id={resources.data?.run_id ?? undefined}>
         <div className="k8s-section-heading">
           <h2>资源清单</h2>
-          <Tabs activeKey={resourceTab} onChange={setResourceTab} items={[
-            { key: 'summary', label: '概览' },
-            { key: 'resources', label: '只读查看' },
-          ]} />
+          {metricStatus}
         </div>
-        {resourceTab === 'resources' ? <>
           <div className="k8s-resource-controls">
             <Select aria-label="资源类型" value={resourceKind} options={resourceKinds}
               onChange={(value: KubernetesResourceKind) => {
@@ -268,21 +317,14 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
             total={resources.data.available_count} showSizeChanger={false} onChange={resources.setPage} /> : null}
           <Drawer title={`${resourceKinds.find((item) => item.value === resourceKind)?.label ?? '资源'}详情`}
             open={resources.detailOpen} onClose={resources.clearDetail}
-            loading={resources.detailLoading} width={520}>
+            loading={resources.detailLoading} width="min(520px, 100vw)">
             {resources.detailError ? <Alert showIcon type="error" message={resources.detailError} /> : null}
             {resources.detail?.item ? <div data-snapshot-id={resources.detail.run_id}>
-              <div className="k8s-statusline k8s-times">采集时间 {date(resources.detail.observed_at)}</div>
-              <Descriptions column={1} size="small" bordered>
-              {Object.entries(resources.detail.item).map(([key, value]) =>
-                <Descriptions.Item key={key} label={key}>{resourceDetailValue(value)}</Descriptions.Item>)}
-              </Descriptions>
+              <ResourceDetailFields item={resources.detail.item} observedAt={resources.detail.observed_at}
+                node={resourceKind === 'nodes'} />
             </div> : null}
           </Drawer>
-        </> : <div className="k8s-resource-summary">
-          <span>在当前采集快照中按资源类型查看只读对象。</span>
-          <Button type="link" onClick={() => setResourceTab('resources')}>打开资源清单</Button>
-        </div>}
-      </section>
+      </section>}
     </> : null}
   </section>;
 }

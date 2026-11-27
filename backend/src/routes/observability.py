@@ -15,6 +15,7 @@ def read_services(
     request: Request,
     query: str = Query(default="", max_length=120),
     business_id: str | None = Query(default=None, max_length=36),
+    service_id: str | None = Query(default=None, max_length=36),
     status: str | None = Query(default=None),
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
@@ -23,6 +24,7 @@ def read_services(
         result = observability.get_services(
             session, query, business_id, status, visible_asset_ids(session, principal),
             request.app.state.platform_runtime["connection"]["collection_interval_seconds"],
+            service_id=service_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

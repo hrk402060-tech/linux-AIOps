@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AccessGate } from './AccessGate';
 import { LoginCompanion } from './LoginCompanion';
+import { getIdentityOptions } from '../api/identitySources';
 vi.mock('../api/identitySources', () => ({
   getIdentityOptions: vi.fn(async () => ({ local_login_enabled: true, ldap_enabled: false, oidc_enabled: false })),
 }));
@@ -233,16 +234,32 @@ it('toggles password visibility using Chinese accessible commands without submit
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it.each(['帮助与支持', '忘记密码？', '联系管理员'])('opens useful account help from %s without making network requests', async (action) => {
+it.each([
+  ['登录帮助', 'MFA 验证器丢失'],
+  ['忘记密码？', '收到临时密码后登录'],
+])('shows the appropriate process from %s without making network requests', async (action, expected) => {
   vi.stubGlobal('fetch', vi.fn());
   renderLogin();
   await userEvent.click(screen.getByRole('button', { name: action }));
   const dialog = await screen.findByRole('dialog');
-  expect(within(dialog).getByText('账号开通、密码重置或二次验证问题，请联系平台管理员。')).toBeInTheDocument();
-  expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
-  await userEvent.click(within(dialog).getByRole('button', { name: '知道了' }));
+  expect(dialog).toHaveTextContent(expected);
+  expect(dialog).toHaveTextContent('公司服务台提交账号支持工单');
+  expect(within(dialog).queryByRole('link')).not.toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole('button', { name: /关\s*闭/ }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('links to the configured public support channel from password recovery', async () => {
+  vi.mocked(getIdentityOptions).mockResolvedValueOnce({
+    local_login_enabled: true, ldap_enabled: false, oidc_enabled: false,
+    support_url: 'https://support.example.com/help',
+  });
+  renderLogin();
+  await userEvent.click(screen.getByRole('button', { name: '忘记密码？' }));
+  const link = await screen.findByRole('link', { name: '打开支持渠道' });
+  expect(link).toHaveAttribute('href', 'https://support.example.com/help');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
 });
 
 it('clears the success timer on unmount before handing control to the app', async () => {

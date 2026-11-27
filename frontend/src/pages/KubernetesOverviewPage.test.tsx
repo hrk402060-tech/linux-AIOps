@@ -41,7 +41,11 @@ const overview: KubernetesOverview = {
 };
 const item = {
   kind: 'Node', uid: 'node-one', name: 'node-a', namespace: null,
-  ready: true, kubelet_version: 'v1.31.2',
+  ready: false, kubelet_version: 'v1.31.2',
+  addresses: [
+    { type: 'InternalIP', address: '192.0.2.1' }, { type: 'InternalIP', address: '2001:db8::1' },
+    { type: 'ExternalIP', address: '192.0.2.2' },
+  ],
 };
 const resourceList: KubernetesResourceList = {
   cluster_id: cluster.id, kind: 'nodes', run_id: 'run-one', state: 'complete',
@@ -187,7 +191,7 @@ describe('KubernetesOverviewPage', () => {
   it('loads a selected resource kind and opens its read-only detail', async () => {
     show();
     await screen.findByText('12.5%');
-    fireEvent.click(screen.getByText('只读查看'));
+    fireEvent.click(screen.getByRole('button', { name: '查看节点资源清单' }));
     expect(await screen.findByText('node-a')).toBeInTheDocument();
     expect(getKubernetesResources).toHaveBeenCalledWith(
       cluster.id, 'nodes', { search: '', namespace: '', status: '', offset: 0, limit: 50, snapshot_run_id: 'run-one' },
@@ -198,7 +202,14 @@ describe('KubernetesOverviewPage', () => {
     expect(getKubernetesResource).toHaveBeenCalledWith(
       cluster.id, 'nodes', 'node-one', 'run-one', expect.any(AbortSignal),
     );
-    expect(screen.getAllByText('v1.31.2').length).toBeGreaterThanOrEqual(2);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(await dialog.findByText('未就绪')).toBeInTheDocument();
+    expect(dialog.getByText('192.0.2.1、2001:db8::1')).toBeVisible();
+    expect(dialog.getByText('v1.31.2')).toBeVisible();
+    expect(dialog.getByText('技术字段').parentElement).not.toHaveAttribute('open');
+    fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: '返回总览' }));
+    expect(screen.getByText('生产集群', { selector: 'strong' })).toBeInTheDocument();
   });
 
   it('shows partial resource snapshots without presenting a fake total', async () => {
@@ -208,7 +219,7 @@ describe('KubernetesOverviewPage', () => {
     });
     show();
     await screen.findByText('12.5%');
-    fireEvent.click(screen.getByText('只读查看'));
+    fireEvent.click(screen.getByRole('button', { name: '资源清单' }));
     expect(await screen.findByText('部分采集 · 总数未知')).toBeInTheDocument();
     expect(screen.getByText('可浏览 1 条')).toBeInTheDocument();
     expect(screen.queryByText('共 0 条')).not.toBeInTheDocument();
@@ -226,8 +237,9 @@ describe('KubernetesOverviewPage', () => {
     expect(await screen.findByText('指标不可用')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('k8s-count-nodes')).toHaveTextContent('1'));
     expect(screen.getByTestId('k8s-count-nodes').parentElement).toHaveTextContent('完整清单');
-    fireEvent.click(screen.getByText('只读查看'));
+    fireEvent.click(screen.getByRole('button', { name: '资源清单' }));
     expect(await screen.findByText('完整清单 · 节点 1 个')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: '集群资源清单' })).getByText('指标不可用')).toBeInTheDocument();
     expect(screen.queryByText('部分采集 · 总数未知')).not.toBeInTheDocument();
     expect(getKubernetesResources).toHaveBeenCalledWith(
       cluster.id, 'nodes', expect.objectContaining({ snapshot_run_id: 'run-one' }), expect.any(AbortSignal),
@@ -241,7 +253,7 @@ describe('KubernetesOverviewPage', () => {
     });
     show();
     await screen.findByText('12.5%');
-    fireEvent.click(screen.getByText('只读查看'));
+    fireEvent.click(screen.getByRole('button', { name: '资源清单' }));
     expect(await screen.findByText('完整清单 · 节点 1200 个')).toBeInTheDocument();
     expect(screen.getByText('清单仅展示部分资源')).toBeInTheDocument();
     expect(screen.getByText('可浏览 75 条')).toBeInTheDocument();
@@ -270,7 +282,7 @@ describe('KubernetesOverviewPage', () => {
       }));
     show();
     await screen.findByText('12.5%');
-    fireEvent.click(screen.getByText('只读查看'));
+    fireEvent.click(screen.getByRole('button', { name: '资源清单' }));
     expect(await screen.findByText('node-a')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();

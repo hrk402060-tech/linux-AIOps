@@ -59,7 +59,12 @@ export async function inviteIdentityUser(provider: IdentityProvider, payload: Id
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }), '外部账号邀请失败');
 }
-export interface IdentityOptions { local_login_enabled: boolean; ldap_enabled: boolean; oidc_enabled: boolean }
+export interface IdentityOptions {
+  local_login_enabled: boolean;
+  ldap_enabled: boolean;
+  oidc_enabled: boolean;
+  support_url?: string;
+}
 export async function getIdentityOptions(): Promise<IdentityOptions> {
   return parseApiResponse<IdentityOptions>(await apiFetch('/api/v1/auth/identity/options'), '登录方式加载失败');
 }

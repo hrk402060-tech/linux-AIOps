@@ -1,5 +1,5 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { canAccessPage } from '../utils/pageAccess';
 import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Tooltip, message } from 'antd';
 import { Archive, Eye, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search } from 'lucide-react';
@@ -16,7 +16,10 @@ import './cmdb-catalog.css';
 
 const typeLabels = { business: '业务系统', application: '应用', service: '服务', api: 'API' };
 
-export function CmdbPage({ currentUser, initialServiceId }: { currentUser: AuthUser; initialServiceId?: string }) {
+export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
+  currentUser: AuthUser; initialServiceId?: string;
+  onOpenService?: (page: 'observability' | 'probes', service: { id: string; name: string }) => void;
+}) {
   const [businesses, setBusinesses] = useState<CmdbBusinessTree[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,6 +34,7 @@ export function CmdbPage({ currentUser, initialServiceId }: { currentUser: AuthU
   const [modalType, setModalType] = useState<CmdbEntityType | null>(null);
   const [editing, setEditing] = useState<CmdbEntityRow | null>(null);
   const [selected, setSelected] = useState<CmdbEntityRow | null>(null);
+  const openingService = useRef(initialServiceId);
   const [discovery, setDiscovery] = useState<CmdbDiscoveryResponse | null>(null);
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
   const [discoveryTarget, setDiscoveryTarget] = useState<{ assetId: string; assetName: string; serviceName: string; source: 'systemd' | 'container' } | null>(null);
@@ -50,6 +54,11 @@ export function CmdbPage({ currentUser, initialServiceId }: { currentUser: AuthU
   const applications = useMemo(() => businesses.flatMap((item) => item.applications), [businesses]);
   const services = useMemo(() => applications.flatMap((item) => item.services), [applications]);
   const allRows = useMemo(() => flattenCmdbTree(businesses), [businesses]);
+  useEffect(() => {
+    if (!openingService.current) return;
+    const row = allRows.find((entry) => entry.type === 'service' && entry.entity.id === openingService.current);
+    if (row) { openingService.current = undefined; setSelected(row); }
+  }, [allRows]);
   const selectedRow = allRows.find((row) => row.key === selected?.key) ?? null;
   const rows = useMemo(() => allRows.filter((row) => {
     const text = `${row.entity.name} ${row.entity.code} ${row.entity.description}`.toLowerCase();
@@ -115,6 +124,10 @@ export function CmdbPage({ currentUser, initialServiceId }: { currentUser: AuthU
       <CmdbCatalogTree rows={allRows} matches={rows} selectedKey={selectedRow?.key} onSelect={setSelected} renderActions={renderActions} loading={loading}
         emptyText={query || businessId || applicationId || serviceId || assetId ? '暂无符合筛选条件的配置项' : '暂无配置项，请先创建业务系统'} />
       {selectedRow ? <CmdbDetailPanel key={selectedRow.key} row={selectedRow} assets={assets} services={services} canWrite={canWrite}
+        onViewMonitoring={onOpenService && selectedRow.entity.lifecycle_status === 'active' && canAccessPage(currentUser, 'observability')
+          ? () => onOpenService('observability', selectedRow.entity) : undefined}
+        onViewProbes={onOpenService && selectedRow.entity.lifecycle_status === 'active' && canAccessPage(currentUser, 'probes')
+          ? () => onOpenService('probes', selectedRow.entity) : undefined}
         onClose={() => setSelected(null)} onEdit={(row) => { setSelected(null); openEdit(row); }} onBind={bindAsset} onUnbind={unbindAsset} onRestore={restoreAsset} /> : null}
     </div>
     </div><CmdbEntityModal type={modalType} editing={editing} businesses={businesses} applications={applications} services={services} submitting={submitting} onClose={() => { setModalType(null); setEditing(null); }} onSubmit={save} />

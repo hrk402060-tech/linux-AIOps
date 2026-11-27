@@ -39,8 +39,8 @@ function resultTag(result: ProbeResult | null) {
 }
 function time(value: string) { return value ? formatPlatformDateTime(value, { hour12: false }) : '-'; }
 
-export function ProbesPage({ currentUser, initialServiceId, initialProbe }: {
-  currentUser: AuthUser; initialServiceId?: string; initialProbe?: { id: string; name: string };
+export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBackToService }: {
+  currentUser: AuthUser; initialServiceId?: string; initialProbe?: { id: string; name: string }; onBackToService?: () => void;
 }) {
   const readOnly = !canAccessPage(currentUser, 'probes', 'write');
   const isAdmin = currentUser.role === 'admin';
@@ -145,6 +145,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe }: {
   };
   return <section>{contextHolder}{error && <Alert type="error" showIcon message={error} closable onClose={() => setError('')} />}
     <div className="page-heading"><div><h1>服务/API 拨测</h1></div><Space>{isAdmin && policyReady ? <Button size="small" icon={<Settings2 size={15} />} onClick={() => setPolicyOpen(true)}>批准网段</Button> : null}<Tooltip title="刷新"><Button aria-label="刷新拨测" icon={<RefreshCw size={16} />} onClick={() => void load()} /></Tooltip><Button icon={<Plus size={16} />} disabled={readOnly || !canProbe} onClick={() => { form.resetFields(); setOpen(true); }}>新增目标</Button></Space></div>
+    {onBackToService ? <Button type="link" onClick={onBackToService}>返回原服务</Button> : null}
     {policyError ? <Alert type="error" showIcon message="批准网段读取失败" description={<>{policyError}<Button type="link" aria-label="重试读取批准网段" onClick={() => void loadPolicy()}>重试</Button></>} /> : null}
     <Space style={{ margin: '16px 0' }}><Select aria-label="筛选服务" style={{ width: 240 }} allowClear placeholder="全部服务" value={filter} onChange={(value) => { setFilter(value); setPage(1); }} options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Space>
     {!hasLoaded && loading ? <Spin aria-label="正在读取拨测目标" /> : null}

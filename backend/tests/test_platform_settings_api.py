@@ -32,6 +32,25 @@ def test_platform_settings_requires_admin(client) -> None:
     assert client.get("/api/v1/system/settings").status_code == 401
 
 
+def test_login_support_is_optional_public_and_validated(client) -> None:
+    options_path = "/api/v1/auth/identity/options"
+    assert "support_url" not in client.get(options_path).json()
+    base = client.get("/api/v1/system/settings").json()["settings"]["basic"]
+    path = "/api/v1/system/settings/basic"
+    for value in ("javascript:alert(1)", "https://user:password@example.com", "http://example.com"):
+        assert client.put(path, json={**base, "login_support_url": value}).status_code == 422
+    support_url = "https://support.example.com/accounts"
+    assert client.put(path, json={**base, "login_support_url": support_url}).status_code == 200
+    authorization = "Bearer test-admin-token-with-at-least-32-characters"
+    client.headers.pop("Authorization", None)
+    options = client.get(options_path)
+    assert options.status_code == 200
+    assert options.json()["support_url"] == support_url
+    assert "platform_name" not in options.json()
+    client.headers["Authorization"] = authorization
+    assert client.put(path, json=base).status_code == 200
+
+
 def test_settings_reject_stale_revision_and_keep_saved_values(client) -> None:
     body = client.get("/api/v1/system/settings").json()
     revision = body["revisions"]["connection"]

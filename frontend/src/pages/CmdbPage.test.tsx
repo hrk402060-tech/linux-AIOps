@@ -27,6 +27,28 @@ function response(body: unknown, status = 200) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('CmdbPage', () => {
+  it('jumps with the exact service ID and restores the selected service', async () => {
+    const catalog = structuredClone(tree);
+    const services = catalog.businesses[0].applications[0].services;
+    services.push({ ...services[0], id: 'service-2', name: '库存服务', code: 'STOCK', apis: [], assets: [] });
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) =>
+      Promise.resolve(response(url.includes('/cmdb/') ? catalog : assets))));
+    const open = vi.fn();
+    const view = render(<ConfigProvider><CmdbPage currentUser={admin} onOpenService={open} /></ConfigProvider>);
+    await user.click(await screen.findByRole('button', { name: '查看服务 支付 API' }));
+    const first = screen.getByRole('complementary', { name: '服务详情' });
+    await user.click(within(first).getByRole('button', { name: '查看服务监控' }));
+    expect(open).toHaveBeenLastCalledWith('observability', expect.objectContaining({ id: 'service-1' }));
+    await user.click(screen.getByRole('button', { name: '查看服务 库存服务' }));
+    await user.click(screen.getByRole('button', { name: '查看 API 拨测' }));
+    expect(open).toHaveBeenLastCalledWith('probes', expect.objectContaining({ id: 'service-2' }));
+    view.rerender(<ConfigProvider><CmdbPage key="return" currentUser={{ ...auditor, permissions: ['cmdb:read'] }}
+      initialServiceId="service-2" onOpenService={open} /></ConfigProvider>);
+    const reopened = await screen.findByRole('complementary', { name: '服务详情' });
+    expect(within(reopened).getByRole('heading', { name: '库存服务' })).toBeInTheDocument();
+    expect(within(reopened).queryByRole('button', { name: '查看服务监控' })).not.toBeInTheDocument();
+    expect(within(reopened).queryByRole('button', { name: '查看 API 拨测' })).not.toBeInTheDocument();
+  });
   it('loads service dependencies only when requested', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response(tree))

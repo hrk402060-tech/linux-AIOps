@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Key } from 'react';
 import { Alert, Button, Empty, Input, Select, Spin, Table, Tag, Tooltip, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ChevronDown, ChevronRight, Info, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight, Info, RefreshCw, Search } from 'lucide-react';
 
 import { getServiceObservability, type ObservableService, type ServiceObservabilityResponse } from '../api/observability';
 import { ServiceMonitoringDetail, formatEvidenceTime, type ServiceMonitoringActions } from '../components/ServiceMonitoringDetail';
@@ -23,7 +23,9 @@ const freshnessLabels: Record<ObservableService['freshness'], { label: string; c
   unobserved: { label: '未观测', color: 'default' },
 };
 
-export function ObservabilityPage(actions: ServiceMonitoringActions = {}) {
+export function ObservabilityPage({
+  catalogService, onBackToService, ...actions
+}: ServiceMonitoringActions & { catalogService?: { id: string; name: string }; onBackToService?: () => void } = {}) {
   const [data, setData] = useState(empty);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>();
@@ -37,8 +39,13 @@ export function ObservabilityPage(actions: ServiceMonitoringActions = {}) {
     const token = ++request.current;
     setLoading(true); setError('');
     try {
-      const result = await getServiceObservability({ query, status });
-      if (token === request.current) { setData(normalizeResponse(result)); setHasLoaded(true); }
+      const result = await getServiceObservability({ query, status, ...(catalogService ? { serviceId: catalogService.id } : {}) });
+      if (token === request.current) {
+        setData(normalizeResponse(result)); setHasLoaded(true);
+        if (catalogService && result.services.some(({ service_id }) => service_id === catalogService.id)) {
+          setExpanded([catalogService.id]);
+        }
+      }
     } catch (value) {
       if (token === request.current) {
         const text = value instanceof Error ? value.message : '服务监控加载失败';
@@ -46,10 +53,14 @@ export function ObservabilityPage(actions: ServiceMonitoringActions = {}) {
       }
     } finally { if (token === request.current) setLoading(false); }
   };
-  useEffect(() => { void load(); return () => { ++request.current; }; }, [status]);
+  useEffect(() => { void load(); return () => { ++request.current; }; }, [status, catalogService?.id]);
   const columns = serviceColumns();
   return <section className="observability-page">{holder}
-    <div className="page-heading"><h1>服务监控</h1><Button aria-label="刷新服务监控" icon={<RefreshCw size={17} />} onClick={() => void load()} /></div>
+    <div className="page-heading"><h1>服务监控</h1><div className="k8s-heading-actions">
+      {onBackToService ? <Button icon={<ArrowLeft size={16} />} onClick={onBackToService}>返回原服务</Button> : null}
+      <Button aria-label="刷新服务监控" icon={<RefreshCw size={17} />} onClick={() => void load()} />
+    </div></div>
+    {catalogService ? <Tag>{catalogService.name}</Tag> : null}
     {error ? <Alert role="alert" type="error" message={error} action={<button type="button" className="link-button" onClick={() => void load()}>重试</button>} /> : null}
     {!loading && !error && !data.summary.total ? <Alert type="info" showIcon message="暂无可观测服务" /> : null}
     <Spin spinning={loading} tip={loading ? '正在加载真实数据' : undefined}><div hidden={Boolean(error)} className={`observability-data-shell${loading && !hasLoaded ? ' is-loading' : ''}`}>

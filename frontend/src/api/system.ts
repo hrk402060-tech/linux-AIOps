@@ -40,7 +40,7 @@ export interface AuthPolicy {
 
 export interface PlatformSettingsResponse {
   settings: {
-    basic: { platform_name: string; timezone: string; display_density: 'comfortable' | 'compact'; default_page: 'dashboard' | 'server-monitoring' };
+    basic: { platform_name: string; timezone: string; display_density: 'comfortable' | 'compact'; default_page: 'dashboard' | 'server-monitoring'; login_support_url?: string };
     connection: { connect_timeout_seconds: number; heartbeat_seconds: number; host_key_policy: 'accept_first_memory' | 'registered_only'; retry_count: number; collection_interval_seconds: number; collection_scope: 'enabled_assets' | 'production_assets' };
     tasks: { max_concurrency: number; terminal_max_connections: number; execution_timeout_seconds: number; failure_policy: 'continue' | 'stop'; terminal_idle_timeout_seconds: number; terminal_max_duration_seconds: number; require_confirmation: boolean };
     notifications: { enabled: boolean; default_channel: 'email' | 'webhook' | 'both'; quiet_hours_enabled?: boolean; quiet_hours_start: string; quiet_hours_end: string; retry_count: number };

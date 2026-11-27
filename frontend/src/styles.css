@@ -489,24 +489,28 @@ button, input, textarea { letter-spacing: 0; }
 .task-list > button { width: 100%; color: inherit; font: inherit; text-align: left; background: transparent; cursor: pointer; }
 .dashboard-preview-page { width: 100%; max-width: none; margin: 0; }
 .preview-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-.preview-heading h1 { margin: 4px 0 5px; color: #16231d; font-size: clamp(28px, 3vw, 38px); line-height: 1.1; letter-spacing: 0; }
+.preview-heading h1 { margin: 4px 0 5px; color: #16231d; font-size: 28px; line-height: 1.1; letter-spacing: 0; }
 .preview-heading p:not(.eyebrow) { margin: 0; color: #718078; font-size: 13px; }
 .preview-heading-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 .preview-health-badge { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 11px; color: #277453; font-size: 12px; background: #eef8f1; border: 1px solid #cae8d3; border-radius: 18px; }
 .preview-health-badge.is-warning { color: #9b5e1e; background: #fff8ec; border-color: #f1d6a7; }
+.preview-health-badge.is-unknown { color: #505e5e; background: #edf1f1; border-color: #dce2e2; }
 .preview-health-badge i { width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
-.preview-kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-.preview-kpi { display: flex; gap: 11px; min-width: 0; min-height: 98px; padding: 16px 13px; background: #fff; border: 1px solid #dfe7e1; border-radius: 7px; box-shadow: 0 3px 12px rgb(26 56 41 / 4%); }
+.preview-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.preview-kpi { position: relative; display: flex; align-items: flex-start; gap: 9px; min-width: 0; min-height: 108px; padding: 13px 22px 12px 11px; background: #fff; border: 1px solid #dfe7e1; border-top-width: 3px; border-radius: 7px; text-align: start; font: inherit; }
+button.preview-kpi { cursor: pointer; }
+button.preview-kpi:hover, button.preview-kpi:focus-visible { border-color: #43896b; }
+.preview-kpi-arrow { position: absolute; top: 10px; right: 7px; color: #647870; }
 .preview-kpi-icon { display: grid; flex: 0 0 32px; place-items: center; width: 32px; height: 32px; color: #277655; background: #e8f4ed; border-radius: 7px; }
-.preview-kpi > div { min-width: 0; }
-.preview-kpi > div > span, .preview-kpi small { display: block; color: #708078; font-size: 11px; }
-.preview-kpi strong { display: block; margin: 4px 0 3px; overflow: hidden; color: #1d2d24; font-size: 23px; line-height: 25px; text-overflow: ellipsis; white-space: nowrap; }
+.preview-kpi-copy { min-width: 0; }
+.preview-kpi-copy > span, .preview-kpi small { display: block; color: #58685f; font-size: 12px; overflow-wrap: anywhere; }
+.preview-kpi strong { display: block; margin: 3px 0; color: #1d2d24; font-size: 22px; line-height: 25px; overflow-wrap: anywhere; }
 .preview-kpi-danger { border-top: 3px solid #b44343; }
 .preview-kpi-danger .preview-kpi-icon { color: #a83d3d; background: #fbeeee; }
 .preview-kpi-warning { border-top: 3px solid #c27a2c; }
 .preview-kpi-warning .preview-kpi-icon { color: #9e621e; background: #fff4df; }
-.preview-kpi-neutral { border-top: 3px solid #5183a0; }
-.preview-kpi-neutral .preview-kpi-icon { color: #326b8e; background: #eaf3f8; }
+.preview-kpi-neutral { border-top: 3px solid #8ca99d; }
+.preview-kpi-neutral .preview-kpi-icon { color: #46665a; background: #edf3f0; }
 .preview-main-grid { display: grid; grid-template-columns: minmax(0, 1.16fr) minmax(0, 1.16fr) minmax(270px, .84fr); gap: 12px; margin-bottom: 12px; }
 .preview-chart-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(310px, .85fr); gap: 12px; margin-bottom: 12px; }
 .preview-signal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
@@ -948,6 +952,10 @@ button, input, textarea { letter-spacing: 0; }
   .preview-heading { align-items: flex-start; flex-direction: column; gap: 14px; }
   .preview-heading-actions { width: 100%; justify-content: flex-start; }
   .preview-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preview-kpi { gap: 6px; padding: 10px 16px 10px 8px; }
+  .preview-kpi-icon { flex-basis: 26px; width: 26px; height: 26px; }
+  .preview-kpi-arrow { right: 3px; width: 12px; }
+  .preview-kpi strong { font-size: 18px; }
   .preview-main-grid, .preview-chart-grid, .preview-signal-grid { grid-template-columns: 1fr; }
   .preview-panel { min-height: 0; padding: 14px; }
   .preview-risk-chart { grid-template-columns: 86px 1fr; gap: 10px; }

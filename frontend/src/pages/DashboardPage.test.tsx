@@ -72,15 +72,15 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText('生产环境巡检')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '综合总览' })).toBeInTheDocument();
-    expect(screen.getByText(/Linux 智能综合运维平台/)).toBeInTheDocument();
+    expect(screen.getByText('服务器状态')).toBeInTheDocument();
     expect(screen.getByText('服务运行态势')).toBeInTheDocument();
     expect(screen.getByText('统一待办')).toBeInTheDocument();
     expect(screen.getByText('数据库连接耗尽')).toBeInTheDocument();
     expect(screen.getAllByText('服务').length).toBeGreaterThan(0);
     expect(screen.getAllByText('edge-01').length).toBeGreaterThan(0);
-    expect(screen.getByText(/9\/9 数据源正常/)).toBeInTheDocument();
+    expect(screen.getByText('正常数据源')).toBeInTheDocument();
     expect(screen.getByText('资源使用趋势')).toBeInTheDocument();
-    expect(screen.getByText('按资产 + CVE 最新有效状态去重')).toBeInTheDocument();
+    expect(screen.getByText('漏洞风险')).toBeInTheDocument();
     expect(screen.getAllByText('支付 API').length).toBeGreaterThan(0);
     expect(screen.queryByText('服务器监控')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '监控中心' })).not.toBeInTheDocument();

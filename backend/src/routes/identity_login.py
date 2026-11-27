@@ -43,9 +43,13 @@ def login_cookie(
 
 
 @router.get("/options")
-def login_options(session: Session = Depends(get_session)) -> dict[str, bool]:
+def login_options(request: Request, session: Session = Depends(get_session)) -> dict[str, bool | str]:
     try:
-        return identity_login.options(session)
+        options: dict[str, bool | str] = {**identity_login.options(session)}
+        support_url = request.app.state.platform_runtime["basic"].get("login_support_url")
+        if isinstance(support_url, str) and support_url:
+            options["support_url"] = support_url
+        return options
     except IdentitySourceError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
