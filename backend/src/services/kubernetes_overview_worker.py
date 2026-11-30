@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.config import Settings
 from src.models.kubernetes_cluster import KubernetesCluster
 from src.models.kubernetes_collection import KubernetesCollectionRun
+from src.services import kubernetes_prometheus
 from src.services.crypto import CredentialVault
 from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy
 from src.services.kubernetes_clusters import _decrypt_config
@@ -54,8 +55,15 @@ def process_next(factory: sessionmaker[Session], vault: CredentialVault, setting
             run = session.get(KubernetesCollectionRun, claim[0])
             cluster = session.get(KubernetesCluster, run.cluster_id)
             parsed = _decrypt_config(vault, cluster)
+            try:
+                prometheus_url = kubernetes_prometheus.source_for(
+                    settings.kubernetes_prometheus_sources, cluster.id, parsed.endpoint,
+                )
+            except (ValueError, RecursionError):
+                logger.warning("Invalid Kubernetes Prometheus source configuration")
+                prometheus_url = None
         budget = CollectionBudget(policy=policy(), guard=lambda: check_claim(factory, claim, policy()))
-        projection, state = collect_overview(parsed, budget)
+        projection, state = collect_overview(parsed, budget, prometheus_url)
         if not finalize(factory, claim, policy(), projection, state):
             cancel_claim(factory, claim)
     except CollectionRevoked:

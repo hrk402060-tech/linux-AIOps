@@ -25,6 +25,8 @@ _ERROR_MESSAGES = {
     "resource_expired": "资源分页已过期，请重新刷新",
     "inconsistent_snapshot": "资源分页版本不一致",
     "metrics_no_valid_samples": "没有有效的节点 Metrics 样本",
+    "prometheus_no_valid_samples": "Prometheus 没有匹配当前节点的有效样本",
+    "prometheus_query_failed": "Prometheus 查询失败",
     "nodes_unavailable": "节点清单不完整，无法汇总 Metrics",
 }
 _SNAPSHOT_LIMIT = 1000

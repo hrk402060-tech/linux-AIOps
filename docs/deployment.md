@@ -57,6 +57,26 @@ TypeScript、Vite 构建和 PostgreSQL 迁移检查。通过后只同步本阶�
 `20261117_53 -> 20261117_54`，重载已有 backend/frontend；不重建 PostgreSQL，
 不修改 `deploy/.env`、Compose、业务数据或真实 Kubernetes 集群。
 
+## Prometheus 资源指标后备源
+
+Metrics API 无有效样本时，可为指定集群启用 Prometheus。配置默认留空。
+将实际平台集群 ID、登记的 API Server 地址和受信 Prometheus 地址写入 `deploy/.env`，
+然后重新创建后端容器。以下地址和 ID 为示例。
+
+```dotenv
+KUBERNETES_PROMETHEUS_SOURCES='{"cluster-id":{"api_server":"https://192.0.2.10:6443","url":"http://192.0.2.10:30090"}}'
+```
+
+使用仅采集目标集群的专用 Prometheus。`node-exporter` 抓取任务的 `instance` 必须使用与
+Kubernetes Node `InternalIP` 对应的 IP 和端口。重叠网段的多集群或联邦数据源不适用。
+使用经过验证的 HTTPS，或在受控私网中使用 HTTP。后端只执行固定的即时指标查询，
+Prometheus 地址使用 IP 字面量，不跟随重定向且不发送 Kubernetes 凭据。
+
+CPU 使用最近两分钟非空闲用量，内存使用 `MemTotal - MemAvailable`，分母是参与汇总的节点总容量。
+采集时使用距离当前时间不超过 90 秒的原始样本时间。页面在集群快照有效且样本年龄未超过
+采集周期加 90 秒（最低 180 秒）的范围内显示数据。没有样本的节点不参与汇总。
+页面标注来源、覆盖范围和最早样本时间。已有 Metrics API 数据继续使用可分配容量口径。
+
 ## Kubernetes 集群接入
 
 本阶段提供管理员集群接入、集群总览和后台采集。先执行迁移

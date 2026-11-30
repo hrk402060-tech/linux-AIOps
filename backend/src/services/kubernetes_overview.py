@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from src.models.kubernetes_cluster import KubernetesCluster
 from src.models.kubernetes_collection import KubernetesCollectionRun
 from src.models.kubernetes_resource_snapshot import KubernetesResourceSnapshot
+from src.services.kubernetes_prometheus import expire_metrics
 from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy
 from src.services.kubernetes_overview_collect import KindResult, RESOURCE_KINDS
 from src.services.kubernetes_overview_jobs import current_run, db_now, utc, _requester_valid
@@ -121,13 +122,15 @@ def overview(session: Session, cluster: KubernetesCluster, policy: KubernetesTar
     success = next((run for run in rows if run.state == "complete" and _has_snapshot(run)), None)
     projection = {**empty, **snapshot.projection} if snapshot else empty
     observed_at = projection.get("observed_at")
+    now = db_now(session)
     freshness = "unobserved" if latest is None else "unavailable"
     if snapshot and snapshot.finished_at:
-        age = db_now(session) - utc(snapshot.finished_at)
+        age = now - utc(snapshot.finished_at)
         threshold = timedelta(seconds=max(180, cluster.collection_interval_seconds * 3))
         freshness = "fresh" if age <= threshold and latest.state not in {"failed", "cancelled"} else "stale"
     if cluster.lifecycle != "active":
         freshness = "unavailable"
+    projection["metrics"] = expire_metrics(projection["metrics"], now, cluster.collection_interval_seconds, freshness)
     errors = list(projection.get("errors", []))
     if latest and latest.error_code:
         errors.append(safe_error("collection", latest.error_code))

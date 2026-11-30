@@ -11,15 +11,19 @@ export interface KubernetesMetrics {
   state: 'unavailable' | 'complete' | 'partial';
   cpu_cores: number | null;
   cpu_allocatable_cores: number | null;
+  cpu_capacity_cores?: number | null;
   cpu_percent: number | null;
   memory_bytes: number | null;
   memory_allocatable_bytes: number | null;
+  memory_capacity_bytes?: number | null;
   memory_percent: number | null;
   covered_nodes: number;
   total_nodes: number | null;
   sample_time: string | null;
   window: string | null;
-  source: 'metrics.k8s.io';
+  source: 'metrics.k8s.io' | 'prometheus';
+  expired?: boolean;
+  expires_at?: string;
   error_code: string | null;
 }
 export interface KubernetesOverview {

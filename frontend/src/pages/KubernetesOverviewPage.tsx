@@ -1,5 +1,5 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Descriptions, Drawer, Empty, Input, Pagination, Progress, Select, Spin, Table, Tag, Tooltip } from 'antd';
 import { Activity, ArrowLeft, Boxes, CircleAlert, Cpu, Database, Eye, HardDrive, Layers, List, Network, RefreshCw, Server } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -49,6 +49,17 @@ function numeric(value: number | null | undefined, digits = 2): string {
 function bytes(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
   return `${(value / 1073741824).toFixed(2)} GiB`;
+}
+function useMetricExpiry(value: string | undefined): boolean {
+  const [, setExpiredAt] = useState(0);
+  const expiry = value ? Date.parse(value) : NaN;
+  useEffect(() => {
+    const delay = expiry - Date.now();
+    if (!Number.isFinite(delay) || delay <= 0) return;
+    const timer = window.setTimeout(() => setExpiredAt(expiry), delay);
+    return () => window.clearTimeout(timer);
+  }, [expiry]);
+  return Date.now() >= expiry;
 }
 function resourceHint(data: KubernetesOverview | null, resource: string): string {
   const summary = data?.resources[resource];
@@ -134,17 +145,21 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
     allowed && resourceTab === 'resources',
   );
   const { data, cluster } = view;
+  const sampleExpired = useMetricExpiry(data?.metrics.expires_at);
   if (!allowed) return <Alert showIcon type="info" message="当前阶段仅管理员可查看 Kubernetes 集群总览。" />;
   const stale = data?.freshness === 'stale' || Boolean(view.error && data);
   const disabled = cluster && cluster.lifecycle !== 'active';
   const metrics = data?.metrics;
+  const fromPrometheus = metrics?.source === 'prometheus';
+  const expiredMetrics = fromPrometheus && (metrics.expired || sampleExpired || stale || disabled || data?.freshness === 'unavailable');
+  const usage = expiredMetrics ? undefined : metrics;
   const warnings = data?.warnings ?? [];
   const counts = data?.counts;
   const unavailableMetrics = !metrics || metrics.state === 'unavailable';
   const state = data?.collection_state ?? 'unobserved';
   const stateColor = ['failed', 'cancelled'].includes(state) ? 'red' : state === 'partial' ? 'gold' : 'default';
-  const metricStatus = <Tag color={unavailableMetrics ? 'default' : metrics?.state === 'partial' ? 'gold' : 'green'}>
-    {unavailableMetrics ? '指标不可用' : metrics?.state === 'partial' ? '指标部分覆盖' : '指标已采集'}
+  const metricStatus = <Tag color={unavailableMetrics ? 'default' : expiredMetrics || metrics?.state === 'partial' ? 'gold' : 'green'}>
+    {unavailableMetrics ? '指标不可用' : expiredMetrics ? '指标已过期' : metrics?.state === 'partial' ? '指标部分覆盖' : '指标已采集'}
   </Tag>;
   const openResources = (kind = resourceKind) => {
     if (kind !== resourceKind) {
@@ -224,14 +239,15 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
           {metricStatus}
         </div>
         <div className="k8s-usage-grid">
-          <Usage title="CPU 使用率" value={metrics?.cpu_percent}
-            detail={`${numeric(metrics?.cpu_cores)} / ${numeric(metrics?.cpu_allocatable_cores)} 核`} />
-          <Usage title="内存使用率" value={metrics?.memory_percent}
-            detail={`${bytes(metrics?.memory_bytes)} / ${bytes(metrics?.memory_allocatable_bytes)}`} />
+          <Usage title="CPU 使用率" value={usage?.cpu_percent}
+            detail={`${numeric(usage?.cpu_cores)} / ${numeric(fromPrometheus ? usage?.cpu_capacity_cores : usage?.cpu_allocatable_cores)} 核`} />
+          <Usage title="内存使用率" value={usage?.memory_percent}
+            detail={`${bytes(usage?.memory_bytes)} / ${bytes(fromPrometheus ? usage?.memory_capacity_bytes : usage?.memory_allocatable_bytes)}`} />
         </div>
         <div className="k8s-statusline k8s-times">
-          <span>{metrics?.source ?? 'metrics.k8s.io'}</span>
-          <Tooltip title="参与用量和可分配资源汇总的同一组有效节点"><span>
+          <span>{fromPrometheus ? 'Prometheus / Node Exporter' : 'metrics.k8s.io'}</span>
+          {fromPrometheus ? <span>节点总容量</span> : null}
+          <Tooltip title={fromPrometheus ? 'CPU、内存和总容量按同一组节点汇总' : '参与用量和可分配资源汇总的同一组有效节点'}><span>
             {unavailableMetrics ? '—' : `${metrics?.covered_nodes} / ${metrics?.total_nodes ?? '—'}`} 个节点
           </span></Tooltip>
           <span>样本时间 {date(metrics?.sample_time)}</span><span>采样窗口 {metrics?.window ?? '—'}</span>

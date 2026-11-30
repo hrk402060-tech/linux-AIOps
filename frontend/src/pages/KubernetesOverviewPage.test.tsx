@@ -109,6 +109,24 @@ describe('KubernetesOverviewPage', () => {
     expect(refreshKubernetesOverview).not.toHaveBeenCalled();
   });
 
+  it.each(['fresh', 'stale'] as const)('labels Prometheus node capacity and %s values', async (freshness) => {
+    vi.mocked(getKubernetesOverview).mockResolvedValue({
+      ...overview, freshness,
+      metrics: { ...overview.metrics, source: 'prometheus', cpu_allocatable_cores: null,
+        cpu_capacity_cores: 8, memory_allocatable_bytes: null, memory_capacity_bytes: 4294967296, window: '2m' },
+    });
+    show();
+    expect(await screen.findByText('Prometheus / Node Exporter')).toBeInTheDocument();
+    if (freshness === 'stale') {
+      expect(screen.getByText('指标已过期')).toBeInTheDocument();
+      expect(screen.queryByText('12.5%')).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText('节点总容量')).toBeInTheDocument();
+      expect(screen.getByText('0.25 / 8.00 核')).toBeInTheDocument();
+      expect(screen.getByText('1.00 GiB / 4.00 GiB')).toBeInTheDocument();
+    }
+  });
+
   it('keeps failed, partial and stale data distinct from healthy zero values', async () => {
     vi.mocked(getKubernetesOverview).mockResolvedValue({
       ...overview, collection_state: 'partial', freshness: 'stale',

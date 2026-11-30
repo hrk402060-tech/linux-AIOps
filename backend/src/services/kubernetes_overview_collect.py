@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from src.services import kubernetes_prometheus
 from src.services.kubernetes_cluster_transport import KubernetesConnectionError
 from src.services.kubernetes_kubeconfig import ParsedKubeconfig
 from src.services.kubernetes_overview_metrics import summarize_metrics, unavailable_metrics
@@ -91,7 +92,9 @@ def read_kind(parsed: ParsedKubeconfig, kind: str, budget: CollectionBudget) -> 
     return KindResult("partial", list(collected.values()), "page_limit")
 
 
-def collect_overview(parsed: ParsedKubeconfig, budget: CollectionBudget) -> tuple[dict[str, object], str]:
+def collect_overview(
+    parsed: ParsedKubeconfig, budget: CollectionBudget, prometheus_url: str | None = None,
+) -> tuple[dict[str, object], str]:
     from src.services.kubernetes_overview_projection import project_resources, safe_error
     results = {kind: read_kind(parsed, kind, budget) for kind in RESOURCE_KINDS}
     projection = project_resources(results)
@@ -109,11 +112,15 @@ def collect_overview(parsed: ParsedKubeconfig, budget: CollectionBudget) -> tupl
             metrics = summarize_metrics(nodes.items, items, datetime.now(timezone.utc))
         except KubernetesConnectionError as exc:
             metrics = unavailable_metrics(nodes.total, exc.code)
+    native_complete = metrics["state"] == "complete"
+    if nodes.state == "complete" and nodes.items and metrics["state"] == "unavailable" and prometheus_url:
+        metrics = kubernetes_prometheus.collect(prometheus_url, nodes.items, budget)
     projection["metrics"] = metrics
     if metrics["error_code"]:
         projection["errors"].append(safe_error("metrics", str(metrics["error_code"])))
     complete = all(item.state == "complete" for item in results.values())
     observed = any(item.state == "complete" or item.items for item in results.values())
-    state = "complete" if complete and metrics["state"] == "complete" else ("partial" if observed else "failed")
+    # Cluster change preflight requires completeness from the native collection.
+    state = "complete" if complete and native_complete else ("partial" if observed else "failed")
     projection["observed_at"] = datetime.now(timezone.utc).isoformat() if observed else None
     return projection, state
