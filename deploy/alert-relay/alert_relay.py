@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from secrets import token_urlsafe
 import time
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 MAX_BODY_BYTES = 256 * 1024
@@ -19,6 +19,12 @@ MAX_ALERTS = 100
 
 class RelayError(ValueError):
     """Raised when an upstream payload cannot be safely relayed."""
+
+
+class DeliveryError(Exception):
+    def __init__(self, *, retryable: bool) -> None:
+        super().__init__("Platform alert delivery failed")
+        self.retryable = retryable
 
 
 def _text(value: object) -> str:
@@ -72,10 +78,33 @@ def forward(target_url: str, secret: str, payload: dict[str, Any], timeout: floa
         with urlopen(request, timeout=timeout) as response:
             status = int(response.status)
             if not 200 <= status < 300:
-                raise RelayError("Upstream rejected the alert")
+                raise DeliveryError(retryable=status >= 500)
             return status
-    except (HTTPError, URLError, TimeoutError, OSError) as exc:
-        raise RelayError("Upstream alert request failed") from exc
+    except HTTPError as exc:
+        exc.close()
+        raise DeliveryError(retryable=exc.code >= 500 or exc.code in {408, 429}) from exc
+    except OSError as exc:
+        raise DeliveryError(retryable=True) from exc
+
+
+def deliver_batch(
+    target: str, secret: str, items: list[dict[str, Any]], timeout: float,
+) -> tuple[int, dict[str, object]]:
+    accepted = rejected = 0
+    for item in items:
+        try:
+            forward(target, secret, item, timeout)
+        except DeliveryError as exc:
+            if exc.retryable:
+                # Alertmanager retries the batch, including items we already sent.
+                return 503, {"accepted": accepted, "rejected": rejected,
+                             "error": "relay_upstream_unavailable"}
+            rejected += 1
+        else:
+            accepted += 1
+    if rejected:
+        return 422, {"accepted": accepted, "rejected": rejected}
+    return 202, {"accepted": accepted}
 
 
 def _config() -> tuple[str, str, float]:
@@ -108,14 +137,17 @@ class RelayHandler(BaseHTTPRequestHandler):
             if length <= 0 or length > MAX_BODY_BYTES:
                 raise RelayError("Request body size is invalid")
             payload = json.loads(self.rfile.read(length))
-            target, secret, timeout = _config()
             requests = split_alerts(payload)
-            statuses = [forward(target, secret, item, timeout) for item in requests]
-            self._write_json(202, {"accepted": len(statuses)})
-        except (RelayError, ValueError, TypeError, json.JSONDecodeError) as exc:
-            self._write_json(400, {"error": str(exc)})
-        except Exception:
-            self._write_json(502, {"error": "relay_upstream_failed"})
+        except (ValueError, RecursionError):
+            self._write_json(400, {"error": "relay_invalid_payload"})
+            return
+        try:
+            target, secret, timeout = _config()
+        except RelayError:
+            self._write_json(503, {"error": "relay_not_configured"})
+            return
+        status, result = deliver_batch(target, secret, requests, timeout)
+        self._write_json(status, result)
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
