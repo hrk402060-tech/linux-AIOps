@@ -6,7 +6,10 @@ import hashlib
 import hmac
 import json
 import os
+import re
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from secrets import token_urlsafe
 import time
 from typing import Any
@@ -15,6 +18,8 @@ from urllib.request import Request, urlopen
 
 MAX_BODY_BYTES = 256 * 1024
 MAX_ALERTS = 100
+MAX_TOKEN_BYTES = 256
+TOKEN_PATTERN = re.compile(rb"[A-Za-z0-9_-]{32,%d}" % MAX_TOKEN_BYTES)
 
 
 class RelayError(ValueError):
@@ -107,7 +112,30 @@ def deliver_batch(
     return 202, {"accepted": accepted}
 
 
-def _config() -> tuple[str, str, float]:
+@dataclass(frozen=True)
+class RelayConfig:
+    target: str
+    secret: str = field(repr=False)
+    timeout: float
+    inbound_token: bytes = field(repr=False)
+
+
+def _read_inbound_token() -> bytes:
+    filename = os.environ.get("ALERT_RELAY_INBOUND_TOKEN_FILE", "").strip()
+    if not filename:
+        raise RelayError("ALERT_RELAY_INBOUND_TOKEN_FILE is required")
+    try:
+        with Path(filename).open("rb") as source:
+            raw = source.read(MAX_TOKEN_BYTES + 3)
+    except OSError as exc:
+        raise RelayError("Cannot read the relay inbound token file") from exc
+    token = raw.removesuffix(b"\n").removesuffix(b"\r")
+    if not TOKEN_PATTERN.fullmatch(token):
+        raise RelayError("The relay inbound token must be 32 to 256 URL-safe ASCII characters")
+    return token
+
+
+def load_config() -> RelayConfig:
     target = os.environ.get("ALERT_RELAY_TARGET_URL", "").strip()
     secret = os.environ.get("ALERT_RELAY_SECRET", "")
     try:
@@ -116,11 +144,22 @@ def _config() -> tuple[str, str, float]:
         raise RelayError("Invalid relay timeout") from exc
     if not target or not secret:
         raise RelayError("Relay target and secret are required")
-    return target, secret, timeout
+    token = _read_inbound_token()
+    if hmac.compare_digest(token, secret.encode("utf-8")):
+        raise RelayError("The inbound token and platform signing secret must be different")
+    return RelayConfig(target, secret, timeout, token)
+
+
+class RelayServer(ThreadingHTTPServer):
+    def __init__(self, address: tuple[str, int], config: RelayConfig) -> None:
+        self.config = config
+        super().__init__(address, RelayHandler)
 
 
 class RelayHandler(BaseHTTPRequestHandler):
-    server_version = "LinuxOpsAlertRelay/1.0"
+    server_version = "LinuxOpsAlertRelay/1.1"
+    server: RelayServer
+    timeout = 10
 
     def do_GET(self) -> None:
         if self.path != "/healthz":
@@ -132,22 +171,41 @@ class RelayHandler(BaseHTTPRequestHandler):
         if self.path != "/alertmanager":
             self.send_error(404)
             return
+        config = self.server.config
+        if not self._is_authorized(config.inbound_token):
+            self._write_json(401, {"error": "relay_unauthorized"})
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > MAX_BODY_BYTES:
-                raise RelayError("Request body size is invalid")
-            payload = json.loads(self.rfile.read(length))
-            requests = split_alerts(payload)
+            requests = split_alerts(self._read_payload())
+        except TimeoutError:
+            self._write_json(408, {"error": "relay_request_timeout"})
+            return
         except (ValueError, RecursionError):
             self._write_json(400, {"error": "relay_invalid_payload"})
             return
-        try:
-            target, secret, timeout = _config()
-        except RelayError:
-            self._write_json(503, {"error": "relay_not_configured"})
-            return
-        status, result = deliver_batch(target, secret, requests, timeout)
+        status, result = deliver_batch(config.target, config.secret, requests, config.timeout)
         self._write_json(status, result)
+
+    def _is_authorized(self, token: bytes) -> bool:
+        headers = self.headers.get_all("Authorization", [])
+        if len(headers) != 1:
+            return False
+        scheme, _, credential = headers[0].partition(" ")
+        return scheme.lower() == "bearer" and hmac.compare_digest(credential.encode("latin-1"), token)
+
+    def _read_payload(self) -> object:
+        lengths = self.headers.get_all("Content-Length", [])
+        if "Transfer-Encoding" in self.headers or len(lengths) != 1:
+            raise RelayError("Request framing is invalid")
+        if not re.fullmatch(r"[0-9]{1,6}", lengths[0]):
+            raise RelayError("Request framing is invalid")
+        length = int(lengths[0])
+        if not 1 <= length <= MAX_BODY_BYTES:
+            raise RelayError("Request body size is invalid")
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise RelayError("Request body is incomplete")
+        return json.loads(raw)
 
     def log_message(self, _format: str, *_args: object) -> None:
         return
@@ -157,6 +215,8 @@ class RelayHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
+        if status == 401:
+            self.send_header("WWW-Authenticate", "Bearer")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -169,7 +229,12 @@ def main() -> None:
         raise SystemExit("Invalid relay listen port") from exc
     if not 1 <= port <= 65535:
         raise SystemExit("Invalid relay listen port")
-    ThreadingHTTPServer((host, port), RelayHandler).serve_forever()
+    try:
+        config = load_config()
+    except RelayError as exc:
+        raise SystemExit(str(exc)) from None
+    with RelayServer((host, port), config) as server:
+        server.serve_forever()
 
 
 if __name__ == "__main__":

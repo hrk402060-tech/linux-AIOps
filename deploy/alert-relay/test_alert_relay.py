@@ -1,9 +1,23 @@
 import json
+from http.client import HTTPConnection
+from pathlib import Path
+from secrets import token_urlsafe
+from tempfile import TemporaryDirectory
+from threading import Thread
 from unittest.mock import Mock, patch
 import unittest
 from urllib.error import HTTPError, URLError
 
-from alert_relay import RelayError, deliver_batch, forward, sign_payload, split_alerts
+from alert_relay import (
+    DeliveryError,
+    RelayError,
+    RelayServer,
+    deliver_batch,
+    forward,
+    load_config,
+    sign_payload,
+    split_alerts,
+)
 
 
 class AlertRelayTests(unittest.TestCase):
@@ -83,6 +97,77 @@ class AlertRelayTests(unittest.TestCase):
 
         self.assertEqual(deliver_batch("http://backend.invalid", "secret", items, 3),
                          (202, {"accepted": 1}))
+
+
+class RelayAuthTests(unittest.TestCase):
+    def setUp(self) -> None:
+        token_dir = TemporaryDirectory()
+        self.addCleanup(token_dir.cleanup)
+        self.token_file = Path(token_dir.name) / "token"
+        self.token = token_urlsafe(32)
+        self.token_file.write_text(self.token + "\n", encoding="ascii")
+        variables = patch.dict("os.environ", {
+            "ALERT_RELAY_TARGET_URL": "http://backend.invalid/alerts",
+            "ALERT_RELAY_SECRET": token_urlsafe(32),
+            "ALERT_RELAY_INBOUND_TOKEN_FILE": str(self.token_file),
+        }, clear=True)
+        variables.start()
+        self.addCleanup(variables.stop)
+
+    def test_config_rejects_invalid_credential_files(self) -> None:
+        for contents in (None, b"", b"x" * 31, b"x" * 257, b"\xff" * 40,
+                         self.token.encode() + b"\n" + self.token.encode()):
+            with self.subTest(contents=contents):
+                self.token_file.unlink(missing_ok=True)
+                if contents is not None:
+                    self.token_file.write_bytes(contents)
+                with self.assertRaises(RelayError):
+                    load_config()
+
+    def test_config_rejects_missing_setting_or_reused_signing_secret(self) -> None:
+        for change in ({"ALERT_RELAY_INBOUND_TOKEN_FILE": ""},
+                       {"ALERT_RELAY_SECRET": self.token}):
+            with self.subTest(setting=next(iter(change))), patch.dict("os.environ", change):
+                with self.assertRaises(RelayError):
+                    load_config()
+
+    def _post(self, server: RelayServer, headers: list[tuple[str, str]], body: bytes) -> tuple[int, str | None]:
+        conn = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+        try:
+            conn.putrequest("POST", "/alertmanager")
+            for name, value in headers:
+                conn.putheader(name, value)
+            conn.endheaders(body)
+            with conn.getresponse() as response:
+                response.read()
+                return response.status, response.getheader("WWW-Authenticate")
+        finally:
+            conn.close()
+
+    @patch("alert_relay.forward")
+    def test_authentication_precedes_payload_read_and_delivery(self, deliver: Mock) -> None:
+        valid = ("Authorization", f"Bearer {self.token}")
+        length = ("Content-Length", "65536")
+        with RelayServer(("127.0.0.1", 0), load_config()) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                for auth in ([], [("Authorization", "Bearer wrong")], [valid, valid],
+                             [("Authorization", f"Basic {self.token}")]):
+                    self.assertEqual(self._post(server, [length, *auth], b""), (401, "Bearer"))
+                deliver.assert_not_called()
+                body = b'{"alerts":[{"fingerprint":"one"}]}'
+                length = ("Content-Length", str(len(body)))
+                for invalid_headers in ([length, length], [length, ("Transfer-Encoding", "chunked")]):
+                    self.assertEqual(self._post(server, [valid, *invalid_headers], body), (400, None))
+                deliver.assert_not_called()
+                self.assertEqual(self._post(server, [valid, length], body), (202, None))
+                deliver.assert_called_once()
+                deliver.side_effect = DeliveryError(retryable=True)
+                self.assertEqual(self._post(server, [valid, length], body), (503, None))
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
 
 
 if __name__ == "__main__":
