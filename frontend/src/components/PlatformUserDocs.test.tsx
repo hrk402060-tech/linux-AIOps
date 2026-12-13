@@ -159,6 +159,9 @@ describe('使用文档', () => {
     ] as const) {
       await userEvent.click(screen.getByRole('tab', { name: new RegExp(title) }));
       expect((await screen.findAllByText(content)).length).toBeGreaterThan(0);
+      if (title === 'K8s 只读查询') {
+        expect(screen.getByText(/验证并续期/)).toHaveTextContent('不会扩大权限');
+      }
     }
   });
 });

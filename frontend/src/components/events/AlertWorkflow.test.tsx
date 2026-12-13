@@ -12,6 +12,22 @@ const alert = {
 const stage = (name: string) => within(screen.getByRole('listitem', { name }));
 
 describe('AlertWorkflow', () => {
+  it.each(['readonly-kubernetes-2026.10.15', 'readonly-kubernetes-2026.11.30'])(
+    'recognizes Kubernetes evidence from %s without treating it as recovery', (policy_version) => {
+      render(<AlertWorkflow alert={{ ...alert, latest_analysis: {
+        status: 'completed', error_code: null, policy_version,
+      } as ExternalAlert['latest_analysis'] }} recordCount={3} />);
+      expect(stage('告警定位').getByText('已采集只读证据')).toBeInTheDocument();
+      expect(stage('恢复验证').getByText('待验证')).toBeInTheDocument();
+    });
+
+  it('shows blocked authorization even if the queue recorded a Kubernetes policy version', () => {
+    render(<AlertWorkflow alert={{ ...alert, latest_analysis: {
+      status: 'failed', error_code: 'diagnostic_authorization_required', policy_version: 'readonly-kubernetes-2026.11.30',
+    } as ExternalAlert['latest_analysis'] }} recordCount={1} />);
+    expect(stage('告警定位').getByText('专用只读授权待配置')).toBeInTheDocument();
+  });
+
   it('does not substitute a recovery notification for the mandatory diagnosis notification', () => {
     render(<AlertWorkflow alert={{ ...alert, latest_analysis: { status: 'completed' } as ExternalAlert['latest_analysis'],
       notification_summary: { total: 2, sent: 2, acknowledged: 2, pending: 0, failed: 0, blocked: 0, diagnostic_results: 0 },

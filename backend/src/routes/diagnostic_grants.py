@@ -6,7 +6,7 @@ from src.auth import AuthPrincipal, authenticated_operator, require_admin
 from src.database import get_session
 from src.models.asset import Asset
 from src.schemas.diagnostic_grant import DiagnosticConfirmation, DiagnosticGrantInput
-from src.schemas.kubernetes_grant import KubernetesGrantInput
+from src.schemas.kubernetes_grant import KubernetesGrantInput, KubernetesGrantRenewal
 from src.schemas.docker_grant import DockerGrantInput
 from src.schemas.mysql_grant import MySQLGrantInput
 from src.schemas.redis_grant import RedisGrantInput
@@ -27,11 +27,13 @@ def require_session_admin(principal: AuthPrincipal = Depends(require_admin)) -> 
 def list_grants(
     offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=50),
     asset_id: str | None = Query(default=None, max_length=36),
+    renewal_due: bool = Query(default=False),
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
 ) -> dict[str, object]:
     return service.list_grants(
-        session, offset, limit, asset_id, asset_access.visible_asset_ids(session, principal)
+        session, offset, limit, asset_id, asset_access.visible_asset_ids(session, principal),
+        renewal_due=renewal_due,
     )
 
 
@@ -79,6 +81,25 @@ def upsert_grant(
         raise HTTPException(status_code=409 if isinstance(exc, service.DiagnosticGrantConflict) else 400,
                             detail=str(exc)) from exc
     response.status_code = 201 if payload.expected_revision == 0 else 200
+    return service.serialize(session, item, session.get(Asset, item.asset_id))
+
+
+@router.post('/{asset_id}/renew')
+def renew_grant(
+    asset_id: str, request: Request, body: object = Body(...),
+    _admin: AuthPrincipal = Depends(require_session_admin), session: Session = Depends(get_session),
+) -> dict[str, object]:
+    from src.services import kubernetes_renewal
+
+    try:
+        payload = KubernetesGrantRenewal.model_validate(body)
+        item = kubernetes_renewal.renew(session, asset_id, payload, request.app.state.credential_vault,
+                                       authenticated_operator(request))
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail='续期参数无效，请检查有效期和新 Token') from exc
+    except (service.DiagnosticGrantInvalid, service.DiagnosticGrantConflict) as exc:
+        status = 409 if isinstance(exc, service.DiagnosticGrantConflict) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
     return service.serialize(session, item, session.get(Asset, item.asset_id))
 
 

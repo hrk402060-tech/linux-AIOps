@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import base64
 import hashlib
 import logging
@@ -43,13 +43,15 @@ def _utc(value: datetime) -> datetime:
 def effective_status(session: Session, grant: DiagnosticGrant, asset: Asset) -> str:
     if not grant.enabled:
         return 'disabled'
+    if grant.kind == 'kubernetes':
+        from src.services import kubernetes_grants
+        if asset.lifecycle_status != AssetLifecycleStatus.ENABLED:
+            return 'asset_disabled'
+        return kubernetes_grants.effective_status(grant, asset)
     if _utc(grant.expires_at) <= datetime.now(timezone.utc):
         return 'expired'
     if asset.lifecycle_status != AssetLifecycleStatus.ENABLED:
         return 'asset_disabled'
-    if grant.kind == 'kubernetes':
-        from src.services import kubernetes_grants
-        return kubernetes_grants.effective_status(grant, asset)
     if grant.kind == 'docker':
         from src.services import docker_grants
         return docker_grants.effective_status(grant, asset)
@@ -144,7 +146,7 @@ def serialize(session: Session, grant: DiagnosticGrant, asset: Asset) -> dict[st
 
 def list_grants(
     session: Session, offset: int, limit: int, asset_id: str | None,
-    visible_asset_ids: set[str] | None = None,
+    visible_asset_ids: set[str] | None = None, *, renewal_due: bool = False,
 ) -> dict[str, object]:
     from src.services.readonly_diagnostics import list_actions
     statement = select(DiagnosticGrant, Asset).join(Asset, Asset.id == DiagnosticGrant.asset_id)
@@ -152,8 +154,15 @@ def list_grants(
         statement = statement.where(DiagnosticGrant.asset_id == asset_id)
     if visible_asset_ids is not None:
         statement = statement.where(DiagnosticGrant.asset_id.in_(visible_asset_ids))
+    if renewal_due:
+        statement = statement.where(
+            DiagnosticGrant.kind == 'kubernetes', DiagnosticGrant.enabled.is_(True),
+            Asset.lifecycle_status == AssetLifecycleStatus.ENABLED, Asset.host == DiagnosticGrant.host,
+            DiagnosticGrant.expires_at <= datetime.now(timezone.utc) + timedelta(hours=6),
+        )
+    ordering = DiagnosticGrant.expires_at.asc() if renewal_due else DiagnosticGrant.updated_at.desc()
     total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-    rows = session.execute(statement.order_by(DiagnosticGrant.updated_at.desc(), DiagnosticGrant.id.desc())
+    rows = session.execute(statement.order_by(ordering, DiagnosticGrant.id.desc())
                            .offset(offset).limit(limit)).all()
     return {'total': total, 'items': [serialize(session, grant, asset) for grant, asset in rows],
             'catalog': [{**item, 'label': _ACTION_LABELS.get(str(item['id']), item['label'])}

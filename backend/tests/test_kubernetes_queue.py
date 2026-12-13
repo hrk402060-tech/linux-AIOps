@@ -10,6 +10,7 @@ from src.models.alert_notification import AlertNotification
 from src.models.diagnostic_grant import DiagnosticGrant
 from src.models.diagnostic_job import DiagnosticJob
 from src.services import diagnostic_job_claims, diagnostic_job_worker, alert_diagnostics
+from src.services import kubernetes_diagnostics
 from test_alerts_api import _connector, _ingest
 from test_diagnostic_grants import login_role
 from test_kubernetes_grants import payload
@@ -51,7 +52,7 @@ def test_kubernetes_attempt_never_uses_ssh_and_commits_outbox(
     job = database_session.get(DiagnosticJob, claim.job_id)
     attempt = database_session.get(RootCauseAnalysis, claim.analysis_id)
     assert job.status == 'completed'
-    assert attempt.policy_version == 'readonly-kubernetes-2026.10.15'
+    assert attempt.policy_version == kubernetes_diagnostics.POLICY_VERSION
     assert attempt.evidence['remediation'] == 'disabled'
     assert database_session.scalar(select(func.count()).select_from(AlertNotification).where(
         AlertNotification.analysis_id == attempt.id)) == 1

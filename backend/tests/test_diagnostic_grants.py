@@ -48,6 +48,9 @@ def enroll(client: TestClient, session: Session, secret: str) -> dict[str, objec
 def login_role(client: TestClient, session: Session, role: str) -> None:
     from src.services.auth import create_user
     user = create_user(session, 'diagnostic-' + role, 'Diagnostic-Test!2026', role, role, False)
+    if role != 'admin':
+        from test_user_asset_access import grant_features
+        grant_features(client, {'id': user.id}, ['alerts:write' if role == 'operator' else 'alerts:read'])
     client.headers.pop('Authorization', None)
     response = client.post('/api/v1/auth/login', json={
         'username': user.username, 'password': 'Diagnostic-Test!2026',

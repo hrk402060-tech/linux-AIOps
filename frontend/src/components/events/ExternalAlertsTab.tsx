@@ -15,7 +15,7 @@ import {
 import type { Asset } from '../../types/asset';
 import { AlertNotificationHistory } from './AlertNotificationHistory';
 import './AlertNotifications.css';
-import { AlertWorkflow } from './AlertWorkflow';
+import { AlertWorkflow, hasReadOnlyEvidence } from './AlertWorkflow';
 import { RecoveryVerificationPanel } from './RecoveryVerificationPanel';
 import { DiagnosticJobActionModal, type DiagnosticJobAction } from './DiagnosticJobActionModal';
 import { DiagnosticJobHistoryPanel } from './DiagnosticJobHistoryPanel';
@@ -186,8 +186,7 @@ function AlertDetailDrawer({ detail, currentUser, onClose, onUpdated, onCancelJo
     ? '专用只读身份待授权，未连接服务器、未执行命令。'
     : analysis?.status === 'partial' ? '只读诊断部分采集失败，证据不完整，需人工排查。'
     : analysis?.error_code ? `只读诊断失败（${analysis.error_code}），证据不完整，需人工排查。`
-    : ['readonly-linux-2026.10.07', 'readonly-kubernetes-2026.10.15', 'readonly-docker-2026.10.15',
-      'readonly-mysql-2026.10.22'].includes(analysis?.policy_version ?? '') ? '固定只读动作形成采集证据，不能独立证明根因或已恢复；处理仍需人工确认。'
+    : hasReadOnlyEvidence(analysis) ? '固定只读动作形成采集证据，不能独立证明根因或已恢复；处理仍需人工确认。'
     : '专用只读授权和服务连接器尚未配置；历史研判结果不代表已获得授权。';
   const evidence = Object.entries(analysis?.evidence ?? {});
   return <Drawer title={alert ? `${alert.title} · 研判详情` : '告警研判详情'} open={detail !== null} onClose={onClose} width="min(680px, 100vw)">

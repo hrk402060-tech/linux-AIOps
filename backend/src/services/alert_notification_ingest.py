@@ -45,7 +45,10 @@ def record_receipt(
 
 
 def enqueue_diagnosis(session: Session, alert: Alert, analysis: RootCauseAnalysis) -> None:
-    evidence = json.dumps(redact(analysis.evidence), ensure_ascii=False, default=str)[:4000]
+    if analysis.evidence.get('collection_mode') == 'restricted_read_only_kubernetes':
+        evidence = '分组只读证据及采集限制见告警研判详情'
+    else:
+        evidence = json.dumps(redact(analysis.evidence), ensure_ascii=False, default=str)[:4000]
     with session.no_autoflush:
         alert_notifications.enqueue(
             session, f"diagnostic:{analysis.id}", "diagnostic_result", alert.id, analysis.id,

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from src.models.ssh_host_key import SshHostKey
 from test_diagnostic_grants import login_role
+from test_user_asset_access import grant_features
 from test_user_asset_scope_alerts import _grant, _sign_in, _user
 
 
@@ -72,6 +73,7 @@ def test_scoped_operator_cannot_read_hidden_diagnostic_grants_or_audit(
     assert client.post("/api/v1/diagnostic-grants", json=hidden).status_code == 201
 
     user = _user(client)
+    grant_features(client, user, ["alerts:read", "audit-log:read"])
     _grant(client, user, str(allowed["asset_id"]))
     _sign_in(client, user)
 

@@ -71,3 +71,14 @@ class KubernetesGrantInput(DiagnosticConfirmation):
     @classmethod
     def bounded_expiry(cls, value: datetime) -> datetime:
         return DiagnosticGrantInput.bounded_expiry(value)
+
+
+class KubernetesGrantRenewal(DiagnosticConfirmation):
+    expected_revision: int = Field(ge=1)
+    expires_at: datetime
+    token: str = Field(min_length=1, max_length=16384)
+
+    @field_validator('expires_at')
+    @classmethod
+    def bounded_expiry(cls, value: datetime) -> datetime:
+        return DiagnosticGrantInput.bounded_expiry(value)

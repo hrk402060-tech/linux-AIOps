@@ -4,9 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from src.models.alert_notification import AlertNotification
+from src.services import diagnostic_job_claims, diagnostic_job_worker
 from src.services import kubernetes_diagnostics as collector, kubernetes_transport as transport
 from test_kubernetes_diagnostics import document, run_collection
+from test_kubernetes_queue import authorized_kubernetes as authorized_kubernetes
 
 NAMESPACES = ['production', 'logging', 'monitoring']
 
@@ -50,6 +56,33 @@ def test_event_flood_does_not_starve_other_namespaces_or_workloads() -> None:
     assert all(1 <= call.kwargs['limit'] <= 50 for call in remote.request.call_args_list)
 
 
+@pytest.mark.usefixtures('authorized_kubernetes')
+def test_final_scope_warning_reaches_outbox_even_when_raw_evidence_exceeds_mail_limit(
+    client: TestClient, database_session: Session,
+) -> None:
+    def request(namespace: str, resource: str, cursor: str = '', limit: int = 50) -> dict:
+        rows = [{'metadata': {'name': f'ordinary-{i}-' + 'a' * 55, 'namespace': namespace},
+                 'status': {'phase': 'Running'}} for i in range(limit)]
+        if namespace == 'monitoring' and resource == 'events':
+            rows[-1] = {**item(resource, namespace), 'message': 'do-not-disclose'}
+        return document(resource, rows)
+
+    inputs = collection(Mock(request=Mock(side_effect=request)))
+    inputs[0].action_ids = ['kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events']
+    result = run_collection(inputs)
+    assert result['status'] == 'partial'
+    assert len(json.dumps(result['evidence'])) > 4000
+    assert '已省略' in result['summary']
+    claim = diagnostic_job_claims.claim_next(database_session)
+    with patch.object(collector, 'collect', return_value=result):
+        assert diagnostic_job_worker.execute_claim(client.app.state.session_factory,
+                                                   client.app.state.credential_vault, claim)
+    notice = database_session.scalar(select(AlertNotification).where(AlertNotification.analysis_id == claim.analysis_id))
+    assert 'monitoring' in notice.body and 'FailedMount' in notice.body
+    assert 'do-not-disclose' not in notice.body and 'ordinary-' not in notice.body
+    assert '恢复未经验证' in notice.body
+
+
 @pytest.mark.parametrize('failure', ['item_limit', 'evidence_limit', 'http_forbidden'])
 def test_deployment_failure_does_not_skip_other_workload_types(failure: str) -> None:
     def request(namespace: str, resource: str, cursor: str = '', limit: int = 50) -> dict:
@@ -60,7 +93,7 @@ def test_deployment_failure_does_not_skip_other_workload_types(failure: str) -> 
             if failure == 'evidence_limit':
                 for row in rows:
                     row['metadata']['name'] = 'a' * 240
-            return document(resource, rows, 'more')
+            return document(resource, rows, '' if failure == 'evidence_limit' else 'more')
         return document(resource, [item(resource, namespace)])
 
     remote = Mock(request=Mock(side_effect=request))

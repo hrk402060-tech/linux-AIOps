@@ -16,7 +16,7 @@ from src.services.kubernetes_transport import (
     FAILURE_CODES, KubernetesTransport, KubernetesTransportError, NAMESPACE, TOTAL_SECONDS, endpoint_target,
 )
 
-POLICY_VERSION = 'readonly-kubernetes-2026.10.15'
+POLICY_VERSION = 'readonly-kubernetes-2026.11.30'
 MAX_EVIDENCE_CHARS = 12000
 MAX_ITEMS = 150
 MAX_PAGES = 3
@@ -26,12 +26,24 @@ ACTIONS = {'kubernetes.pods': ('pods',), 'kubernetes.events': ('events',),
 
 
 @dataclass
+class _ScopeEvidence:
+    namespace: str
+    rows: list[dict[str, object]] = field(default_factory=list)
+    omitted: dict[str, int] = field(default_factory=dict)
+
+    def encode(self) -> str:
+        payload = {'namespace': self.namespace, 'items': self.rows}
+        if self.omitted:
+            payload['omitted'] = self.omitted
+        return json.dumps(payload, ensure_ascii=True, separators=(',', ':'))
+
+
+@dataclass
 class _Observation:
     revision: int
     evidence: dict[str, str] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
     items_read: int = 0
-    group_items: dict[str, int] = field(default_factory=dict)
     item_quota: int = MAX_ITEMS
     evidence_quota: int = MAX_EVIDENCE_CHARS - METADATA_RESERVE
 
@@ -39,18 +51,17 @@ class _Observation:
         return {'collection_mode': 'restricted_read_only_kubernetes', 'read_only': 'true',
                 'remediation': 'disabled', 'grant_revision': str(self.revision),
                 'policy_version': POLICY_VERSION,
-                'action_errors': json.dumps(self.errors, ensure_ascii=True)}
+                'action_errors': json.dumps(self.errors, ensure_ascii=True, separators=(',', ':'))}
 
     def combined(self) -> dict[str, str]:
         return {**self.metadata(), **self.evidence}
 
-    def store(self, key: str, namespace: str, rows: list[dict[str, object]],
-              quota: int) -> None:
-        encoded = json.dumps({'namespace': namespace, 'items': rows}, ensure_ascii=True,
-                             separators=(',', ':'))
+    def store(self, key: str, scope: _ScopeEvidence) -> None:
+        encoded = scope.encode()
         other = sum(len(value) for name, value in self.evidence.items() if name != key)
         # Reserve space for every scoped action's fixed error code and mandatory metadata.
-        if len(encoded) > quota or len(encoded) + other > MAX_EVIDENCE_CHARS - METADATA_RESERVE:
+        if (len(encoded) > self.evidence_quota
+            or len(encoded) + other > MAX_EVIDENCE_CHARS - METADATA_RESERVE):
             raise KubernetesTransportError('evidence_limit')
         self.evidence[key] = encoded
 
@@ -149,54 +160,46 @@ def _observe(transport: KubernetesTransport, actions: list[str], namespaces: lis
     for namespace in namespaces:
         for action in actions:
             key = action + ':' + namespace
-            rows: list[dict[str, object]] = []
-            for resource in ACTIONS[action]:
+            scope = _ScopeEvidence(namespace)
+            resources = ACTIONS[action]
+            # Reserve omission counts so one resource cannot take space from a sibling.
+            scope_overhead = len(_ScopeEvidence(namespace, omitted=dict.fromkeys(resources, MAX_ITEMS)).encode())
+            evidence_quota = (observation.evidence_quota - scope_overhead) // len(resources)
+            resource_quota = observation.item_quota // len(resources)
+            for resource in resources:
                 try:
-                    _resource(transport, resource, namespace, key, rows, observation, authorize)
+                    _resource(transport, resource, key, scope, observation, authorize,
+                              resource_quota, evidence_quota)
                 except KubernetesTransportError as exc:
                     observation.errors[f'{key}:{resource}'] = exc.code
                 authorize()
 
 
-def _resource_quotas(key: str, namespace: str, observation: _Observation) -> tuple[int, int]:
-    types = len(ACTIONS[key.split(':', 1)[0]])
-    empty_size = len(json.dumps({'namespace': namespace, 'items': []},
-                               ensure_ascii=True, separators=(',', ':')))
-    current_size = len(observation.evidence.get(key, '')) or empty_size
-    # Each resource retains its own share even if a previous resource was truncated.
-    evidence_quota = min(observation.evidence_quota, current_size
-                         + (observation.evidence_quota - empty_size) // types)
-    return observation.item_quota // types, evidence_quota
-
-
-def _resource(transport: KubernetesTransport, resource: str, namespace: str, key: str,
-              rows: list[dict[str, object]], observation: _Observation,
-              authorize: Callable[[], None]) -> None:
+def _resource(transport: KubernetesTransport, resource: str, key: str, scope: _ScopeEvidence,
+              observation: _Observation, authorize: Callable[[], None],
+              resource_quota: int, evidence_quota: int) -> None:
     continuation = ''
     seen: set[str] = set()
-    resource_quota, evidence_quota = _resource_quotas(key, namespace, observation)
-    group_count = observation.group_items.get(key, 0)
-    resource_count = 0
+    candidates: list[dict[str, object]] = []
+    first_row = len(scope.rows)
     for page in range(MAX_PAGES):
         authorize()
-        remaining = min(resource_quota - resource_count, observation.item_quota - group_count,
-                        MAX_ITEMS - observation.items_read)
+        remaining = min(resource_quota - len(candidates), MAX_ITEMS - observation.items_read)
         if remaining <= 0:
             raise KubernetesTransportError('item_limit')
-        document = transport.request(namespace, resource, continuation, limit=min(50, remaining))
+        document = transport.request(scope.namespace, resource, continuation, limit=min(50, remaining))
         authorize()
-        items, continuation = project_list(document, resource, namespace)
+        items, continuation = project_list(document, resource, scope.namespace)
         if len(items) > remaining:
             raise KubernetesTransportError('item_limit')
         observation.items_read += len(items)
-        resource_count += len(items)
-        group_count += len(items)
-        observation.group_items[key] = group_count
-        if not items:
-            observation.store(key, namespace, rows, evidence_quota)
-        for item in items:
-            observation.store(key, namespace, rows + [item], evidence_quota)
-            rows.append(item)
+        candidates.extend(items)
+        retained = _retain_rows(candidates, evidence_quota)
+        scope.rows[first_row:] = retained
+        if omitted := len(candidates) - len(retained):
+            scope.omitted[resource] = omitted
+            observation.errors[f'{key}:{resource}'] = 'evidence_limit'
+        observation.store(key, scope)
         authorize()
         if not continuation:
             return
@@ -207,14 +210,87 @@ def _resource(transport: KubernetesTransport, resource: str, namespace: str, key
             raise KubernetesTransportError('page_limit')
 
 
+def _retain_rows(rows: list[dict[str, object]], budget: int) -> list[dict[str, object]]:
+    retained = []
+    for row in sorted(rows, key=_evidence_priority, reverse=True):
+        size = len(json.dumps(row, ensure_ascii=True, separators=(',', ':'))) + 1
+        if size <= budget:
+            retained.append(row)
+            budget -= size
+    return retained
+
+
+def _evidence_priority(row: dict[str, object]) -> int:
+    if row['kind'] == 'Event':
+        return 2 if row.get('type') == 'Warning' else 0
+    if row['kind'] == 'Pod':
+        phase = row.get('phase')
+        if phase in ('Failed', 'Unknown'):
+            return 3
+        if phase == 'Pending' or (phase == 'Running' and (
+            _count(row, 'ready_containers') < _count(row, 'container_count')
+            or _condition_matches(row, ('Ready', 'ContainersReady'), ('False', 'Unknown'))
+        )):
+            return 2
+        return 1 if phase == 'Running' and _count(row, 'restarts') else 0
+    if (any(_count(row, field) > 0 for field in ('unavailableReplicas', 'numberUnavailable'))
+        or _replicas_below(row, 'readyReplicas', 'replicas')
+        or _replicas_below(row, 'numberReady', 'desiredNumberScheduled')
+        or _condition_matches(row, ('Available', 'Progressing'), ('False', 'Unknown'))
+        or _condition_matches(row, ('ReplicaFailure',), ('True',))):
+        return 2
+    return 0
+
+
+def _count(row: dict[str, object], name: str) -> int:
+    value = row.get(name)
+    return value if isinstance(value, int) else 0
+
+
+def _replicas_below(row: dict[str, object], ready: str, expected: str) -> bool:
+    # Kubernetes omits zero ready counts for some workload kinds.
+    return _count(row, ready) < _count(row, expected)
+
+
+def _condition_matches(row: dict[str, object], types: tuple[str, ...], states: tuple[str, ...]) -> bool:
+    conditions = row.get('conditions')
+    return isinstance(conditions, list) and any(
+        isinstance(condition, dict) and condition.get('type') in types and condition.get('status') in states
+        for condition in conditions
+    )
+
+
+def _summary(observation: _Observation) -> str:
+    if not observation.evidence:
+        return '只读 K8s 采集失败，需管理员人工排查。'
+    groups = [json.loads(encoded) for encoded in observation.evidence.values()]
+    omitted = sum(sum(group.get('omitted', {}).values()) for group in groups)
+    rows = [row for group in groups for row in group['items']]
+    hints: dict[str, str] = {}
+    for row in sorted(rows, key=_evidence_priority, reverse=True):
+        if not _evidence_priority(row):
+            break
+        kind = row['kind']
+        category = kind if kind in ('Pod', 'Event') else 'Workload'
+        target = row.get('involved_object', row)
+        name = target['name']
+        reason = row.get('reason') or row.get('phase') or '副本或状态异常'
+        if kind == 'Pod' and reason == 'Running':
+            reason = '未就绪' if _evidence_priority(row) > 1 else '有重启记录'
+        hints.setdefault(category, f"{row['namespace']}/{target['kind']}/{name} ({reason})")
+    details = f'K8s 只读证据 {len(groups)} 组，保留 {len(rows)} 条'
+    if omitted:
+        details += f'，已省略 {omitted} 条已读取记录'
+    if observation.errors:
+        details += '，采集不完整'
+    if hints:
+        details += '。关注对象：' + '、'.join(hints.values())
+    return details + '。根因与恢复需人工核实。'
+
+
 def _result(observation: _Observation) -> dict[str, object]:
     status = 'failed' if not observation.evidence else 'partial' if observation.errors else 'completed'
-    summary = {
-        'failed': '\u53ea\u8bfb K8s \u91c7\u96c6\u5931\u8d25\uff0c\u9700\u7ba1\u7406\u5458\u4eba\u5de5\u6392\u67e5\u3002',
-        'partial': '\u5df2\u4fdd\u7559\u90e8\u5206 K8s \u53ea\u8bfb\u8bc1\u636e\uff1b\u91c7\u96c6\u4e0d\u5b8c\u6574\uff0c\u9700\u4eba\u5de5\u6838\u5b9e\u3002',
-        'completed': '\u5df2\u53d6\u5f97\u6388\u6743\u8303\u56f4\u7684 K8s \u53ea\u8bfb\u8bc1\u636e\uff0c\u6839\u56e0\u4e0e\u6062\u590d\u4ecd\u9700\u4eba\u5de5\u6838\u5b9e\u3002',
-    }[status]
-    result = {'status': status, 'summary': summary, 'evidence': observation.combined()}
+    result = {'status': status, 'summary': _summary(observation), 'evidence': observation.combined()}
     if status == 'failed':
         code = next(iter(observation.errors.values()), 'transport_failed')
         code = code if code in FAILURE_CODES else 'transport_failed'

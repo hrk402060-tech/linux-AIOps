@@ -32,6 +32,9 @@ export interface KubernetesDiagnosticGrantInput {
   action_ids: string[]; expires_at: string; endpoint: string; service_account_namespace: string;
   service_account_name: string; namespaces: string[]; token?: string; ca_pem?: string; rbac_confirmed: true;
 }
+export interface KubernetesGrantRenewal {
+  expected_revision: number; confirmation: string; reason: string; expires_at: string; token: string;
+}
 export interface DockerDiagnosticGrantInput {
   kind: 'docker'; asset_id: string; expected_revision: number; confirmation: string; reason: string;
   endpoint: string; proxy_identity: string; token?: string; ca_pem?: string; action_ids: string[];
@@ -72,9 +75,10 @@ async function request<T>(url: string, options?: RequestInit, safeError?: string
   }
   return await response.json() as T;
 }
-export function getDiagnosticGrants(offset = 0, assetId?: string): Promise<DiagnosticGrantList> {
-  const query = new URLSearchParams({ offset: String(offset), limit: '50' });
+export function getDiagnosticGrants(offset = 0, assetId?: string, renewalDue = false, limit = 50): Promise<DiagnosticGrantList> {
+  const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   if (assetId) query.set('asset_id', assetId);
+  if (renewalDue) query.set('renewal_due', 'true');
   return request(`${endpoint}?${query}`);
 }
 export async function saveDiagnosticGrant(payload: DiagnosticGrantInput): Promise<DiagnosticGrant> {
@@ -94,6 +98,18 @@ export function revokeDiagnosticGrant(assetId: string, payload: {
   expected_revision: number; confirmation: string; reason: string;
 }): Promise<DiagnosticGrant> {
   return request(`${endpoint}/${encodeURIComponent(assetId)}/revoke`, { method: 'POST', body: JSON.stringify(payload) });
+}
+export async function renewKubernetesGrant(assetId: string, payload: KubernetesGrantRenewal): Promise<DiagnosticGrant> {
+  try {
+    return await request(`${endpoint}/${encodeURIComponent(assetId)}/renew`, {
+      method: 'POST', body: JSON.stringify(payload), signal: AbortSignal.timeout(20_000),
+    }, '续期验证失败，请检查新 Token、有效期、证书和只读权限');
+  } catch (error) {
+    if (!(error instanceof DiagnosticApiError)) throw new Error('续期结果未知，请刷新授权记录后确认');
+    if (error.status === 403) throw new DiagnosticApiError('当前账号无权续期', 403);
+    if (error.status === 409) throw new DiagnosticApiError('资产或授权已变化，请核对后重试', 409);
+    throw error;
+  }
 }
 export function getDiagnosticGrantAudit(assetId: string): Promise<{ items: DiagnosticGrantAudit[] }> {
   return request(`${endpoint}/${encodeURIComponent(assetId)}/audit`);

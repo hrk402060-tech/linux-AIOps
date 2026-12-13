@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EventsPage } from './EventsPage';
@@ -37,6 +37,25 @@ function stubApi(status = 'partial') {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+it('opens the administrator reminder with the current asset and due filter, then clears the filter', async () => {
+  const mock = stubApi();
+  const normal = mock.getMockImplementation()!;
+  mock.mockImplementation((input) => String(input).includes('renewal_due=true') && String(input).includes('limit=1')
+    ? Promise.resolve({ ok: true, status: 200, json: async () => ({ total: 2, items: [], catalog: [] }) })
+    : normal(input));
+  render(<ConfigProvider theme={{ token: { motion: false } }}>
+    <EventsPage currentUser={{ ...auditor, role: 'admin' }} initialAssetId="asset-1" />
+  </ConfigProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Kubernetes 授权待续期 2' }));
+  expect(await screen.findByRole('checkbox', { name: '仅看待续期' })).toBeChecked();
+  await screen.findByText('暂无待续期的 Kubernetes 授权');
+  expect(mock).toHaveBeenCalledWith('/api/v1/diagnostic-grants?offset=0&limit=50&asset_id=asset-1&renewal_due=true',
+    expect.anything());
+  fireEvent.click(screen.getByRole('checkbox', { name: '仅看待续期' }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith('/api/v1/diagnostic-grants?offset=0&limit=50&asset_id=asset-1',
+    expect.anything()));
+}, 30_000);
+
 it('adds grants within the existing alert page and preserves its original tabs', async () => {
   const mock = stubApi();
   render(<ConfigProvider theme={{ token: { motion: false } }}><EventsPage currentUser={auditor} /></ConfigProvider>);
@@ -44,6 +63,7 @@ it('adds grants within the existing alert page and preserves its original tabs',
   expect(await screen.findByText('暂无只读诊断授权')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新增只读授权' })).not.toBeInTheDocument();
   expect(screen.getAllByRole('tab')).toHaveLength(5);
+  expect(mock.mock.calls.some(([url]) => String(url).includes('renewal_due'))).toBe(false);
   expect(mock).toHaveBeenCalledWith('/api/v1/diagnostic-grants?offset=0&limit=50', expect.anything());
 }, 30_000);
 

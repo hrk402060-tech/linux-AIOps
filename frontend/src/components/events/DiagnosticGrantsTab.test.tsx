@@ -89,6 +89,73 @@ async function completeForm(dialog: ReturnType<typeof within>, confirmation = ' 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('DiagnosticGrantsTab', () => {
+  it.each([400, 403, 409])('protects expired-grant renewal drafts and masks HTTP %s errors', async (status) => {
+    const expired = { ...kubernetesGrant, expires_at: dayjs().subtract(1, 'day').toISOString(), effective_status: 'expired' };
+    const mock = stubApi(1, true);
+    const normal = mock.getMockImplementation()!;
+    mock.mockImplementation((input, init) => String(input).startsWith('/api/v1/diagnostic-grants?')
+      ? response({ total: 1, items: [expired], catalog: kubernetesCatalog })
+      : String(input).endsWith('/asset-1/renew') ? response({ detail: 'do-not-display' }, status)
+      : normal(input, init));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: '续期 node-1 只读授权' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('apps、metrics')).toBeInTheDocument();
+    const field = dialog.getByLabelText('新 ServiceAccount Token');
+    const submit = dialog.getByRole('button', { name: '验证并续期' });
+    fireEvent.change(dialog.getByLabelText('续期原因'), { target: { value: '更新令牌' } });
+    fireEvent.change(dialog.getByLabelText('资产名称确认'), { target: { value: 'node-1' } });
+    for (const name of ['wrong', 'diagnostic-reader']) {
+      const claims = btoa(JSON.stringify({ sub: `system:serviceaccount:observability:${name}`,
+        exp: dayjs().add(1, 'day').unix() })).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+      fireEvent.change(field, { target: { value: `e30.${claims}.rotated` } });
+      if (name === 'wrong') expect(submit).toBeDisabled();
+    }
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    if (status === 400) {
+      expect(await dialog.findByText(/续期验证失败/)).toBeInTheDocument();
+      await waitFor(() => expect(submit).toBeEnabled());
+      fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(document.body.textContent).not.toContain('do-not-display');
+    expect(mock.mock.calls.filter(([url]) => String(url).endsWith('/asset-1/renew'))).toHaveLength(1);
+  });
+
+  it('flags expiring Kubernetes grants and submits only a confirmed token renewal', async () => {
+    const expiring = { ...kubernetesGrant, expires_at: dayjs().add(2, 'hour').toISOString() };
+    const mock = stubApi(1, true);
+    const normal = mock.getMockImplementation()!;
+    mock.mockImplementation((input, init) => String(input).startsWith('/api/v1/diagnostic-grants?')
+      ? response({ total: 1, items: [expiring], catalog: kubernetesCatalog })
+      : String(input).endsWith('/asset-1/renew') ? response({ ...expiring, revision: 4 })
+      : normal(input, init));
+    show();
+    expect(await screen.findByText('即将到期')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '续期 node-1 只读授权' }));
+    const dialog = within(await screen.findByRole('dialog', { name: '续期 Kubernetes 只读授权' }));
+    const submit = dialog.getByRole('button', { name: '验证并续期' });
+    const claims = btoa(JSON.stringify({ sub: 'system:serviceaccount:observability:diagnostic-reader',
+      exp: dayjs().add(1, 'day').unix() })).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    const token = `e30.${claims}.newtoken`;
+    fireEvent.change(dialog.getByLabelText('新 ServiceAccount Token'), { target: { value: token } });
+    fireEvent.change(dialog.getByLabelText('续期原因'), { target: { value: '更新即将到期的令牌' } });
+    fireEvent.change(dialog.getByLabelText('资产名称确认'), { target: { value: 'wrong' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText('资产名称确认'), { target: { value: ' node-1 ' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => {
+      const call = mock.mock.calls.find(([url]) => String(url).endsWith('/asset-1/renew'));
+      expect(call).toBeDefined();
+      const body = JSON.parse(String(call?.[1]?.body));
+      expect(body).toEqual({ token, expected_revision: 3, confirmation: 'node-1',
+        reason: '更新即将到期的令牌', expires_at: expect.any(String) });
+      expect(dayjs(body.expires_at).unix()).toBeLessThan(dayjs().add(1, 'day').unix());
+    });
+  });
+
   it('shows Docker proxy identity and masked credentials while locking the edited grant kind', async () => {
     stubDocker(); show();
     expect(await screen.findByText('https://192.0.2.10:443')).toBeInTheDocument();
@@ -245,6 +312,7 @@ describe('DiagnosticGrantsTab', () => {
       ? response({ total: 1, items: [kubernetesGrant], catalog: kubernetesCatalog }) : normal(input, init));
     show(role);
     await screen.findByText('observability / diagnostic-reader');
+    expect(screen.queryByRole('button', { name: '续期 node-1 只读授权' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '新增只读授权' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '配置 node-1 只读授权' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '撤销 node-1 只读授权' })).not.toBeInTheDocument();

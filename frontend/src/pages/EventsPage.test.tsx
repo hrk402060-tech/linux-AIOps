@@ -67,7 +67,7 @@ function stubApi(analysisStatus = 'completed', rotateResponse?: Promise<unknown>
     if (route === 'POST /api/v1/alerts/alert-1/diagnostics') return response({ id: 'job-1', alert_id: 'alert-1', status: analysisStatus, display_status: analysisStatus });
     if (route === 'GET /api/v1/alerts/alert-1') return response(shownAlert);
     if (route === 'GET /api/v1/alerts') return response({ total: 1, items: [shownAlert] });
-    if (route === 'GET /api/v1/alert-connectors') return response([{ id: 'connector-1', name: '生产 Prometheus', source_type: 'prometheus', status: 'active', secret_masked: '****7A2F', operator: 'admin', created_at: '2026-09-18T00:00:00Z', updated_at: '2026-09-18T00:00:00Z', rotated_at: null }]);
+    if (route === 'GET /api/v1/alert-connectors') return response([{ id: 'connector-1', name: externalAlert.connector_name, source_type: 'prometheus', status: 'active', secret_masked: '****7A2F', operator: 'admin', created_at: '2026-09-18T00:00:00Z', updated_at: '2026-09-18T00:00:00Z', rotated_at: null }]);
     if (route === 'PATCH /api/v1/alerts/alert-1/status') return response(externalAlert);
     if (route === 'POST /api/v1/alerts/alert-1/incident') return response({ incident_id: 'incident-1' });
     if (route === 'POST /api/v1/alert-connectors/connector-1/rotate') {
@@ -345,7 +345,7 @@ it('shows masked connector secrets and hides every write action from auditors', 
   stubApi();
   render(<ConfigProvider theme={{ token: { motion: false } }}><EventsPage currentUser={auditor} /></ConfigProvider>);
   await user.click(screen.getByRole('tab', { name: '接入连接器' }));
-  await screen.findByText('生产告警');
+  await screen.findByText(externalAlert.connector_name);
   expect(screen.queryByText('HMAC Webhook 接入')).not.toBeInTheDocument();
   expect(await screen.findByText('****7A2F')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '新建连接器' })).not.toBeInTheDocument();

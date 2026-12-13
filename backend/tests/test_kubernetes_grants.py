@@ -106,6 +106,7 @@ def test_kubernetes_role_cannot_configure(client: TestClient, database_session: 
     login_role(client, database_session, role)
     assert client.get('/api/v1/diagnostic-grants').status_code == 200
     assert client.post('/api/v1/diagnostic-grants', json=data).status_code == 403
+    assert client.post(f"/api/v1/diagnostic-grants/{data['asset_id']}/renew", json={}).status_code == 403
 
 
 def test_secret_invalid_types_never_echo(client: TestClient, database_session: Session) -> None:

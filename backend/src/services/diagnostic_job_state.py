@@ -58,7 +58,8 @@ def attempt(session: Session, job: DiagnosticJob, status: str = 'running') -> Ro
     job.attempt_count += 1
     grant = session.scalar(select(DiagnosticGrant).where(DiagnosticGrant.asset_id == job.asset_id))
     if grant is not None and grant.kind == 'kubernetes':
-        policy = 'readonly-kubernetes-2026.10.15'
+        from src.services.kubernetes_diagnostics import POLICY_VERSION
+        policy = POLICY_VERSION
     elif grant is not None and grant.kind == 'docker':
         policy = 'readonly-docker-2026.10.15'
     elif grant is not None and grant.kind == 'mysql':

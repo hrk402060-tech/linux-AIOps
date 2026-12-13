@@ -182,6 +182,66 @@ def test_partial_preserves_previous_page(collection: tuple[SimpleNamespace, Mock
     assert len(json.loads(result['evidence']['kubernetes.pods:production'])['items']) == 1
     assert code in result['evidence']['action_errors']
 
+@pytest.mark.parametrize('action,resource,status', [
+    ('kubernetes.pods', 'pods', {'phase': 'Failed'}),
+    ('kubernetes.events', 'events', {}),
+    ('kubernetes.workloads', 'deployments', {'replicas': 2, 'readyReplicas': 1}),
+    ('kubernetes.workloads', 'statefulsets', {'replicas': 2}),
+    ('kubernetes.workloads', 'daemonsets', {'desiredNumberScheduled': 1}),
+])
+def test_evidence_limit_preserves_anomaly_from_later_page(
+    collection: tuple[SimpleNamespace, Mock, Mock], monkeypatch: pytest.MonkeyPatch,
+    action: str, resource: str, status: dict[str, object],
+) -> None:
+    grant, _, remote = collection
+    grant.action_ids = [action]
+    monkeypatch.setattr(collector, 'MAX_EVIDENCE_CHARS', collector.METADATA_RESERVE + 1500)
+    normal = [
+        {'metadata': {'name': f'ordinary-{index}-' + 'a' * 100, 'namespace': 'production'},
+         'status': {'phase': 'Running', 'containerStatuses': [{'ready': True}]} if resource == 'pods' else {}}
+        for index in range(16)
+    ]
+    alert = {'metadata': {'name': 'anomaly', 'namespace': 'production'}, 'status': status}
+    if resource == 'events':
+        alert.update(type='Warning', reason='FailedMount', message='raw-secret')
+
+    def request(namespace: str, kind: str, cursor: str, *, limit: int) -> dict[str, object]:
+        if kind == resource:
+            return document(kind, [alert]) if cursor else document(kind, normal, 'next')
+        sibling = {'metadata': {'name': f'{kind}-sibling', 'namespace': namespace}}
+        return document(kind, [sibling])
+
+    remote.request.side_effect = request
+    result = run_collection(collection)
+    key = f'{action}:production'
+    evidence = result['evidence']
+    scope = json.loads(evidence[key])
+    retained = [row for row in scope['items'] if row['kind'] == transport.RESOURCE_KINDS[resource]]
+    assert result['status'] == 'partial' and retained[0]['name'] == 'anomaly'
+    assert scope['omitted'] == {resource: len(normal) + 1 - len(retained)}
+    assert json.loads(evidence['action_errors']) == {f'{key}:{resource}': 'evidence_limit'}
+    assert len(scope['items']) - len(retained) == len(collector.ACTIONS[action]) - 1
+    assert 'raw-secret' not in str(evidence)
+    assert sum(map(len, evidence.values())) <= collector.MAX_EVIDENCE_CHARS
+
+def test_evidence_limit_retains_later_fitting_row_and_reports_page_failure(
+    collection: tuple[SimpleNamespace, Mock, Mock], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(collector, 'MAX_EVIDENCE_CHARS', collector.METADATA_RESERVE + 300)
+    oversized = pod('a' * 253)
+    oversized['status']['phase'] = 'Failed'
+    collection[2].request.side_effect = [
+        document(items=[oversized, pod()], continuation='next'),
+        transport.KubernetesTransportError('resource_expired'),
+    ]
+    result = run_collection(collection)
+    key = 'kubernetes.pods:production'
+    scope = json.loads(result['evidence'][key])
+    assert [item['name'] for item in scope['items']] == ['demo']
+    assert scope['omitted'] == {'pods': 1}
+    assert json.loads(result['evidence']['action_errors']) == {f'{key}:pods': 'resource_expired'}
+    assert result['status'] == 'partial'
+
 def test_page_and_item_limits_are_partial(collection: tuple[SimpleNamespace, Mock, Mock]) -> None:
     collection[2].request.return_value = document(items=[pod()] * 50, continuation='cursor')
     result = run_collection(collection)

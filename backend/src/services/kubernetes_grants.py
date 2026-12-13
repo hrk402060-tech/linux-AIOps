@@ -103,7 +103,7 @@ def _validate_secret(payload: KubernetesGrantInput, token: str, ca_pem: str) -> 
                 raise ValueError('Invalid CA constraints')
         ssl.create_default_context(cadata=ca_pem)
         return 'SHA256:' + hashlib.sha256(b''.join(cert.fingerprint(hashes.SHA256()) for cert in certs)).hexdigest()
-    except (ValueError, TypeError, KeyError, x509.ExtensionNotFound, ssl.SSLError) as exc:
+    except (ValueError, TypeError, KeyError, RecursionError, x509.ExtensionNotFound, ssl.SSLError) as exc:
         raise DiagnosticGrantInvalid('专用 ServiceAccount token 或 CA 无效；请检查身份、证书及有效期') from exc
 
 
@@ -163,21 +163,26 @@ def upsert(session: Session, payload: KubernetesGrantInput, vault: CredentialVau
 
 
 def _save(session: Session, previous: DiagnosticGrant | None, identifier: str, asset_id: str,
-          values: dict[str, object], payload: KubernetesGrantInput, operator: str) -> DiagnosticGrant:
+          values: dict[str, object], payload: KubernetesGrantInput, operator: str,
+          *, renewal: bool = False) -> DiagnosticGrant:
     from src.services import diagnostic_grants as grants
     try:
         if previous is None:
             previous = DiagnosticGrant(id=identifier, asset_id=asset_id, **values)
             session.add(previous)
         else:
-            count = session.execute(update(DiagnosticGrant).where(
+            statement = update(DiagnosticGrant).where(
                 DiagnosticGrant.id == identifier, DiagnosticGrant.revision == payload.expected_revision,
                 DiagnosticGrant.kind == 'kubernetes',
-            ).values(**values), execution_options={'synchronize_session': False}).rowcount
+            )
+            if renewal:
+                statement = statement.where(DiagnosticGrant.enabled.is_(True))
+            count = session.execute(statement.values(**values),
+                                    execution_options={'synchronize_session': False}).rowcount
             if count != 1:
                 raise grants.DiagnosticGrantConflict('授权已变化，请刷新后重试')
-        grants._audit(session, asset_id, 'created' if payload.expected_revision == 0 else 'reconfigured',
-                      operator, payload.reason, payload.expected_revision + 1)
+        action = 'renewed' if renewal else ('created' if payload.expected_revision == 0 else 'reconfigured')
+        grants._audit(session, asset_id, action, operator, payload.reason, payload.expected_revision + 1)
         session.commit()
     except IntegrityError as exc:
         session.rollback()

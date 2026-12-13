@@ -8,11 +8,24 @@ import './AlertWorkflow.css';
 
 type Tone = 'complete' | 'blocked' | 'pending' | 'active';
 
+const evidencePolicies = new Set([
+  'readonly-linux-2026.10.07', 'readonly-kubernetes-2026.10.15', 'readonly-kubernetes-2026.11.30',
+  'readonly-docker-2026.10.15', 'readonly-mysql-2026.10.22', 'readonly-redis-2026.10.22', 'readonly-rabbitmq-2026.10.22',
+]);
+
+export function hasReadOnlyEvidence(analysis: ExternalAlert['latest_analysis'] | undefined): boolean {
+  return Boolean(analysis && ['completed', 'partial'].includes(analysis.status)
+    && evidencePolicies.has(analysis.policy_version ?? ''));
+}
+
 export function AlertWorkflow({ alert, recordCount }: { alert: ExternalAlert; recordCount: number }) {
   const analysis = alert.latest_analysis;
   const authorizationBlocked = !analysis || analysis.error_code === 'diagnostic_authorization_required';
-  const currentEvidence = ['readonly-linux-2026.10.07', 'readonly-kubernetes-2026.10.15',
-    'readonly-docker-2026.10.15', 'readonly-mysql-2026.10.22'].includes(analysis?.policy_version ?? '');
+  const currentEvidence = hasReadOnlyEvidence(analysis);
+  const diagnosisDetail = authorizationBlocked ? '专用只读授权待配置'
+    : analysis?.status === 'failed' ? '只读采集未完成，请查看诊断记录'
+    : analysis?.status === 'partial' ? '证据不完整，需人工核实'
+    : currentEvidence ? '证据需人工研判，不代表根因或恢复' : '专用只读授权待配置';
   const activeJob = isActiveDiagnosticJob(alert.latest_job) ? alert.latest_job : null;
   const currentJob = alert.latest_job;
   const diagnosis = currentJob ? getDiagnosticJobLabel(currentJob) : authorizationBlocked ? '待授权' : analysis?.status === 'partial' ? '部分采集失败'
@@ -27,7 +40,7 @@ export function AlertWorkflow({ alert, recordCount }: { alert: ExternalAlert; re
     && 'preview_only' in labels && ['true', true].includes(labels.preview_only as string | boolean);
   const stages = [
     { name: '告警接收', value: '已接收', detail: formatPlatformDateTime(alert.received_at), icon: Inbox, tone: 'complete' },
-    { name: '告警定位', value: diagnosis, detail: activeJob ? '任务未完成，不代表根因或恢复' : currentEvidence ? '证据需人工研判，不代表根因或恢复' : '专用只读授权待配置', icon: Search, tone: activeJob ? 'active' : authorizationBlocked || ['failed', 'partial'].includes(analysis?.status ?? '') ? 'blocked' : 'active' },
+    { name: '告警定位', value: diagnosis, detail: activeJob ? '任务未完成，不代表根因或恢复' : diagnosisDetail, icon: Search, tone: activeJob ? 'active' : authorizationBlocked || ['failed', 'partial'].includes(analysis?.status ?? '') ? 'blocked' : 'active' },
     { name: '管理员通知', icon: Bell, ...getNotificationStage(alert.notification_summary, analysis, Boolean(activeJob)) },
     { name: '人工处理', value: treatment, detail: '以人工处置记录为准', icon: UserRound, tone: alert.status === 'open' ? 'pending' : 'active' },
     { name: '恢复验证', value: alert.latest_recovery ? recoveryLabels[alert.latest_recovery.status] : '待验证', detail: alert.latest_recovery?.last_evaluation?.summary ?? '尚无监控或拨测恢复证据', icon: Activity, tone: alert.latest_recovery?.status === 'verified' ? 'complete' : ['failed', 'blocked'].includes(alert.latest_recovery?.status ?? '') ? 'blocked' : 'pending' },
