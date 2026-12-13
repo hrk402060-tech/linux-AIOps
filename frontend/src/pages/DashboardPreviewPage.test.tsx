@@ -47,6 +47,41 @@ beforeEach(() => {
 });
 
 describe('DashboardPreviewPage', () => {
+  it('separates resource alerts and recent work, with no links around permissions', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      ...snapshot,
+      active_alerts: [{ ...snapshot.active_alerts[0], metric: 'availability', value: 0, threshold: 1 }],
+      attention_items: [{ ...snapshot.attention_items[0], kind: 'monitoring', title: 'edge-01 · availability', detail: '0.0 / 1.0' }],
+    }) }));
+    const navigate = vi.fn();
+    render(<DashboardPreviewPage onNavigate={navigate} canNavigate={() => false} />);
+    await screen.findByText('服务器资源告警');
+    expect(screen.getAllByText(/服务器离线/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/availability|0\.0 \/ 1\.0/)).not.toBeInTheDocument();
+    expect(screen.getByText(/1 条严重或高危/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /告警中心|查看全部|进入服务监控|业务服务|进入漏洞治理|扫描|集群总览/ })).toBeNull();
+    fireEvent.click(screen.getByText('生产环境巡检'));
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps an active non-severe alert from showing an all-clear badge', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      ...snapshot, assets: { ...snapshot.assets, unknown: 0 },
+      service_health: { ...snapshot.service_health, summary: { ...snapshot.service_health.summary, degraded: 0, unobserved: 0 } },
+      operations: { ...snapshot.operations, active_alerts: 1, severe_alerts: 0, active_incidents: 0, failing_probes: 0 },
+    }) }));
+    render(<DashboardPreviewPage onNavigate={vi.fn()} />);
+    expect(await screen.findByText('需要关注')).toBeInTheDocument();
+  });
+
+  it('lets read-only users open the scan list without offering to start scans', async () => {
+    const navigate = vi.fn();
+    render(<DashboardPreviewPage onNavigate={navigate} canNavigate={(_, action) => action !== 'write'} />);
+    fireEvent.click(await screen.findByRole('button', { name: '任务列表' }));
+    expect(navigate).toHaveBeenCalledWith('scans');
+    expect(screen.queryByRole('button', { name: '发起扫描' })).toBeNull();
+  });
+
   it('presents real operational data in the redesigned hierarchy', async () => {
     render(<ConfigProvider><DashboardPreviewPage onNavigate={vi.fn()} /></ConfigProvider>);
 

@@ -5,7 +5,7 @@ export function DashboardPage({
   onNavigate, canNavigate, onViewFindings, onOpenTerminal,
 }: {
   onNavigate: (page: PageKey) => void;
-  canNavigate?: (page: PageKey) => boolean;
+  canNavigate?: (page: PageKey, action?: 'read' | 'write') => boolean;
   onViewFindings?: (assetId: string) => void;
   onOpenTerminal?: (assetId: string) => void;
 }) {
