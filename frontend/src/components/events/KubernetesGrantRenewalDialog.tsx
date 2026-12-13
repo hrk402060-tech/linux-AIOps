@@ -35,7 +35,8 @@ export function KubernetesGrantRenewalDialog({ grant, busy, canSubmit, error, on
   const sensitiveReason = Boolean(token.trim() && reason.includes(token.trim())) || /(?:eyJ|e30)[\w-]*\.[\w-]+\.[\w-]+/.test(reason);
   const ready = canSubmit && selectedTime > 0 && !timeError && !sensitiveReason
     && confirmation.trim() === grant.asset_name && reason.trim().length >= 3;
-  return <Modal title="续期 Kubernetes 只读授权" open okText="验证并续期" onCancel={onCancel}
+  return <Modal title="续期 Kubernetes 只读授权" className="grant-renewal" centered width={600}
+    open okText="验证并续期" cancelText="取消" onCancel={onCancel}
     confirmLoading={busy} closable={!busy} keyboard={!busy} maskClosable={!busy} cancelButtonProps={{ disabled: busy }}
     okButtonProps={{ disabled: busy || !ready }} onOk={() => {
       if (!ready || busy || !expiresAt) return;
@@ -44,15 +45,16 @@ export function KubernetesGrantRenewalDialog({ grant, busy, canSubmit, error, on
     }}>
     <Form layout="vertical" disabled={busy}>
       {error ? <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} /> : null}
-      <Form.Item label="原授权范围" style={{ overflowWrap: 'anywhere' }}>
-        <div>{config?.endpoint}</div>
-        <div>{config?.namespaces.join('、')}</div>
-        <div>{grant.action_ids.map((id) => ({
+      <dl className="grant-summary">
+        <dt>服务器</dt><dd><strong>{grant.asset_name}</strong> <span>{config?.endpoint}</span></dd>
+        <dt>专用身份</dt><dd>{config?.service_account_namespace} / {config?.service_account_name}</dd>
+        <dt>命名空间</dt><dd>{config?.namespaces.join('、')}</dd>
+        <dt>原授权范围</dt><dd>{grant.action_ids.map((id) => ({
           'kubernetes.pods': 'Pod', 'kubernetes.events': '事件', 'kubernetes.workloads': '工作负载',
-        } as Record<string, string>)[id] ?? id).join('、')}</div>
-      </Form.Item>
-      <Form.Item label="新 ServiceAccount Token"
-        extra={config ? `${config.service_account_namespace} / ${config.service_account_name}` : undefined}
+        } as Record<string, string>)[id] ?? id).join('、')}</dd>
+        <dt>原有效期</dt><dd>{formatPlatformDateTime(grant.expires_at)}</dd>
+      </dl>
+      <Form.Item label="新 ServiceAccount Token" required
         validateStatus={token && expiry <= now ? 'error' : undefined}
         help={token && expiry <= now ? '使用当前专用 ServiceAccount 的有效 Token' : undefined}>
         <Input.Password aria-label="新 ServiceAccount Token" value={token} maxLength={16384}
@@ -63,18 +65,21 @@ export function KubernetesGrantRenewalDialog({ grant, busy, canSubmit, error, on
             setExpiresAt(end > Date.now() ? dayjs(end) : null);
           }} />
       </Form.Item>
-      <Form.Item label="新有效期" extra={`原有效期：${formatPlatformDateTime(grant.expires_at)}`}
+      <Form.Item label="新有效期" required
         validateStatus={timeError ? 'error' : undefined} help={timeError || undefined}>
         <DatePicker aria-label="新有效期" value={expiresAt} onChange={setExpiresAt} showTime
-          needConfirm={false} format="YYYY-MM-DD HH:mm:ss" style={{ width: '100%' }} />
+          needConfirm={false} format="YYYY-MM-DD HH:mm:ss" style={{ width: '100%' }}
+          placeholder="填入有效 Token 后自动计算" />
       </Form.Item>
-      <Form.Item label="续期原因" validateStatus={sensitiveReason ? 'error' : undefined}
+      <Form.Item label="续期原因" required validateStatus={sensitiveReason ? 'error' : undefined}
         help={sensitiveReason ? '续期原因不能包含凭据' : undefined}>
-        <Input.TextArea aria-label="续期原因" rows={2} maxLength={500} value={reason}
+        <Input.TextArea aria-label="续期原因" rows={2} placeholder="至少 3 个字符" maxLength={500} value={reason}
           onChange={(event) => setReason(event.target.value)} />
       </Form.Item>
-      <Form.Item label="资产名称确认" extra={`需输入：${grant.asset_name}`}>
-        <Input aria-label="资产名称确认" autoComplete="off" maxLength={100} value={confirmation}
+      <Form.Item label="资产名称确认" required
+        validateStatus={confirmation && confirmation.trim() !== grant.asset_name ? 'error' : undefined}
+        help={confirmation && confirmation.trim() !== grant.asset_name ? `需输入：${grant.asset_name}` : undefined}>
+        <Input aria-label="资产名称确认" placeholder={`需输入：${grant.asset_name}`} autoComplete="off" maxLength={100} value={confirmation}
           onChange={(event) => setConfirmation(event.target.value)} />
       </Form.Item>
     </Form>

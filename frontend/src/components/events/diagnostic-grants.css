@@ -1,0 +1,101 @@
+.diagnostic-grants {
+  container-type: inline-size;
+  --grant-columns: minmax(0, 1fr) 166px minmax(0, 1.25fr) 236px;
+  color: #23342e;
+}
+.grant-toolbar, .grant-actions, .grant-name, .grant-validity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.grant-toolbar { margin-bottom: 16px; }
+.diagnostic-grants .ant-alert { margin-bottom: 12px; }
+.grant-toolbar .ant-select { width: min(280px, 100%); min-width: 0; }
+.grant-toolbar .grant-create { margin-inline-start: auto; }
+.grant-list { background: #fff; border: 1px solid #dfe5e2; border-radius: 6px; min-height: 116px; }
+.grant-list ul { list-style: none; margin: 0; padding: 0; }
+.grant-columns, .grant-row {
+  display: grid;
+  grid-template-columns: var(--grant-columns);
+  gap: 14px;
+  align-items: center;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.grant-columns {
+  border-radius: 6px 6px 0 0;
+  padding-block: 11px;
+  font-size: 13px;
+  background: #f7f9f8;
+  color: #53615c;
+}
+.grant-columns span:first-child { padding-inline-start: 32px; }
+.grant-columns span:last-child { text-align: end; padding-inline-end: 8px; }
+.grant-row { border-top: 1px solid #e6ebe9; }
+.grant-row:hover { background: #fbfdfc; }
+.grant-target { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; }
+.grant-target .ant-btn { margin-inline-start: -6px; color: #596d65; }
+.grant-target [aria-expanded=true] svg { transform: rotate(90deg); }
+.grant-name { gap: 6px; }
+.grant-name strong { font-size: 15px; }
+.grant-name span { font-size: 12px; padding: 1px 6px; border-radius: 4px; background: #eef3f1; color: #405952; }
+.grant-meta { font-size: 13px; color: #5d6e68; margin-top: 3px; }
+.grant-validity { flex-direction: column; align-items: flex-start; gap: 0; }
+.grant-status { display: inline-flex; align-items: center; gap: 7px; font-weight: 500; }
+.grant-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.grant-status.is-invalid { color: #c03434; }
+.grant-status.is-warning { color: #9c5c05; }
+.grant-status.is-valid { color: #087859; }
+.grant-status.is-inactive { color: #62716b; }
+.grant-actions { justify-content: flex-end; gap: 2px; }
+.grant-actions .grant-renew { color: #09694f; border-color: #9ccfbc; background: #f4fbf8; padding-inline: 10px; margin-inline-end: 4px; }
+.grant-actions .ant-btn-text:not(.ant-btn-dangerous, :disabled) { color: #475953; }
+.grant-details:not([hidden]) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px 18px;
+  background: #f6f9f8;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #4d6058;
+}
+.diagnostic-grants .ant-pagination { justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
+@container (max-width: 924px) {
+  .grant-columns { display: none; }
+  .grant-row:first-child { border-top: 0; }
+  .grant-row { grid-template-columns: minmax(0, 1fr) minmax(240px, 0.9fr); }
+  .grant-validity { align-items: flex-end; }
+  .grant-scope { padding-inline-start: 32px; }
+}
+@container (max-width: 620px) {
+  .grant-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .grant-toolbar .ant-select { width: 100%; grid-column: 1 / -1; grid-row: 1; margin-inline-end: 46px; max-width: calc(100% - 46px); }
+  .grant-toolbar > .ant-btn-icon-only { grid-column: 2; grid-row: 1; justify-self: end; }
+  .grant-row, .grant-details:not([hidden]) { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 12px; }
+  .grant-validity { flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; }
+  .grant-validity time { margin-top: 0; }
+  .grant-scope { padding-inline-start: 0; }
+  .grant-actions { padding-top: 10px; border-top: 1px solid #e6ebe9; gap: 6px; }
+  .grant-actions .grant-renew { margin-inline-end: auto; }
+}
+.grant-renewal .ant-modal-body { max-height: calc(100dvh - 170px); overflow-y: auto; overflow-wrap: anywhere; padding: 2px 4px; }
+.grant-renewal .ant-form-item { margin-bottom: 14px; }
+.grant-renewal .ant-form-item:last-child { margin-bottom: 2px; }
+.grant-renewal .ant-form-item .ant-form-item-label { padding-bottom: 5px; }
+.grant-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 10px 0 16px;
+  padding: 12px;
+  background: #f4f8f6;
+  font-size: 13px;
+  gap: 6px 14px;
+  border-radius: 5px;
+}
+.grant-summary dt, .grant-summary span { color: #5c7067; }
+.grant-summary dd { margin: 0; }
+.grant-summary strong { margin-inline-end: 6px; }
