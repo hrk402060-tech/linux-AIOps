@@ -118,15 +118,17 @@ describe('AssetsPage', () => {
     await screen.findByText(asset.name);
     await userEvent.click(screen.getByRole('button', { name: '新建资产' }));
     const drawer = await screen.findByRole('dialog');
-    await userEvent.type(within(drawer).getByLabelText('资产名称'), 'new-node');
-    await userEvent.type(within(drawer).getByLabelText('主机地址'), '10.20.0.16');
-    await userEvent.type(within(drawer).getByLabelText('SSH 用户名'), 'root');
-    await userEvent.type(within(drawer).getByLabelText('SSH 密码'), 'test-password');
+    const fields = within(drawer);
+    fireEvent.change(fields.getByLabelText('资产名称'), { target: { value: 'new-node' } });
+    fireEvent.change(fields.getByLabelText('主机地址'), { target: { value: '10.20.0.16' } });
+    fireEvent.change(fields.getByLabelText('SSH 用户名'), { target: { value: 'root' } });
+    fireEvent.change(fields.getByLabelText('SSH 密码'), { target: { value: 'test-password' } });
     await userEvent.click(within(drawer).getByRole('button', { name: /保\s*存/ }));
 
     await waitFor(() => expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/assets'));
     expect(await screen.findByText('资产已创建并完成 SSH 登录检查')).toBeInTheDocument();
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual(expect.objectContaining({
+      name: 'new-node',
       host: '10.20.0.16',
       ssh_username: 'root',
       ssh_credential_type: 'password',

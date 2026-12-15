@@ -178,7 +178,6 @@ function Navigation({ selectedPage, onNavigate, onSwitchWorkspace, collapsed = f
             title="切换工作台" icon={<ArrowLeftRight size={18} />} />
         </Dropdown> : null}
       </div>
-      <ConfigProvider theme={{ token: { colorPrimary: '#1677ff' } }}>
       <Menu
         aria-label="主导航"
         className="nav-menu"
@@ -189,7 +188,6 @@ function Navigation({ selectedPage, onNavigate, onSwitchWorkspace, collapsed = f
         items={items}
         onClick={({ key }) => { if (Object.hasOwn(pageWorkspaces, key)) onNavigate(key as PageKey); }}
       />
-      </ConfigProvider>
       <div className="nav-footer">
         <div className="nav-status"><Radar size={16} /><span><strong>平台运行正常</strong><small>服务连接稳定</small></span></div>
         <a className="nav-help" aria-label="打开使用文档" href={userDocsHref()}

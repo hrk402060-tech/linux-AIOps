@@ -1,14 +1,14 @@
-.platform-settings-page { width: 100%; min-width: 0; color: #303b3a; }
-.platform-settings-page .page-heading h1 { margin: 0; font-size: 23px; }
+.platform-settings-page { width: 100%; min-width: 0; color: var(--ops-text); }
 .settings-header-actions { display: flex; align-items: center; gap: 8px; }
 .platform-settings-layout { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 20px; }
-.platform-settings-categories { display: flex; flex-direction: column; gap: 4px; align-self: start; padding: 8px; background: #fff; border: 1px solid #e0e5e3; border-radius: 5px; }
-.platform-settings-categories button { display: flex; align-items: center; gap: 10px; min-height: 43px; padding: 8px 12px; color: #5f6a68; font: inherit; text-align: left; background: none; border: none; border-radius: 4px; cursor: pointer; }
-.platform-settings-categories button:hover { color: #126f66; background: #f4f7f6; }
-.platform-settings-categories button.is-active { color: #126f66; font-weight: 600; background: #eaf5f2; }
-.platform-settings-categories button:focus-visible { outline: 2px solid #168478; outline-offset: 1px; }
-.platform-settings-main { min-width: 0; padding: 23px 26px 28px; background: #fff; border: 1px solid #e0e5e3; border-radius: 5px; }
-.platform-settings-main h2 { margin: 0 0 10px; color: #2d3634; font-size: 19px; }
+.platform-settings-categories, .platform-settings-main { background: var(--ops-surface); border: 1px solid var(--ops-border); border-radius: 6px; }
+.platform-settings-categories { display: flex; flex-direction: column; gap: 4px; align-self: start; padding: 8px; }
+.platform-settings-categories button { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 12px; color: var(--ops-text); font: inherit; text-align: left; background: none; border: none; border-radius: 5px; cursor: pointer; }
+.platform-settings-categories button:hover { color: var(--ops-primary); background: var(--ops-hover); }
+.platform-settings-categories button.is-active { color: var(--ops-primary); font-weight: 600; background: var(--ops-selected); }
+.platform-settings-categories button:focus-visible { outline: 2px solid var(--ops-primary); outline-offset: 1px; }
+.platform-settings-main { min-width: 0; padding: 23px 26px 28px; }
+.platform-settings-main h2 { margin: 0 0 10px; color: var(--ops-heading); font-size: 18px; font-weight: 600; }
 .settings-tab-body { min-height: 360px; }
 .platform-settings-main .user-management, .platform-settings-main .ops-panel { padding: 0; border: none; box-shadow: none; }
 .platform-settings-main .ai-settings { display: grid; gap: 28px; }
@@ -40,6 +40,5 @@
   .platform-settings-layout { grid-template-columns: minmax(0, 1fr); }
   .platform-settings-categories { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .platform-settings-categories button { min-width: 0; font-size: 13px; }
-  .platform-settings-page .page-heading { align-items: center; }
   .settings-header-actions .ant-btn { padding-inline: 8px; }
 }

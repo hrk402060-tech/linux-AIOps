@@ -8,12 +8,13 @@
 .operations-assistant-conversation-actions { padding: 0 14px 14px 0; }
 .operations-assistant-conversation-list { display: grid; gap: 4px; max-height: 620px; padding-right: 10px; overflow-y: auto; }
 .operations-assistant-conversation-item { display: flex; align-items: center; gap: 2px; min-width: 0; padding: 2px 4px; border-radius: 5px; }
-.operations-assistant-conversation-item.active { background: #eaf1fb; }
+.operations-assistant-conversation-item:hover { background: var(--ops-hover); }
+.operations-assistant-conversation-item.active { background: var(--ops-selected); }
 .operations-assistant-conversation-item > button:first-child { flex: 1; min-width: 0; padding: 10px 6px; color: #43536a; text-align: left; background: transparent; border: 0; cursor: pointer; }
-.operations-assistant-conversation-item > button:first-child:focus-visible { outline: 2px solid #1677ff; border-radius: 3px; }
+.operations-assistant-conversation-item > button:first-child:focus-visible { outline: 2px solid var(--ops-primary); border-radius: 3px; }
 .operations-assistant-conversation-item strong { display: block; overflow: hidden; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .operations-assistant-conversation-item small { display: block; margin-top: 5px; color: #8290a1; font-size: 10px; overflow-wrap: anywhere; }
-.operations-assistant-conversation-item.active strong { color: #1554a3; }
+.operations-assistant-conversation-item.active strong { color: var(--ops-primary); }
 .operations-assistant-conversation-edit { display: grid; gap: 7px; padding: 8px 4px; }
 .operations-assistant-conversation-edit > div { display: flex; gap: 6px; }
 .operations-assistant-list-status { display: grid; justify-items: start; gap: 10px; padding: 20px 12px; color: #748298; font-size: 12px; }

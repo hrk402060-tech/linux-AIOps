@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, ConfigProvider, Spin, Tabs } from 'antd';
+import { Alert, Button, Spin, Tabs } from 'antd';
 import { ArrowLeft, Bell, Bot, Database, KeyRound, Link2, RefreshCw, Settings2, ShieldCheck, Workflow } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
 import { getPlatformSettings, type PlatformSettingsResponse } from '../api/system';
@@ -60,7 +60,7 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
       {category === 'storage' ? <StorageSettingsPanel tab={tab === 'cleanup' ? 'cleanup' : 'backup'} /> : null}
     </>;
   };
-  return <ConfigProvider theme={{ token: { colorPrimary: '#168478', colorInfo: '#168478', colorLink: '#168478', borderRadius: 5 } }}>
+  return (
     <section className="platform-settings-page">
       <div className="page-heading">
         <h1>系统设置</h1>
@@ -89,5 +89,5 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
         </section>
       </div>
     </section>
-  </ConfigProvider>;
+  );
 }

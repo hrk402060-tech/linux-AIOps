@@ -1059,3 +1059,9 @@ DaemonSet、Service 和 Warning Event 的只读资源查看、筛选、搜索、
 
 服务器隔离 Docker 分批通过 6 个套件共 46 项不同的前端用例和生产构建。
 使用真实只读接口在 1440、1024、390 像素下验证了总览跳转、列表展开、审计、处置弹窗和刷新。未提交真实处置。
+
+## 工作区主题与布局
+
+`frontend/src/styles.css` 中的 `--ops-*` 变量提供主色、选中态、底色、边框与文字颜色。应用入口将解析后的色值传给 Ant Design。导航、工作台切换和设置共用选中态，监控状态、告警等级和图表系列保留各自的语义色。
+
+构建 `frontend/dist` 后，在有 Playwright 与 Chromium 的环境中运行 `node scripts/verify_workspace_visual.mjs`。可用 `PLAYWRIGHT_MODULE` 和 `CHROMIUM_PATH` 指定模块与浏览器。脚本离线加载构建产物，检查桌面导航、折叠后缩窄窗口、移动抽屉、设置分类与返回工作台。无需生产凭据。

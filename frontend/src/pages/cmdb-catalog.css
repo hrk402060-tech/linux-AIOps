@@ -19,12 +19,12 @@
 .cmdb-catalog-row { min-height: 67px; padding: 11px 16px; border-bottom: 1px solid #eef2ef; cursor: pointer; }
 .cmdb-catalog-item:focus { outline: none; }
 .cmdb-catalog-item:focus-visible > .cmdb-catalog-row { outline: 2px solid #27836e; outline-offset: -2px; }
-.cmdb-catalog-row:hover { background: #f7faf8; }
-.cmdb-catalog-row.is-selected { background: #edf6f2; box-shadow: inset 3px 0 #23806b; }
+.cmdb-catalog-row:hover { background: var(--ops-hover); }
+.cmdb-catalog-row.is-selected { background: var(--ops-selected); box-shadow: inset 3px 0 var(--ops-primary); }
 .cmdb-catalog-identity { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: calc(var(--cmdb-depth) * 21px); }
 .cmdb-catalog-expander, .cmdb-catalog-expander-space { display: grid; flex: 0 0 22px; place-items: center; width: 22px; height: 28px; padding: 0; color: #768b80; background: transparent; border: 0; border-radius: 0; }
 .cmdb-catalog-expander { cursor: pointer; }
-.cmdb-catalog-expander:hover { color: #19755f; }
+.cmdb-catalog-expander:hover { color: var(--ops-primary); }
 .cmdb-catalog-expander:focus-visible, .cmdb-catalog-select:focus-visible { outline: 2px solid #27836e; outline-offset: 2px; }
 .cmdb-catalog-icon { display: grid; flex: 0 0 29px; place-items: center; width: 29px; height: 29px; color: #5f7b6b; background: #f0f5f2; border: 1px solid #e1e9e4; border-radius: 4px; }
 .cmdb-catalog-select { display: block; min-width: 0; width: 100%; padding: 0; color: inherit; font: inherit; text-align: left; background: transparent; border: 0; cursor: pointer; }
