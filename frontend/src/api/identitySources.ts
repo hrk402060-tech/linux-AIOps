@@ -19,8 +19,9 @@ export interface OidcSource {
 export type IdentitySource = (LdapSource | OidcSource) & IdentitySourceState;
 export interface IdentityTest { success: boolean; message: string; checked_at: string; latency_ms: number }
 const base = '/api/v1/system/identity-sources';
-export async function getIdentitySource(provider: IdentityProvider): Promise<IdentitySource> {
-  return parseApiResponse<IdentitySource>(await apiFetch(`${base}/${provider}`), '身份源配置加载失败');
+export async function getIdentitySource(provider: IdentityProvider, signal?: AbortSignal): Promise<IdentitySource> {
+  const init = signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined;
+  return parseApiResponse<IdentitySource>(await apiFetch(`${base}/${provider}`, init), '身份源配置加载失败');
 }
 export async function saveIdentitySource(provider: IdentityProvider, payload: LdapSource | OidcSource, revision?: string): Promise<IdentitySource> {
   return parseApiResponse<IdentitySource>(await apiFetch(`${base}/${provider}`, {
@@ -41,8 +42,9 @@ export interface IdentityInvitation {
   subject: string; username: string; display_name?: string;
   role: 'operator' | 'auditor'; expires_hours: number;
 }
-export async function getIdentityBindings(provider: IdentityProvider): Promise<IdentityBinding[]> {
-  return parseApiResponse<IdentityBinding[]>(await apiFetch(`${base}/${provider}/bindings`), '身份绑定加载失败');
+export async function getIdentityBindings(provider: IdentityProvider, signal?: AbortSignal): Promise<IdentityBinding[]> {
+  const init = signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined;
+  return parseApiResponse<IdentityBinding[]>(await apiFetch(`${base}/${provider}/bindings`, init), '身份绑定加载失败');
 }
 export async function createIdentityBinding(provider: IdentityProvider, subject: string, userId: string): Promise<IdentityBinding> {
   return parseApiResponse<IdentityBinding>(await apiFetch(`${base}/${provider}/bindings`, {

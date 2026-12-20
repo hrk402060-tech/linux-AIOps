@@ -1,6 +1,6 @@
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Form, Input, Modal, Select, Skeleton, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import { FileText, KeyRound, Plus, RefreshCw } from 'lucide-react';
 import type { AuthUser } from '../../api/auth';
 import {
@@ -9,6 +9,9 @@ import {
   type AlertConnector, type ConnectorPreflightResult, type ConnectorTestRequest,
 } from '../../api/externalAlerts';
 import { useAlertConnectorRuntime } from './useAlertConnectorRuntime';
+import { ResourceFailure } from '../ResourceFailure';
+import { invalidateResources } from '../../hooks/resourceStore';
+import { useResource } from '../../hooks/useResource';
 
 interface ConnectorForm {
   name: string;
@@ -75,7 +78,7 @@ const checkMessages: Record<string, Record<string, string>> = {
 };
 
 export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser, 'role'> }) {
-  const [items, setItems] = useState<AlertConnector[]>([]);
+  const list = useResource(['alert-connectors', 'list', currentUser.role], getAlertConnectors, { maxAgeMs: 60_000 });
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [oneTimeSecret, setOneTimeSecret] = useState<string | null>(null);
@@ -97,27 +100,24 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
   const [messages, holder] = message.useMessage();
   const writable = currentUser.role === 'admin';
   const runtime = useAlertConnectorRuntime(writable);
-  const load = async (refreshRuntime = true) => {
-    setLoading(true);
-    if (refreshRuntime) void runtime.refresh();
-    try { setItems(await getAlertConnectors()); }
-    catch (error) { messages.error(error instanceof Error ? error.message : '连接器加载失败'); }
-    finally { setLoading(false); }
+  const load = () => {
+    // An explicit retry may supersede a stalled initial runtime read.
+    if (list.data && runtime.loading && navigator.onLine) return invalidateResources(['alert-connectors']);
+    void list.refresh();
+    void runtime.refresh();
   };
-  useEffect(() => { void load(false); }, []);
   const create = async () => {
     const values = await form.validateFields();
     setLoading(true);
     try {
       const created = await createAlertConnector(values);
       setCreateOpen(false); form.resetFields(); setOneTimeSecret(created.secret);
-      await load();
     } catch (error) { messages.error(error instanceof Error ? error.message : '连接器创建失败'); }
     finally { setLoading(false); }
   };
   const toggle = async (item: AlertConnector, enabled: boolean) => {
     setLoading(true);
-    try { await updateAlertConnector(item.id, enabled ? 'active' : 'disabled'); messages.success(enabled ? '连接器已启用' : '连接器已停用'); await load(); }
+    try { await updateAlertConnector(item.id, enabled ? 'active' : 'disabled'); messages.success(enabled ? '连接器已启用' : '连接器已停用'); }
     catch (error) { messages.error(error instanceof Error ? error.message : '连接器更新失败'); }
     finally { setLoading(false); }
   };
@@ -127,7 +127,7 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
     setRotating(true);
     try {
       const result = await rotateAlertConnector(rotateTarget.id, confirmation);
-      setRotateTarget(null); setOneTimeSecret(result.secret); await load();
+      setRotateTarget(null); setOneTimeSecret(result.secret);
     } catch (error) { messages.error(error instanceof Error ? error.message : '密钥轮换失败'); }
     finally { rotationInFlight.current = false; setRotating(false); }
   };
@@ -205,13 +205,16 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
     return () => { preflightSequence.current += 1; };
   }, [writable]);
   return <div>{holder}
-    <div className="tab-toolbar"><Space>{writable ? <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建连接器</Button> : <Tag>只读</Tag>}<Button aria-label="刷新连接器" icon={<RefreshCw size={16} />} onClick={() => void load()} /></Space></div>
+    <div className="tab-toolbar"><Space>{writable ? <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建连接器</Button> : <Tag>只读</Tag>}<Button aria-label="刷新连接器" icon={<RefreshCw size={16} />} loading={list.refreshing} onClick={load} /></Space></div>
+    <ResourceFailure title="连接器" error={list.error && new Error('无法读取连接器列表')} retained={!!list.data} refresh={list.refresh} />
     {runtime.notice}
-    <div className="table-frame"><Table<AlertConnector> rowKey="id" loading={loading} dataSource={items} pagination={false} scroll={{ x: writable ? 1440 : 880 }} columns={[
+    <div className="table-frame"><Table<AlertConnector> rowKey="id" dataSource={list.data} pagination={false}
+      locale={{ emptyText: list.loading ? <Skeleton active /> : list.error ? null : '暂无连接器' }}
+      scroll={{ x: writable ? 1440 : 880 }} columns={[
       { title: '连接器', dataIndex: 'name', render: (value: string, item) => <div className="asset-identity"><span><KeyRound size={16} /></span><div><strong>{value}</strong><small>{sourceLabels[item.source_type] ?? item.source_type}</small></div></div> },
       { title: '接入密钥', dataIndex: 'secret_masked', render: (value: string) => <Typography.Text code>{value}</Typography.Text> },
       { title: '最近更新', dataIndex: 'updated_at', render: (value: string) => formatPlatformDateTime(value) },
-      { title: '状态', dataIndex: 'status', render: (status: AlertConnector['status'], item) => writable ? <Switch aria-label={`${item.name}启用状态`} checked={status === 'active'} onChange={(value) => void toggle(item, value)} /> : <Tag color={status === 'active' ? 'green' : 'default'}>{status === 'active' ? '已启用' : '已停用'}</Tag> },
+      { title: '状态', dataIndex: 'status', render: (status: AlertConnector['status'], item) => writable ? <Switch aria-label={`${item.name}启用状态`} disabled={loading} checked={status === 'active'} onChange={(value) => void toggle(item, value)} /> : <Tag color={status === 'active' ? 'green' : 'default'}>{status === 'active' ? '已启用' : '已停用'}</Tag> },
       ...runtime.columns,
       { title: '操作', align: 'right', render: (_, item) => <Space wrap>
         <Button aria-label={`接入说明 ${item.name}`} icon={<FileText size={15} />} onClick={() => openGuide(item)}>接入说明</Button>

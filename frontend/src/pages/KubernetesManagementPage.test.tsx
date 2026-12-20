@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getKubernetesClusters, type KubernetesCluster } from '../api/kubernetes';
 import { KubernetesManagementPage } from './KubernetesManagementPage';
+import { readResource } from '../hooks/resourceStore';
 
 vi.mock('../api/kubernetes', async (original) => ({
   ...await original<typeof import('../api/kubernetes')>(), getKubernetesClusters: vi.fn(),
@@ -30,7 +31,21 @@ describe('Kubernetes management tabs', () => {
     getClusters.mockResolvedValue({ items: [active], total: 1 });
     render(<KubernetesManagementPage currentUser={{ role: 'admin' }} />);
     expect(await screen.findByText('总览目标 active-1')).toBeInTheDocument();
-    expect(getClusters).toHaveBeenCalledWith({ status: 'active', limit: 1 });
+    expect(getClusters).toHaveBeenCalledWith({ status: 'active', limit: 1 }, expect.any(AbortSignal));
+  });
+  it('reuses only the default cluster identifier and restores a manual tab immediately', async () => {
+    getClusters.mockResolvedValue({ items: [{ ...active, name: '配置名称' }], total: 1 });
+    const first = render(<KubernetesManagementPage currentUser={{ role: 'admin' }} />);
+    await screen.findByText('总览目标 active-1');
+    first.unmount();
+    expect(readResource(['kubernetes', 'landing'])).toEqual({ id: active.id });
+    const second = render(<KubernetesManagementPage currentUser={{ role: 'admin' }} />);
+    expect(screen.getByText('总览目标 active-1')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: '集群接入' }));
+    second.unmount();
+    render(<KubernetesManagementPage currentUser={{ role: 'admin' }} />);
+    expect(screen.getByRole('tab', { name: '集群接入' })).toHaveAttribute('aria-selected', 'true');
+    expect(getClusters).toHaveBeenCalledTimes(1);
   });
   it('opens connections for an empty list and passes the manually selected cluster into overview', async () => {
     render(<KubernetesManagementPage currentUser={{ role: 'admin' }} />);

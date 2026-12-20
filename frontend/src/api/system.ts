@@ -60,9 +60,10 @@ export async function getPlatformPreferences(): Promise<PlatformPreferences> {
   return parseApiResponse<PlatformPreferences>(await apiFetch('/api/v1/system/preferences'), '平台显示配置加载失败');
 }
 
-export async function getPlatformSettings(): Promise<PlatformSettingsResponse> {
+export async function getPlatformSettings(signal?: AbortSignal): Promise<PlatformSettingsResponse> {
   return parseApiResponse<PlatformSettingsResponse>(
-    await apiFetch('/api/v1/system/settings'), '系统设置加载失败',
+    await apiFetch('/api/v1/system/settings', signal
+      ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined), '系统设置加载失败',
   );
 }
 
@@ -77,17 +78,14 @@ export async function savePlatformSettings(
   );
 }
 
-export async function getSystemStatus(): Promise<SystemStatus> {
-  const response = await apiFetch('/api/v1/system/status');
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(body?.detail ?? '系统状态加载失败');
-  }
-  return (await response.json()) as SystemStatus;
+export async function getSystemStatus(signal?: AbortSignal): Promise<SystemStatus> {
+  const response = await apiFetch('/api/v1/system/status', signal
+    ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined);
+  return parseApiResponse<SystemStatus>(response, '系统状态加载失败');
 }
 
-export async function getAuthPolicy(): Promise<AuthPolicy> {
-  const response = await apiFetch('/api/v1/system/auth-policy');
+export async function getAuthPolicy(signal?: AbortSignal): Promise<AuthPolicy> {
+  const response = await apiFetch('/api/v1/system/auth-policy', signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined);
   return readAuthPolicy(response, '登录安全策略加载失败');
 }
 

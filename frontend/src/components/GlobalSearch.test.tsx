@@ -11,6 +11,7 @@ import { getVulnerabilities } from '../api/vulnerabilities';
 import type { Asset } from '../types/asset';
 import type { CmdbTreeResponse } from '../types/cmdb';
 import type { VulnerabilityFinding } from '../types/vulnerability';
+import { prefetchResource } from '../hooks/resourceStore';
 
 vi.mock('../api/assets', () => ({ getAssets: vi.fn() }));
 vi.mock('../api/cmdb', () => ({ getCmdbTree: vi.fn() }));
@@ -138,17 +139,33 @@ it('clears stale results immediately when the input changes', async () => {
   expect(screen.queryByText('没有匹配结果')).not.toBeInTheDocument();
 });
 
-it('does not allow an older response to replace the latest search', async () => {
-  const older = deferred<Asset[]>();
-  vi.mocked(getAssets).mockReturnValueOnce(older.promise).mockResolvedValueOnce([
-    { ...asset, id: 'asset-2', name: 'new-node', host: '192.0.2.11' },
-  ]);
+it('uses shared assets while other sections are slow or unavailable and does not refetch them for another query', async () => {
+  await prefetchResource(['assets', 'active'], async () => [asset]);
+  vi.mocked(getCmdbTree).mockRejectedValue(new Error('服务目录繁忙'));
+  vi.mocked(getVulnerabilities).mockReturnValue(new Promise(() => undefined));
   renderSearch();
   await userEvent.click(screen.getByRole('button', { name: '打开全局搜索' }));
-  await searchFor('node-01');
+  await searchFor('node');
+  expect(screen.getByText('node-01')).toBeVisible();
+  expect(screen.getByText(/服务目录繁忙/)).toBeVisible();
+  expect(screen.queryByText('没有匹配结果')).toBeNull();
+  await searchFor('192.0.2');
+  expect(screen.getByText('node-01')).toBeVisible();
+  expect(getAssets).not.toHaveBeenCalled();
+});
+
+it('does not allow an older response to replace the latest search', async () => {
+  const older = deferred<CmdbTreeResponse>();
+  vi.mocked(getCmdbTree).mockReturnValueOnce(older.promise).mockResolvedValueOnce({ businesses: [] });
+  vi.mocked(getAssets).mockResolvedValue([asset, { ...asset, id: 'asset-2', name: 'new-node', host: '192.0.2.11' }]);
+  renderSearch();
+  await userEvent.click(screen.getByRole('button', { name: '打开全局搜索' }));
+  await searchFor('node');
   await searchFor('new-node');
   await screen.findByRole('button', { name: /new-node/ });
-  await act(async () => { older.resolve([asset]); });
+  await act(async () => { older.resolve(tree); });
+  expect(getAssets).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('节点服务')).toBeNull();
   expect(screen.getByRole('button', { name: /new-node/ })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /node-01/ })).not.toBeInTheDocument();
 });

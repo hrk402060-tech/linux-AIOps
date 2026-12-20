@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from src.models.alert import Alert
 from src.models.cmdb import CmdbLifecycle, CmdbServiceApi
@@ -20,7 +20,10 @@ def get_alerts(session: Session, asset_ids: list[str]) -> dict[str, list[dict[st
     grouped: dict[str, list[dict[str, object]]] = {}
     if not asset_ids:
         return grouped
-    alerts = session.scalars(select(Alert).where(
+    alerts = session.scalars(select(Alert).options(load_only(
+        Alert.id, Alert.asset_id, Alert.source_type, Alert.source_key,
+        Alert.severity, Alert.status, Alert.updated_at,
+    )).where(
         Alert.asset_id.in_(asset_ids), Alert.status.notin_(("resolved", "closed")),
     ).order_by(Alert.updated_at.desc(), Alert.id.desc()))
     bridged: set[str] = set()

@@ -1,17 +1,13 @@
-import { useEffect, useRef, useState, type Key } from 'react';
-import { Alert, Button, Empty, Input, Select, Spin, Table, Tag, Tooltip, message } from 'antd';
+import { useMemo, type Key } from 'react';
+import { Alert, Button, Empty, Input, Select, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ArrowLeft, ChevronDown, ChevronRight, Info, RefreshCw, Search } from 'lucide-react';
 
 import { getServiceObservability, type ObservableService, type ServiceObservabilityResponse } from '../api/observability';
+import { usePageState, useResource } from '../hooks/useResource';
 import { ServiceMonitoringDetail, formatEvidenceTime, type ServiceMonitoringActions } from '../components/ServiceMonitoringDetail';
 import './service-monitoring.css';
 
-const empty: ServiceObservabilityResponse = {
-  summary: { total: 0, healthy: 0, degraded: 0, unavailable: 0, unobserved: 0 },
-  services: [], monitoring_mode: 'ssh_agentless_near_realtime',
-  freshness_threshold_seconds: 900,
-};
 const labels: Record<ObservableService['status'], { label: string; color: string }> = {
   healthy: { label: '健康', color: 'green' }, degraded: { label: '降级', color: 'orange' },
   unavailable: { label: '不可用', color: 'red' }, unobserved: { label: '未观测', color: 'default' },
@@ -26,50 +22,40 @@ const freshnessLabels: Record<ObservableService['freshness'], { label: string; c
 export function ObservabilityPage({
   catalogService, onBackToService, ...actions
 }: ServiceMonitoringActions & { catalogService?: { id: string; name: string }; onBackToService?: () => void } = {}) {
-  const [data, setData] = useState(empty);
-  const [query, setQuery] = useState('');
-  const [status, setStatus] = useState<string>();
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [error, setError] = useState('');
-  const [expanded, setExpanded] = useState<Key[]>([]);
-  const request = useRef(0);
-  const [api, holder] = message.useMessage();
-  const load = async () => {
-    const token = ++request.current;
-    setLoading(true); setError('');
-    try {
-      const result = await getServiceObservability({ query, status, ...(catalogService ? { serviceId: catalogService.id } : {}) });
-      if (token === request.current) {
-        setData(normalizeResponse(result)); setHasLoaded(true);
-        if (catalogService && result.services.some(({ service_id }) => service_id === catalogService.id)) {
-          setExpanded([catalogService.id]);
-        }
-      }
-    } catch (value) {
-      if (token === request.current) {
-        const text = value instanceof Error ? value.message : '服务监控加载失败';
-        setError(text); api.error(text);
-      }
-    } finally { if (token === request.current) setLoading(false); }
+  const stateKey = (name: string) => catalogService ? null : `observability:${name}`;
+  const [query, setQuery] = usePageState(stateKey('draft'), '');
+  const [applied, setApplied] = usePageState(stateKey('query'), '');
+  const [status, setStatus] = usePageState<string | undefined>(stateKey('status'), undefined);
+  const [page, setPage] = usePageState(stateKey('page'), 1);
+  const [expanded, setExpanded] = usePageState<Key[]>(stateKey('expanded'), catalogService ? [catalogService.id] : []);
+  const { data: result, loading, error, refresh } = useResource(
+    ['observability', applied, status ?? '', catalogService?.id ?? ''],
+    signal => getServiceObservability({ query: applied, status, ...(catalogService ? { serviceId: catalogService.id } : {}) }, signal),
+    { staleMs: 10_000, pollMs: 30_000 },
+  );
+  const data = useMemo(() => result && normalizeResponse(result), [result]);
+  const summary = data?.summary;
+  const search = () => {
+    if (query.trim() === applied) return void refresh();
+    setExpanded([]); setPage(1); setApplied(query.trim());
   };
-  useEffect(() => { void load(); return () => { ++request.current; }; }, [status, catalogService?.id]);
-  const columns = serviceColumns();
-  return <section className="observability-page">{holder}
+  const columns = useMemo(serviceColumns, []);
+  return <section className="observability-page">
     <div className="page-heading"><h1>服务监控</h1><div className="k8s-heading-actions">
       {onBackToService ? <Button icon={<ArrowLeft size={16} />} onClick={onBackToService}>返回原服务</Button> : null}
-      <Button aria-label="刷新服务监控" icon={<RefreshCw size={17} />} onClick={() => void load()} />
+      <Button aria-label="刷新服务监控" icon={<RefreshCw size={17} />} onClick={() => void refresh()} />
     </div></div>
     {catalogService ? <Tag>{catalogService.name}</Tag> : null}
-    {error ? <Alert role="alert" type="error" message={error} action={<button type="button" className="link-button" onClick={() => void load()}>重试</button>} /> : null}
-    {!loading && !error && !data.summary.total ? <Alert type="info" showIcon message="暂无可观测服务" /> : null}
-    <Spin spinning={loading} tip={loading ? '正在加载真实数据' : undefined}><div hidden={Boolean(error)} className={`observability-data-shell${loading && !hasLoaded ? ' is-loading' : ''}`}>
-      <div className="metric-band observability-metrics">{([['服务总数', data.summary.total], ['健康', data.summary.healthy], ['降级', data.summary.degraded], ['不可用', data.summary.unavailable], ['未观测', data.summary.unobserved]] as const).map(([label, value]) => <div key={label}><span>{label}</span><strong>{hasLoaded ? value : '—'}</strong></div>)}</div>
-      <div className="observability-toolbar"><Input allowClear placeholder="搜索服务、编码、业务或应用" value={query} onChange={(event) => setQuery(event.target.value)} onPressEnter={() => void load()} /><Select allowClear aria-label="服务监控状态" placeholder="状态" value={status} onChange={(value) => { setExpanded([]); setStatus(value); }} options={Object.entries(labels).map(([value, item]) => ({ value, label: item.label }))} /><Button aria-label="查询服务监控" icon={<Search size={17} />} onClick={() => void load()} /></div>
-      <div className="table-frame"><Table rowKey="service_id" columns={columns} dataSource={data.services} pagination={{ pageSize: 10, showSizeChanger: false, onChange: () => setExpanded([]) }} scroll={{ x: 1600 }}
+    {error ? <Alert role="alert" type={data ? 'warning' : 'error'} message={error.message} action={<button type="button" className="link-button" onClick={() => void refresh()}>重试</button>} /> : null}
+    {summary?.total === 0 ? <Alert type="info" showIcon message="暂无可观测服务" /> : null}
+    <div className="metric-band observability-metrics">{([['服务总数', summary?.total], ['健康', summary?.healthy], ['降级', summary?.degraded], ['不可用', summary?.unavailable], ['未观测', summary?.unobserved]] as const).map(([label, value]) => <div key={label}><span>{label}</span><strong>{value ?? '—'}</strong></div>)}</div>
+    <div className="observability-toolbar"><Input allowClear placeholder="搜索服务、编码、业务或应用" value={query} onChange={(event) => setQuery(event.target.value)} onPressEnter={search} /><Select allowClear aria-label="服务监控状态" placeholder="状态" value={status} onChange={(value) => { setExpanded([]); setPage(1); setStatus(value); }} options={Object.entries(labels).map(([value, item]) => ({ value, label: item.label }))} /><Button aria-label="查询服务监控" icon={<Search size={17} />} onClick={search} /></div>
+    {loading ? <div role="status">正在加载真实数据</div> : null}
+    <div hidden={Boolean(error && !data)} className={`observability-data-shell${loading ? ' is-loading' : ''}`}>
+      {data ? <div className="table-frame"><Table rowKey="service_id" columns={columns} dataSource={data.services} pagination={{ current: page, pageSize: 10, showSizeChanger: false, onChange: (next) => { setPage(next); setExpanded([]); } }} scroll={{ x: 1600 }}
         expandable={{ expandedRowKeys: expanded, onExpandedRowsChange: (keys) => setExpanded([...keys]), expandedRowRender: (service) => <ServiceMonitoringDetail service={service} {...actions} />, expandIcon: ({ expanded: isExpanded, onExpand, record }) => <button type="button" className="service-expand" aria-label={`${isExpanded ? '收起' : '查看'} ${record.service_name} 证据`} aria-expanded={isExpanded} onClick={(event) => onExpand(record, event)}>{isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</button> }}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配服务；请调整筛选或在业务服务完成建模" /> }} /></div>
-    </div></Spin>
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配服务；请调整筛选或在业务服务完成建模" /> }} /></div> : null}
+    </div>
   </section>;
 }
 

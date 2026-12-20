@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -10,6 +10,27 @@ const admin = { role: 'admin' as const };
 const auditor = { role: 'auditor' as const };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('distinguishes a pending page from empty data and reuses the correct page on return', async () => {
+  const request = vi.fn().mockImplementation(async (url: string) => ({
+    ok: true, json: async () => ({
+      total: 21,
+      items: [{ id: 'inc-1', title: url.includes('offset=20') ? '第二页故障' : '第一页故障',
+        severity: 'high', status: 'open', created_at: '2026-09-18T00:00:00Z' }],
+    }),
+  }));
+  vi.stubGlobal('fetch', request);
+  const view = render(<IncidentsPage currentUser={auditor} />);
+  expect(view.container.querySelector('.metric-band')).not.toHaveTextContent('0');
+  expect(screen.queryByText('暂无故障记录')).not.toBeInTheDocument();
+  await screen.findByText('第一页故障');
+  fireEvent.click(screen.getByTitle('2'));
+  await screen.findByText('第二页故障');
+  view.unmount();
+  render(<IncidentsPage currentUser={auditor} />);
+  expect(screen.getByText('第二页故障')).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(2);
+});
 
 it('lists incidents and opens the immutable timeline', async () => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => ({

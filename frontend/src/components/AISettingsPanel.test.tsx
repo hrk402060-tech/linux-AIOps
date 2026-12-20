@@ -15,6 +15,21 @@ function stubSettings() {
   return fetchMock;
 }
 afterEach(() => vi.unstubAllGlobals());
+it('does not guess saved state and keeps a draft through revalidation until permission is lost', async () => {
+  const request = stubSettings();
+  renderPanel();
+  expect(screen.queryByText('尚未保存运维配置')).not.toBeInTheDocument();
+  const model = await screen.findByDisplayValue('local-model');
+  fireEvent.change(model, { target: { value: 'draft' } });
+  request.mockResolvedValueOnce(response({ detail: '配置暂时不可用' }, 503));
+  fireEvent.click(screen.getByLabelText('重新加载运维配置'));
+  expect(await screen.findByText(/保留上次数据/)).toBeVisible();
+  expect(model).toHaveValue('draft');
+  request.mockResolvedValueOnce(response({ detail: '权限已失效' }, 403));
+  fireEvent.click(screen.getByLabelText('重新加载运维配置'));
+  await screen.findByText('权限已失效');
+  expect(screen.queryByDisplayValue('draft')).toBeNull();
+});
 it('tests the saved model and displays the real provider failure', async () => {
   const fetchMock = stubSettings();
   renderPanel();

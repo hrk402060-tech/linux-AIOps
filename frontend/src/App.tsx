@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, notification, Spin } from 'antd';
+import { Button, notification, Skeleton } from 'antd';
 import { SquareTerminal } from 'lucide-react';
 
 import { logout } from './api/auth';
 import { useCurrentUser } from './hooks/useCurrentUser';
+import { usePagePosition } from './hooks/navigationData';
+import { ResourceVisibility } from './hooks/useResource';
 import { AccessGate } from './components/AccessGate';
 import { AppShell } from './components/AppShell';
 import type { SearchTarget } from './components/GlobalSearch';
@@ -18,13 +20,12 @@ import { DashboardPreviewPage } from './pages/DashboardPreviewPage';
 import { ServerMonitoringPreviewPage } from './pages/ServerMonitoringPreviewPage';
 import { AIAgentPage } from './pages/AIAgentPage';
 import { ReportsPage } from './pages/ReportsPage';
-import { TerminalPage } from './pages/TerminalPage';
+import { deferredPage } from './components/deferredPage';
 import { EventsPage } from './pages/EventsPage';
 import { SecurityChecksPage } from './pages/SecurityChecksPage';
 import { isSecurityCheckPage } from './types/security-check';
 import { AuditLogPage } from './pages/AuditLogPage';
 import { PatchesPage } from './pages/PatchesPage';
-import { SystemPage } from './pages/SystemPage';
 import { UserSecurityPage } from './pages/UserSecurityPage';
 import { SystemStatusPage } from './pages/SystemStatusPage';
 import { AutomationPage } from './pages/AutomationPage';
@@ -32,13 +33,16 @@ import { CmdbPage } from './pages/CmdbPage';
 import { ObservabilityPage } from './pages/ObservabilityPage';
 import { ProbesPage } from './pages/ProbesPage';
 import { IncidentsPage } from './pages/IncidentsPage';
-import { OperationsAssistantPage } from './pages/OperationsAssistantPage';
-import { KubernetesManagementPage } from './pages/KubernetesManagementPage';
-import { PlatformSettingsPage } from './pages/PlatformSettingsPage';
-import { UserDocsPage } from './pages/UserDocsPage';
 import { openTerminalTab } from './utils/terminalNavigation';
 import { requestedPlatformPage } from './utils/userDocsNavigation';
 import { canAccessPage, firstAccessiblePage, permissionScope } from './utils/pageAccess';
+
+const TerminalPage = deferredPage('SSH 远程', async () => (await import('./pages/TerminalPage')).TerminalPage);
+const OperationsAssistantPage = deferredPage('AI 运维助手', async () => (await import('./pages/OperationsAssistantPage')).OperationsAssistantPage);
+const KubernetesManagementPage = deferredPage('Kubernetes 管理', async () => (await import('./pages/KubernetesManagementPage')).KubernetesManagementPage);
+const SystemPage = deferredPage('用户与授权', async () => (await import('./pages/SystemPage')).SystemPage);
+const PlatformSettingsPage = deferredPage('系统设置', async () => (await import('./pages/PlatformSettingsPage')).PlatformSettingsPage);
+const UserDocsPage = deferredPage('使用文档', async () => (await import('./pages/UserDocsPage')).UserDocsPage);
 
 export type PageKey = 'dashboard' | 'server-monitoring' | 'cmdb' | 'terminal' | 'observability' | 'probes' | 'assets' | 'scans' | 'schedules' | 'baselines' | 'exposures' | 'credential-risks' | 'findings' | 'incidents' | 'reports' | 'audit-log' | 'patches' | 'credentials' | 'knowledge' | 'agent' | 'alerts' | 'system' | 'settings' | 'user-authorization' | 'automation' | 'ops-assistant' | 'user-security' | 'security-settings' | 'kubernetes-clusters';
 
@@ -68,11 +72,14 @@ export default function App() {
     setServiceAssistantContext(undefined);
   }, []);
   const { currentUser, authLoading, setCurrentUser } = useCurrentUser(resetScopedState);
-  const scopeKey = `${currentUser?.id ?? ''}:${currentUser?.role ?? ''}:${currentUser?.access_revision ?? 0}:${permissionScope(currentUser)}`;
+  const scopeKey = JSON.stringify([currentUser?.id, currentUser?.role, currentUser?.access_revision ?? 0,
+    currentUser?.asset_scope, currentUser?.enabled, permissionScope(currentUser)]);
   const allowed = (target: PageKey, action: 'read' | 'write' = 'read') => currentUser !== null && canAccessPage(currentUser, target, action);
   const permittedPage = (target: PageKey): PageKey => allowed(target) ? target
     : currentUser ? firstAccessiblePage(currentUser) : 'dashboard';
   const page = permittedPage(requestedPage);
+  usePagePosition(page, !currentUser || !!(searchTarget || catalogTarget || serviceProbeContext
+    || serviceAlertContext || serviceAssistantContext || findingAssetId));
   const standaloneTerminalAssetId = new URLSearchParams(window.location.search).get('terminal_asset');
   const navigate = (nextPage: PageKey) => {
     if (!allowed(nextPage)) return;
@@ -157,7 +164,9 @@ export default function App() {
   const signOut = async () => {
     try { await logout(); } finally { setCurrentUser(null); resetScopedState(); }
   };
-  if (authLoading) return <main className="auth-loading"><Spin size="large" /></main>;
+  if (authLoading) return <main className="session-check" role="status" aria-label="正在确认登录状态">
+    <Skeleton active paragraph={{ rows: 2 }} />
+  </main>;
   if (!currentUser) return <AccessGate onAuthenticated={setCurrentUser} />;
   if (currentUser.must_change_password) {
     return <PasswordChangeGate onChanged={setCurrentUser} />;
@@ -193,6 +202,7 @@ export default function App() {
       onNavigate={navigate} onSearchNavigate={navigateToSearchResult}>
       {terminalNoticeHolder}
       <div className="workspace-settings-underlay" hidden={settingsOpen} key={scopeKey}>
+      <ResourceVisibility.Provider value={!settingsOpen}>
       {contentPage === 'dashboard' ? <DashboardPage onNavigate={navigate} canNavigate={allowed} onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal} />
         : contentPage === 'server-monitoring' ? <ServerMonitoringPreviewPage key={scopeKey} canManage={allowed('server-monitoring', 'write')} />
         : contentPage === 'cmdb' ? <CmdbPage currentUser={currentUser}
@@ -218,20 +228,21 @@ export default function App() {
           initialProbe={serviceProbeContext?.probe} onBackToService={returnToCatalog} />
         : contentPage === 'terminal' ? <TerminalPage initialAssetId={terminalAssetId}
           canConnect={allowed('terminal', 'write')} canUseAssistant={allowed('ops-assistant')} />
-        : contentPage === 'ops-assistant' ? <OperationsAssistantPage userId={currentUser.id}
+        : contentPage === 'ops-assistant' ? <OperationsAssistantPage userId={currentUser.id} canReadAssets={allowed('assets')}
           initialAssetId={serviceAssistantContext?.assetId} initialContext={serviceAssistantContext?.context} />
         : contentPage === 'kubernetes-clusters' ? <KubernetesManagementPage currentUser={currentUser} />
             : contentPage === 'assets' ? <AssetsPage onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal}
               key={searchTarget?.page === 'assets' ? `${searchTarget.assetId}:${searchNavigationId}` : 'assets'}
               initialAssetId={searchTarget?.page === 'assets' ? searchTarget.assetId : null}
               initialQuery={searchTarget?.page === 'assets' ? searchTarget.query : ''} /> : contentPage === 'scans' ? <ScanTasksPage currentUser={currentUser} />
-        : contentPage === 'findings' ? <VulnerabilitiesPage initialAssetId={findingAssetId}
+        : contentPage === 'findings' ? <VulnerabilitiesPage initialAssetId={findingAssetId} canReadAssets={allowed('assets')}
           key={`${findingAssetId ?? 'all'}:${searchTarget?.page === 'findings' ? `${searchTarget.query}:${searchNavigationId}` : ''}`}
           initialQuery={searchTarget?.page === 'findings' ? searchTarget.query : ''}
           initialDisposition={searchTarget?.page === 'findings' ? 'all' : 'active'} />
-          : contentPage === 'reports' ? <ReportsPage />
+          : contentPage === 'reports' ? <ReportsPage canReadTasks={allowed('scans')} />
           : contentPage === 'credentials' ? <CredentialsPage />
             : contentPage === 'knowledge' ? <KnowledgePage /> : <AIAgentPage currentUser={currentUser} />}
+      </ResourceVisibility.Provider>
       </div>
       {settingsOpen ? <PlatformSettingsPage currentUser={currentUser}
         initialCategory={page === 'security-settings' ? 'security' : 'basic'}

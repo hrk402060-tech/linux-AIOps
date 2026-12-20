@@ -41,6 +41,7 @@ function stubApi(preflightBody: unknown = preflight, status = 200) {
     const url = new URL(String(input), 'http://localhost');
     const route = `${init?.method ?? 'GET'} ${url.pathname}`;
     if (route === 'GET /api/v1/alert-connectors') return response([connector]);
+    if (route === 'GET /api/v1/alert-connectors/runtime') return response([]);
     if (route === 'POST /api/v1/alert-connectors/connector-1/preflight') return response(preflightBody, status);
     if (route === 'POST /api/v1/alert-connectors/connector-1/test-request') return response({
       method: 'POST',
@@ -77,14 +78,15 @@ afterEach(() => {
 
 describe('AlertConnectorsTab 接入预检', () => {
   it('仅管理员显示接入预检入口并提供安全默认样例', async () => {
-    stubApi();
+    const fetchMock = stubApi();
     show('admin');
     fireEvent.click(await screen.findByRole('button', { name: '接入预检 生产告警' }));
     expect(await screen.findByRole('dialog', { name: '接入预检：生产告警' })).toBeInTheDocument();
     const sampleInput = screen.getByLabelText('预检样例 JSON') as HTMLTextAreaElement;
     expect(sampleInput.value).toContain('DEMO-preflight');
     expect(sampleInput.value).toContain('192.0.2.10');
-    expect(screen.getByText(/不会发送真实告警或邮件/)).toBeInTheDocument();
+    expect(sampleInput.value).toContain('不会发送真实告警');
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   });
 
   it.each(['operator', 'auditor'] as const)('非管理员 %s 不显示预检按钮', async (role) => {
@@ -224,7 +226,7 @@ describe('AlertConnectorsTab 接入预检', () => {
     fireEvent.click(await screen.findByRole('button', { name: '接入说明 生产告警' }));
     expect(await screen.findByRole('dialog', { name: '告警接入向导：生产告警' })).toBeInTheDocument();
     expect(screen.getByText('HMAC-SHA256')).toBeInTheDocument();
-    expect(screen.getByText('X-Alert-Timestamp')).toBeInTheDocument();
+    expect(screen.getByText(/X-Alert-Timestamp.*X-Alert-Nonce.*X-Alert-Signature/)).toBeInTheDocument();
     expect(screen.getByText(/时间戳与 nonce 必须在重放窗口内唯一/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '生成测试请求' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(

@@ -84,8 +84,8 @@ export interface AuthSessionPage {
   limit: number;
 }
 
-export function getUsers(): Promise<AuthUser[]> {
-  return apiFetch('/api/v1/auth/users')
+export function getUsers(signal?: AbortSignal): Promise<AuthUser[]> {
+  return apiFetch('/api/v1/auth/users', signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined)
     .then((response) => parseApiResponse<AuthUser[]>(response, '用户列表加载失败'));
 }
 
@@ -158,8 +158,8 @@ export function resetUserMfa(id: string): Promise<{ enabled: boolean }> {
     .then((response) => parseApiResponse<{ enabled: boolean }>(response, 'MFA 重置失败'));
 }
 
-export function getOwnMfa(): Promise<MfaSelfStatus> {
-  return apiFetch('/api/v1/auth/me/mfa')
+export function getOwnMfa(signal?: AbortSignal): Promise<MfaSelfStatus> {
+  return apiFetch('/api/v1/auth/me/mfa', signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined)
     .then((response) => parseApiResponse<MfaSelfStatus>(response, '个人 MFA 状态加载失败'));
 }
 
@@ -225,8 +225,8 @@ export function login(username: string, password: string, otpCode?: string): Pro
   }).then((response) => parseApiResponse<AuthUser>(response, '用户名或密码错误'));
 }
 
-export function getCurrentUser(): Promise<AuthUser> {
-  return apiFetch('/api/v1/auth/me')
+export function getCurrentUser(signal?: AbortSignal): Promise<AuthUser> {
+  return apiFetch('/api/v1/auth/me', signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined)
     .then((response) => parseApiResponse<AuthUser>(response, '会话已失效'));
 }
 

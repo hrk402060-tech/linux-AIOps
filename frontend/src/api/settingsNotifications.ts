@@ -6,8 +6,9 @@ export interface WebhookChannel {
 }
 export interface WebhookChannelInput { enabled: boolean; url?: string; token?: string; clear_token?: boolean }
 const endpoint = '/api/v1/system/notification-channel';
-export async function getWebhookChannel(): Promise<WebhookChannel> {
-  return parseApiResponse(await apiFetch(endpoint), '消息渠道加载失败');
+export async function getWebhookChannel(signal?: AbortSignal): Promise<WebhookChannel> {
+  const init = signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined;
+  return parseApiResponse(await apiFetch(endpoint, init), '消息渠道加载失败');
 }
 export async function saveWebhookChannel(payload: WebhookChannelInput): Promise<WebhookChannel> {
   return parseApiResponse(await apiFetch(endpoint, {

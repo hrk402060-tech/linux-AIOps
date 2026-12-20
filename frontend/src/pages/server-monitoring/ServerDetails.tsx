@@ -4,6 +4,7 @@ import { RefreshCw, Settings2, X } from 'lucide-react';
 
 import type { FleetAsset, MonitorSnapshot } from '../../types/monitoring';
 import { collectMonitor, getMonitorHistory } from '../../api/monitoring';
+import { ResourceFailure } from '../../components/ResourceFailure';
 import { useMonitoringRequest } from './useMonitoringRequest';
 import { useMonitoringAction } from './useMonitoringAction';
 import { TrendChart } from './TrendChart';
@@ -16,7 +17,7 @@ export function ServerDetails({ asset, hours, revision, gapSeconds, canManage, o
   asset: FleetAsset; hours: number; revision: number; gapSeconds: number; canManage: boolean; onClose: () => void; onRefresh: () => void;
 }) {
   const request = useCallback((signal: AbortSignal) => getMonitorHistory(asset.asset_id, hours, signal), [asset.asset_id, hours]);
-  const result = useMonitoringRequest(`${asset.asset_id}:${hours}:${revision}`, request);
+  const result = useMonitoringRequest(['history', asset.asset_id, hours], request, revision);
   const [rulesOpen, setRulesOpen] = useState(false);
   const collection = useMonitoringAction();
   const history = (result.data ?? []).filter((item) => item.asset_id === asset.asset_id)
@@ -52,9 +53,9 @@ export function ServerDetails({ asset, hours, revision, gapSeconds, canManage, o
     </div>
     <p className="fleet-method">资源状态按连续 {rule.duration_minutes} 分钟有效采样确认；数据缺失或采集间断会中断计时。
       {cores === null ? ' 核数未知，负载不判定正常或异常。' : ` 负载关注 ≥ ${cores} × ${rule.load.warning} = ${(cores * rule.load.warning).toFixed(1)}，超限 ≥ ${cores} × ${rule.load.critical} = ${(cores * rule.load.critical).toFixed(1)}。`}</p>
-    {result.loading ? <Skeleton active paragraph={{ rows: 6 }} title={false} /> : result.error
-      ? <Alert type="error" showIcon message="服务器历史读取失败" description={result.error} action={<Button onClick={onRefresh}>重试</Button>} />
-      : <>
+    <ResourceFailure title="服务器历史" error={result.error} retained={!!result.data} refresh={result.refresh} />
+    {result.loading ? <Skeleton active paragraph={{ rows: 6 }} title={false} /> : null}
+    {result.data && <>
         {history.length >= 500 ? <Alert type="info" showIcon message="当前仅展示最近 500 条真实样本，可缩短时间范围查看更多细节。" /> : null}
         <div className="fleet-detail-chart-grid">
           <section className="fleet-detail-section"><h3>CPU 与内存</h3>

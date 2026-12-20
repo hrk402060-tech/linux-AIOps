@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
+import { Alert, Button, Form, Input, InputNumber, Select, Skeleton, Space, Switch, Tag } from 'antd';
 import { FlaskConical, Save } from 'lucide-react';
 import { getIdentitySource, saveIdentitySource, testIdentitySource, type IdentityProvider, type IdentitySource, type LdapSource, type OidcSource, type IdentityTest } from '../../api/identitySources';
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
+import { ResourceFailure } from '../ResourceFailure';
+import { useSettingsDraft } from './useSettingsDraft';
 
 const ldapDefaults: LdapSource = {
   server_url: '', base_dn: '', bind_dn: '', user_filter: '(uid={username})', username_attribute: 'uid',
@@ -17,8 +19,8 @@ export function IdentitySettingsPanel({ provider }: { provider: IdentityProvider
 }
 function IdentitySourceForm({ provider }: { provider: IdentityProvider }) {
   const [form] = Form.useForm<LdapSource & OidcSource>();
-  const [source, setSource] = useState<IdentitySource | null>(null);
-  const [loading, setLoading] = useState(true);
+  const settings = useSettingsDraft(['system', 'identity-sources', provider], signal => getIdentitySource(provider, signal));
+  const source = settings.source;
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -28,19 +30,12 @@ function IdentitySourceForm({ provider }: { provider: IdentityProvider }) {
   const fields = (value: IdentitySource | LdapSource | OidcSource): LdapSource | OidcSource => provider === 'ldap'
     ? Object.fromEntries(Object.keys(ldapDefaults).map((key) => [key, value[key as keyof typeof value]])) as unknown as LdapSource
     : Object.fromEntries(Object.keys(oidcDefaults).map((key) => [key, value[key as keyof typeof value]])) as unknown as OidcSource;
+  useEffect(() => () => { generation.current += 1; }, []);
   useEffect(() => {
-    const request = ++generation.current;
-    setLoading(true);
-    getIdentitySource(provider).then((next) => {
-      if (request !== generation.current) return;
-      setSource(next); form.setFieldsValue({ ...fields(next), bind_password: '', client_secret: '' });
-    }).catch((cause: unknown) => {
-      if (request === generation.current) setError(cause instanceof Error ? cause.message : '身份源配置加载失败');
-    }).finally(() => { if (request === generation.current) setLoading(false); });
-    return () => { generation.current += 1; };
-  }, [provider, form]);
+    if (source) form.setFieldsValue({ ...fields(source), bind_password: '', client_secret: '' });
+  }, [source, form]);
   const run = async (test: boolean) => {
-    if (!source || mutation.current) return;
+    if (!source || !settings.data || mutation.current) return;
     const values = await form.validateFields().catch(() => null);
     if (!values) return;
     const payload = { ...fields(values), ...(provider === 'ldap'
@@ -55,7 +50,7 @@ function IdentitySourceForm({ provider }: { provider: IdentityProvider }) {
       } else {
         const next = await saveIdentitySource(provider, payload, source.revision);
         if (request !== generation.current) return;
-        setSource(next); form.setFieldsValue({ bind_password: '', client_secret: '' }); setNotice('身份源连接已保存');
+        settings.saved(next); form.setFieldsValue({ bind_password: '', client_secret: '' }); setNotice('身份源连接已保存');
       }
     } catch (cause) {
       if (request === generation.current) setError(cause instanceof Error ? cause.message : '身份源操作失败');
@@ -63,11 +58,14 @@ function IdentitySourceForm({ provider }: { provider: IdentityProvider }) {
   };
   const required = [{ required: true, whitespace: true, message: '此项必填' }];
   return <section aria-label={`${provider === 'ldap' ? 'LDAP / AD' : 'OIDC'} 身份源`}>
+    <ResourceFailure title="身份源配置" error={settings.error} retained={!!settings.data} refresh={settings.refresh} />
+    {settings.loading && !source ? <Skeleton active /> : null}
+    {source ? <>
     {error ? <Alert showIcon type="error" message={error} /> : null}
     {notice ? <Alert showIcon type="success" message={notice} /> : null}
     {result ? <Alert showIcon type={result.success ? 'success' : 'error'} message={result.message}
       description={`${formatPlatformDateTime(result.checked_at)} · ${result.latency_ms} ms`} /> : null}
-    <Form form={form} initialValues={provider === 'ldap' ? ldapDefaults : oidcDefaults} disabled={loading || working || !source}
+    <Form form={form} initialValues={fields(source)} disabled={working} onValuesChange={settings.edit} clearOnDestroy
       layout="vertical" className="platform-settings-form" onFinish={() => void run(false)}>
       <div className="settings-form-grid">
         {provider === 'ldap' ? <>
@@ -90,11 +88,12 @@ function IdentitySourceForm({ provider }: { provider: IdentityProvider }) {
         <Form.Item name="timeout_seconds" label="连接超时（秒）" rules={[{ required: true, type: 'integer', min: 3, max: 60 }]}><InputNumber min={3} max={60} precision={0} /></Form.Item>
       </div>
       <Space wrap className="platform-settings-actions">
-        <Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={working}>保存连接</Button>
-        <Button icon={<FlaskConical size={16} />} loading={working} onClick={() => void run(true)}>测试当前配置</Button>
+        <Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={working} disabled={!settings.data}>保存连接</Button>
+        <Button icon={<FlaskConical size={16} />} loading={working} disabled={!settings.data} onClick={() => void run(true)}>测试当前配置</Button>
         <Tag>{source?.secret_configured ? '密钥已保存' : '密钥未配置'}</Tag>
         {source?.tested_at ? <Tag color={source.test_success ? 'success' : 'error'}>上次测试：{source.test_success ? '通过' : '失败'}</Tag> : null}
       </Space>
     </Form>
+    </> : null}
   </section>;
 }

@@ -41,12 +41,13 @@ export interface ServiceObservabilityResponse {
 
 export async function getServiceObservability(params: {
   query?: string; businessId?: string; serviceId?: string; status?: string;
-} = {}): Promise<ServiceObservabilityResponse> {
+} = {}, signal?: AbortSignal): Promise<ServiceObservabilityResponse> {
   const search = new URLSearchParams();
   if (params.query?.trim()) search.set('query', params.query.trim());
   if (params.businessId) search.set('business_id', params.businessId);
   if (params.serviceId) search.set('service_id', params.serviceId);
   if (params.status) search.set('status', params.status);
-  const response = await apiFetch(`/api/v1/observability/services?${search.toString()}`);
+  const response = await apiFetch(`/api/v1/observability/services?${search.toString()}`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined);
   return parseApiResponse<ServiceObservabilityResponse>(response, '服务监控加载失败');
 }

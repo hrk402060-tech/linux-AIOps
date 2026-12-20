@@ -44,6 +44,25 @@ beforeEach(() => {
 afterEach(() => vi.resetAllMocks());
 
 describe('AlertConnectorsTab runtime summary', () => {
+  it('keeps a confirmed list during a failed refresh and retries the list independently', async () => {
+    const pending = deferred<AlertConnector[]>();
+    vi.mocked(getAlertConnectors).mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('Traceback secret=private-message'))
+      .mockResolvedValueOnce([{ ...connector, name: '新名称' }]);
+    const { container } = render(view());
+    expect(container.querySelector('.table-frame .ant-skeleton')).toBeInTheDocument();
+    expect(screen.queryByText('暂无数据')).toBeNull();
+    await act(async () => pending.resolve([connector]));
+    fireEvent.click(screen.getByRole('button', { name: '刷新连接器' }));
+    await screen.findByText('连接器刷新失败，已保留上次数据');
+    expect(screen.getByText(connector.name)).toBeVisible();
+    expect(container.querySelector('.ant-spin-blur')).toBeNull();
+    expect(screen.queryByText(/Traceback|private-message/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    await screen.findByText('新名称');
+    expect(getAlertConnectorRuntime).toHaveBeenCalledTimes(2);
+  });
+
   it('shows loading until runtime arrives and never substitutes zero counts', async () => {
     const pending = deferred<ConnectorRuntime[]>();
     vi.mocked(getAlertConnectorRuntime).mockReturnValue(pending.promise);

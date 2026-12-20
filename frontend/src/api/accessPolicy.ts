@@ -9,8 +9,9 @@ export type AccessPolicy = AccessPolicyUpdate & { revision: string; catalog: Cat
 
 const path = '/api/v1/auth/access-policy';
 
-export function getAccessPolicy(): Promise<AccessPolicy> {
-  return apiFetch(path).then((response) => parseApiResponse<AccessPolicy>(response, '功能授权读取失败'));
+export function getAccessPolicy(signal?: AbortSignal): Promise<AccessPolicy> {
+  return apiFetch(path, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined)
+    .then((response) => parseApiResponse<AccessPolicy>(response, '功能授权读取失败'));
 }
 
 export function saveAccessPolicy(revision: string, update: AccessPolicyUpdate): Promise<AccessPolicy> {

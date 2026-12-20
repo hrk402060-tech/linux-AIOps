@@ -5,6 +5,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from src.auth import require_admin, require_authenticated, require_feature_access
+from src.conditional_reads import ConditionalReads
 from src.config import Settings, get_settings
 from src.database import Base, create_session_factory
 from src.routes.credentials import router as credentials_router
@@ -199,13 +200,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.terminal_idle_timeout = runtime_settings.terminal_idle_timeout_seconds
     application.state.terminal_max_duration = runtime_settings.terminal_max_duration_seconds
+    application.add_middleware(ConditionalReads)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=runtime_settings.origin_list,
         allow_origin_regex=runtime_settings.origin_regex,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "Authorization", "If-Match"],
+        allow_headers=["Content-Type", "Authorization", "If-Match", "If-None-Match"],
+        expose_headers=["ETag"],
     )
     application.include_router(
         credentials_router, prefix="/api/v1", dependencies=[Depends(require_admin)]

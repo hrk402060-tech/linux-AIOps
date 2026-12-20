@@ -1,5 +1,5 @@
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from src.models.baseline import BaselineStatus, BaselineTask
 from src.models.credential_risk import CredentialRiskStatus, CredentialRiskTask
@@ -9,10 +9,10 @@ from src.services.dashboard_access import DashboardScope, TaskRecord
 from src.services.scan_task_lifecycle import not_removed
 
 
-def task_summary(session: Session, scope: DashboardScope) -> dict[str, int]:
+def task_summary(
+    session: Session, scope: DashboardScope, scans: dict[str, int],
+) -> dict[str, int]:
     models = (
-        (ScanTask, (ScanStatus.QUEUED, ScanStatus.SCANNING, ScanStatus.AGGREGATING),
-         ScanStatus.FAILED),
         (BaselineTask, (BaselineStatus.QUEUED, BaselineStatus.SCANNING,
                         BaselineStatus.AGGREGATING), BaselineStatus.FAILED),
         (ExposureTask, (ExposureStatus.QUEUED, ExposureStatus.SCANNING,
@@ -20,11 +20,10 @@ def task_summary(session: Session, scope: DashboardScope) -> dict[str, int]:
         (CredentialRiskTask, (CredentialRiskStatus.QUEUED, CredentialRiskStatus.ASSESSING,
                               CredentialRiskStatus.AGGREGATING), CredentialRiskStatus.FAILED),
     )
-    running = failed = 0
+    running = scans["queued"] + scans["running"]
+    failed = scans["failed"]
     for model, active, failed_status in models:
         statement = scope.tasks(model)
-        if model is ScanTask:
-            statement = statement.where(ScanTask.archived.is_(False), not_removed())
         counts = dict(session.execute(statement.with_only_columns(
             model.status, func.count(model.id),
         ).group_by(model.status)).all())
@@ -47,7 +46,9 @@ def failed_task_attention(
         (CredentialRiskTask, CredentialRiskStatus.FAILED, "弱口令评估"),
     )
     for model, failed_status, label in models:
-        statement = scope.tasks(model).where(model.status == failed_status)
+        statement = scope.tasks(model).options(
+            load_only(model.id, model.name, model.updated_at)
+        ).where(model.status == failed_status)
         if model is ScanTask:
             statement = statement.where(ScanTask.archived.is_(False), not_removed())
         rows = session.scalars(statement.order_by(

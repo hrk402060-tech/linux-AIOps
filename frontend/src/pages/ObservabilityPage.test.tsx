@@ -35,6 +35,18 @@ beforeEach(() => {
 });
 
 describe('ObservabilityPage', () => {
+  it('retains expanded evidence when revisiting and when a background refresh fails', async () => {
+    const view = render(<ObservabilityPage />);
+    fireEvent.click(await screen.findByRole('button', { name: '查看 订单 API 证据' }));
+    view.unmount();
+    vi.mocked(getServiceObservability).mockRejectedValueOnce(new Error('监控服务离线'));
+    render(<ObservabilityPage />);
+    expect(screen.getByText('订单健康检查')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '刷新服务监控' }));
+    expect(await screen.findByText('监控服务离线')).toBeVisible();
+    expect(screen.getByText('订单健康检查')).toBeVisible();
+  });
+
   it('shows service health and current catalog runtime context', async () => {
     render(<ConfigProvider><ObservabilityPage /></ConfigProvider>);
 
@@ -105,6 +117,7 @@ describe('ObservabilityPage', () => {
     await screen.findByText('订单 API');
     fireEvent.change(screen.getByPlaceholderText('搜索服务、编码、业务或应用'), { target: { value: '订单' } });
     fireEvent.click(screen.getByRole('button', { name: '查询服务监控' }));
-    await waitFor(() => expect(getServiceObservability).toHaveBeenLastCalledWith({ query: '订单', status: undefined }));
+    await waitFor(() => expect(getServiceObservability).toHaveBeenLastCalledWith(
+      { query: '订单', status: undefined }, expect.any(AbortSignal)));
   }, 15000);
 });

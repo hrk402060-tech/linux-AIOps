@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import type {
   VulnerabilityConclusion, VulnerabilityDispositionFilter, VulnerabilityDispositionUpdate,
   VulnerabilityFinding, VulnerabilityListResponse, VulnerabilitySeverity,
@@ -31,7 +31,7 @@ export async function getVulnerabilities(
   const response = await apiFetch(endpoint + suffix);
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(body?.detail ?? '漏洞数据加载失败');
+    throw new ApiError(body?.detail ?? '漏洞数据加载失败', response.status);
   }
   return (await response.json()) as VulnerabilityListResponse;
 }

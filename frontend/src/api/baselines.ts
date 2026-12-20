@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import type { BaselineTask } from '../types/baseline';
 
 const endpoint = '/api/v1/baselines';
@@ -10,7 +10,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(body?.detail ?? '请求失败，请稍后重试');
+    throw new ApiError(body?.detail ?? '请求失败，请稍后重试', response.status);
   }
   return response.json() as Promise<T>;
 }

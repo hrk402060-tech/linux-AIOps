@@ -12,6 +12,15 @@ import { GlobalTrends } from './GlobalTrends';
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('monitoring review regressions', () => {
+  it('includes time spent away from the module in the age of a cached fleet', () => {
+    const cached = fleetFixture();
+    cached.stale_after_seconds = 60;
+    cached.assets[0].latest_snapshot!.collected_at = cached.generated_at;
+    const { result } = renderHook(() => useFleetFreshness(cached, Date.now() - 65_000));
+    expect(result.current!.assets[0].stale).toBe(true);
+    expect(metric(result.current!.assets[0], 'cpu_percent')).toBeNull();
+  });
+
   it('expires snapshots using server time and elapsed local time without another fetch', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2040-01-01T00:00:00Z'));

@@ -1,6 +1,6 @@
 import { platformDateTimeOptions } from '../utils/platformPreferences';
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Input, message, Select, Spin, Table, Tag, Tooltip } from 'antd';
+import { useMemo, useState } from 'react';
+import { Button, Empty, Input, message, Select, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Download, Eye, FileOutput, RefreshCw, Repeat2, Search } from 'lucide-react';
 
@@ -9,7 +9,8 @@ import { getScanTasks } from '../api/scan-tasks';
 import { ReportCreateDrawer } from '../components/ReportCreateDrawer';
 import { ReportPreviewDrawer } from '../components/ReportPreviewDrawer';
 import type { ReportCreate, ReportFormat, ReportStatus, ScanReport } from '../types/report';
-import type { ScanTask } from '../types/scan-task';
+import { usePageState, useResource } from '../hooks/useResource';
+import { ResourceFailure } from '../components/ResourceFailure';
 
 const statusLabels: Record<ReportStatus, string> = {
   queued: '排队', generating: '生成中', completed: '完成', failed: '失败',
@@ -21,35 +22,21 @@ const formatDate = (value: string | null) => value ? new Intl.DateTimeFormat('zh
   dateStyle: 'medium', timeStyle: 'short',
 })).format(new Date(value)) : '暂无';
 
-export function ReportsPage() {
-  const [items, setItems] = useState<ScanReport[]>([]);
-  const [scans, setScans] = useState<ScanTask[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+export function ReportsPage({ canReadTasks = true }: { canReadTasks?: boolean } = {}) {
+  const reports = useResource(['reports'], getReports, { maxAgeMs: 60_000, pollMs: 30_000 });
+  const history = useResource(['tasks', 'active'], () => getScanTasks(), { enabled: canReadTasks, staleMs: 5000, maxAgeMs: 60_000 });
+  const items = reports.data ?? [];
+  const scans = history.data?.filter(item => item.status === 'completed') ?? [];
+  const { loading, refresh: load } = reports;
   const [submitting, setSubmitting] = useState(false);
-  const [query, setQuery] = useState('');
-  const [format, setFormat] = useState<ReportFormat | 'all'>('all');
-  const [status, setStatus] = useState<ReportStatus | 'all'>('all');
-  const [assetId, setAssetId] = useState('all');
+  const [query, setQuery] = usePageState('reports:query', '');
+  const [format, setFormat] = usePageState<ReportFormat | 'all'>('reports:format', 'all');
+  const [status, setStatus] = usePageState<ReportStatus | 'all'>('reports:status', 'all');
+  const [assetId, setAssetId] = usePageState('reports:asset', 'all');
+  const [page, setPage] = usePageState('reports:page', 1);
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<ScanReport | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
-
-  const load = async () => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      const [reports, tasks] = await Promise.all([getReports(), getScanTasks()]);
-      setItems(reports);
-      setScans(tasks.filter((item) => item.status === 'completed'));
-    } catch (error) {
-      const text = error instanceof Error ? error.message : '加载失败';
-      setLoadError(text); messageApi.error(text);
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => { void load(); }, []);
 
   const assets = useMemo(() => Array.from(new Map(
     items.flatMap((item) => item.asset_snapshot).filter((item) => item.id)
@@ -102,12 +89,16 @@ export function ReportsPage() {
   ];
 
   return <section className="reports-page">{contextHolder}
-    <div className="page-heading"><div><h1>报告中心</h1></div><Button type="primary" icon={<FileOutput size={17} />} onClick={() => setCreateOpen(true)}>生成报告</Button></div>
-    {loadError ? <Alert type="error" showIcon message="报告数据读取失败" description={loadError} action={<Button onClick={() => void load()}>重试</Button>} /> : null}
-    <Spin spinning={loading} tip={loading ? '正在加载真实数据' : undefined}><div hidden={Boolean(loadError)} className={`reports-data-shell${loading ? ' is-loading' : ''}`}><div className="metric-band"><div><span>报告总数</span><strong>{items.length}</strong></div><div><span>PDF</span><strong>{items.filter((item) => item.format === 'pdf').length}</strong></div><div><span>Word</span><strong>{items.filter((item) => item.format === 'docx').length}</strong></div><div><span>生成失败</span><strong className="metric-text">{items.filter((item) => item.status === 'failed').length}</strong></div></div>
+    <div className="page-heading"><div><h1>报告中心</h1></div><Button type="primary" disabled={!history.data} icon={<FileOutput size={17} />} onClick={() => setCreateOpen(true)}>生成报告</Button></div>
+    <ResourceFailure title="报告数据" {...reports} retained={!!reports.data} />
+    {reports.data && <ResourceFailure title="任务选项" {...history} retained={!!history.data} />}
+    <div className={`reports-data-shell${loading ? ' is-loading' : ''}`} hidden={!reports.data && !!reports.error}>
+    {reports.data && <div className="metric-band"><div><span>报告总数</span><strong>{items.length}</strong></div><div><span>PDF</span><strong>{items.filter((item) => item.format === 'pdf').length}</strong></div><div><span>Word</span><strong>{items.filter((item) => item.format === 'docx').length}</strong></div><div><span>生成失败</span><strong className="metric-text">{items.filter((item) => item.status === 'failed').length}</strong></div></div>}
     <div className="report-toolbar"><Input allowClear prefix={<Search size={16} />} placeholder="搜索任务、资产名或 IP" value={query} onChange={(event) => setQuery(event.target.value)} /><Select value={assetId} onChange={setAssetId} options={[{ value: 'all', label: '全部资产' }, ...assets.map((item) => ({ value: item.id, label: (item.name ?? '未知资产') + ' · ' + (item.host ?? '') }))]} /><Select value={format} onChange={setFormat} options={[{ value: 'all', label: '全部格式' }, { value: 'pdf', label: 'PDF' }, { value: 'docx', label: 'Word' }]} /><Select value={status} onChange={setStatus} options={[{ value: 'all', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} /><Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} /></Tooltip></div>
-    <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={filtered} loading={loading} pagination={{ pageSize: 10, showSizeChanger: false }} scroll={{ x: 1120 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无报告" /> }} /></div></div></Spin>
+    <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={filtered} loading={loading}
+      pagination={{ current: Math.min(page, Math.ceil(filtered.length / 10) || 1), onChange: setPage, pageSize: 10, showSizeChanger: false }}
+      scroll={{ x: 1120 }} locale={{ emptyText: reports.data ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无报告" /> : null }} /></div></div>
     <ReportCreateDrawer open={createOpen} scans={scans} submitting={submitting} onClose={() => setCreateOpen(false)} onSubmit={create} />
-    <ReportPreviewDrawer report={selected} onClose={() => setSelected(null)} />
+    <ReportPreviewDrawer report={items.find(item => item.id === selected?.id) ?? null} onClose={() => setSelected(null)} />
   </section>;
 }

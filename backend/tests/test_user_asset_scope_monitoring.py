@@ -1,10 +1,12 @@
 from datetime import datetime, timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from src.models.monitoring import MonitoringEvent, MonitoringSnapshot
+from test_feature_permissions import save_permissions
 
 
 ADMIN = {"Authorization": "Bearer test-admin-token-with-at-least-32-characters"}
@@ -63,8 +65,10 @@ def test_scoped_user_only_sees_authorized_monitoring_data(
     client: TestClient, database_session: Session
 ) -> None:
     user = _user(client)
-    allowed_asset = _asset(client, "monitor-allowed")
-    hidden_asset = _asset(client, "monitor-hidden")
+    save_permissions(client, user["id"], ["server-monitoring:read", "server-monitoring:write"])
+    with patch("src.services.assets.open_client"):
+        allowed_asset = _asset(client, "monitor-allowed")
+        hidden_asset = _asset(client, "monitor-hidden")
     now = datetime.now(timezone.utc)
     database_session.add_all([
         MonitoringSnapshot(

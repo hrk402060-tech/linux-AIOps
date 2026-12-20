@@ -3,16 +3,56 @@ import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { prefetchResource } from '../hooks/resourceStore';
 import { OperationsAssistantPage } from './OperationsAssistantPage';
 import { answer, conversation, installConversationApi, response, turn } from './operations-assistant.test-support';
 
 beforeEach(() => installConversationApi());
 
-const mount = (userId = 'user-1') => render(<ConfigProvider><OperationsAssistantPage userId={userId} /></ConfigProvider>);
+const mount = (userId = 'user-1') => render(<ConfigProvider><OperationsAssistantPage userId={userId} canReadAssets /></ConfigProvider>);
 const send = async (prompt: string) => {
   fireEvent.change(screen.getByLabelText('向 AI 运维助手提问'), { target: { value: prompt } });
   await userEvent.click(screen.getByRole('button', { name: '发送' }));
 };
+
+describe('OperationsAssistantPage server options', () => {
+  const option = { id: 'asset-health', name: '订单服务器', host: '192.0.2.40', lifecycle_status: 'enabled' };
+  const requests = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/assets'));
+
+  it('uses fresh shared options immediately without reloading them', async () => {
+    await prefetchResource(['assets', 'enabled'], async () => [option]);
+    render(<ConfigProvider><OperationsAssistantPage userId="user-1" canReadAssets initialAssetId={option.id} /></ConfigProvider>);
+    expect(screen.getByText('订单服务器 · 192.0.2.40')).toBeInTheDocument();
+    expect(requests()).toHaveLength(0);
+    await screen.findByText('暂无会话');
+  });
+
+  it('does not fetch or display options without asset access, including a cached deep link', async () => {
+    await prefetchResource(['assets', 'enabled'], async () => [option]);
+    render(<ConfigProvider><OperationsAssistantPage userId="user-1" canReadAssets={false} initialAssetId={option.id} /></ConfigProvider>);
+    await screen.findByText('暂无会话');
+    expect(requests()).toHaveLength(0);
+    expect(screen.getByRole('combobox', { name: '关联服务器' })).toBeDisabled();
+    expect(screen.queryByText('订单服务器 · 192.0.2.40')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('向 AI 运维助手提问')).toBeEnabled();
+  });
+
+  it('retries only the server list and preserves a typed question after an outage', async () => {
+    const original = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => String(url).includes('/assets')
+      ? Promise.resolve(requests().length === 1 ? response({ detail: '服务器列表暂不可用' }, 503) : response([option]))
+      : original(url, init));
+    mount();
+    await screen.findByText('暂无会话');
+    const input = screen.getByLabelText('向 AI 运维助手提问');
+    fireEvent.change(input, { target: { value: '保留输入' } });
+    await userEvent.click(await screen.findByRole('button', { name: '重试加载服务器' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '重试加载服务器' })).not.toBeInTheDocument());
+    expect(input).toHaveValue('保留输入');
+    expect(requests()).toHaveLength(2);
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/conversations'))).toHaveLength(1);
+  });
+});
 
 describe('OperationsAssistantPage persisted conversations', () => {
   it('service_health: starts an asset-bound draft without restoring an unrelated conversation or sending', async () => {
@@ -21,12 +61,12 @@ describe('OperationsAssistantPage persisted conversations', () => {
     vi.mocked(fetch).mockImplementation((url, init) => String(url).includes('/assets')
       ? Promise.resolve(response([{ id: 'asset-health', name: '订单服务器', host: '192.0.2.40', lifecycle_status: 'enabled' }]))
       : original(url, init));
-    render(<ConfigProvider><OperationsAssistantPage userId="user-1" initialAssetId="asset-health"
+    render(<ConfigProvider><OperationsAssistantPage userId="user-1" canReadAssets initialAssetId="asset-health"
       initialContext="订单 API：健康检查失败" /></ConfigProvider>);
     await waitFor(() => expect(screen.getByLabelText('补充只读证据')).toHaveValue('订单 API：健康检查失败'));
     expect(screen.getByLabelText('补充只读证据')).toBeEnabled();
     expect(screen.queryByText('旧服务器问题')).not.toBeInTheDocument();
-    expect(screen.getByText('订单服务器 · 192.0.2.40')).toBeInTheDocument();
+    expect(await screen.findByText('订单服务器 · 192.0.2.40')).toBeInTheDocument();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
   it('restores the latest server conversation and its messages after remount', async () => {
@@ -153,7 +193,7 @@ describe('OperationsAssistantPage persisted conversations', () => {
     const page = mount();
     await screen.findByText('用户甲的敏感证据');
     api.conversations = [];
-    page.rerender(<ConfigProvider><OperationsAssistantPage userId="user-2" /></ConfigProvider>);
+    page.rerender(<ConfigProvider><OperationsAssistantPage userId="user-2" canReadAssets /></ConfigProvider>);
     expect(screen.queryByText('用户甲的敏感证据')).not.toBeInTheDocument();
     expect(await screen.findByText('暂无会话')).toBeInTheDocument();
   });
@@ -174,7 +214,7 @@ describe('OperationsAssistantPage persisted conversations', () => {
     const page = mount();
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/conversations/previous?'))).toBe(true));
     api.conversations = [];
-    page.rerender(<ConfigProvider><OperationsAssistantPage userId="new-user" /></ConfigProvider>);
+    page.rerender(<ConfigProvider><OperationsAssistantPage userId="new-user" canReadAssets /></ConfigProvider>);
     await screen.findByText('暂无会话');
     finish?.(response(conversation('previous', '甲的会话', [turn('sensitive', '旧账号秘密')])));
     await waitFor(() => expect(screen.getByLabelText('向 AI 运维助手提问')).toBeEnabled());

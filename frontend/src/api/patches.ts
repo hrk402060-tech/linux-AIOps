@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import { apiErrorMessage } from '../utils/api-error-message';
 
 export interface PatchAdvice {
@@ -14,9 +14,11 @@ export interface PatchAdvice {
   history_count: number; latest_scan_id: string; latest_scan_name: string; latest_detected_at: string;
 }
 
-export async function getPatchAdvice(): Promise<PatchAdvice[]> {
-  const response = await apiFetch('/api/v1/patches');
-  if (!response.ok) throw new Error('补丁建议加载失败');
+export async function getPatchAdvice(signal?: AbortSignal): Promise<PatchAdvice[]> {
+  const response = await apiFetch('/api/v1/patches', {
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new ApiError('补丁建议加载失败', response.status);
   return response.json() as Promise<PatchAdvice[]>;
 }
 

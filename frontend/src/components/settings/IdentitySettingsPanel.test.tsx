@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { IdentitySettingsPanel } from './IdentitySettingsPanel';
 import { getIdentitySource, saveIdentitySource, testIdentitySource } from '../../api/identitySources';
+import { invalidateResources } from '../../hooks/resourceStore';
 vi.mock('../../api/identitySources', () => ({
   getIdentitySource: vi.fn(), saveIdentitySource: vi.fn(), testIdentitySource: vi.fn(),
 }));
@@ -14,6 +15,27 @@ const ldap = {
 };
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(getIdentitySource).mockResolvedValue(ldap); });
 const mount = () => render(<ConfigProvider theme={{ token: { motion: false } }}><IdentitySettingsPanel provider="ldap" /></ConfigProvider>);
+it('does not infer secret status before the read completes, retries and preserves the edited revision', async () => {
+  vi.mocked(getIdentitySource).mockRejectedValueOnce(new Error('身份源超时')).mockResolvedValueOnce({ ...ldap, revision: 'a' });
+  mount();
+  expect(screen.queryByText('密钥未配置')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('LDAP 地址')).not.toBeInTheDocument();
+  await screen.findByText('身份源超时');
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  const field = await screen.findByDisplayValue(ldap.server_url);
+  fireEvent.change(field, { target: { value: 'ldaps://draft.example' } });
+  vi.mocked(getIdentitySource).mockResolvedValueOnce({ ...ldap, server_url: 'ldaps://changed.example', revision: 'b' });
+  await act(async () => invalidateResources(['system']));
+  expect(getIdentitySource).toHaveBeenCalledTimes(3);
+  expect(field).toHaveValue('ldaps://draft.example');
+  vi.mocked(saveIdentitySource).mockRejectedValueOnce(new Error('版本冲突'));
+  fireEvent.click(screen.getByRole('button', { name: '保存连接' }));
+  await screen.findByText('版本冲突');
+  expect(saveIdentitySource).toHaveBeenCalledWith('ldap', expect.objectContaining({ server_url: 'ldaps://draft.example' }), 'a');
+  vi.mocked(getIdentitySource).mockRejectedValueOnce(Object.assign(new Error('权限已失效'), { status: 403 }));
+  await act(async () => invalidateResources(['system']));
+  expect(field).not.toBeInTheDocument();
+});
 it('tests current unsaved connection values and displays real failure without saving', async () => {
   mount();
   const url = await screen.findByLabelText('LDAP 地址');

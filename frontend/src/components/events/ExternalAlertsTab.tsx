@@ -2,7 +2,7 @@ import { formatPlatformDateTime } from '../../utils/platformPreferences';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, Button, Descriptions, Drawer, Empty, Input, List, Modal, Select,
-  Space, Table, Tag, Timeline, Typography, message,
+  Skeleton, Space, Table, Tag, Timeline, Typography, message,
 } from 'antd';
 import { Bell, Brain, Eye, KeyRound, RefreshCw, StepForward, TerminalSquare, TicketCheck } from 'lucide-react';
 import type { AuthUser } from '../../api/auth';
@@ -12,7 +12,9 @@ import {
   type AlertSeverity, type AlertStatus, type DiagnosticJob,
   type AnalysisStatus, type ExternalAlert,
 } from '../../api/externalAlerts';
-import type { Asset } from '../../types/asset';
+import { usePageState, useResource } from '../../hooks/useResource';
+import { canAccessPage } from '../../utils/pageAccess';
+import { ResourceFailure } from '../ResourceFailure';
 import { AlertNotificationHistory } from './AlertNotificationHistory';
 import './AlertNotifications.css';
 import { AlertWorkflow, hasReadOnlyEvidence } from './AlertWorkflow';
@@ -20,7 +22,7 @@ import { RecoveryVerificationPanel } from './RecoveryVerificationPanel';
 import { DiagnosticJobActionModal, type DiagnosticJobAction } from './DiagnosticJobActionModal';
 import { DiagnosticJobHistoryPanel } from './DiagnosticJobHistoryPanel';
 import { DiagnosticJobTag, isActiveDiagnosticJob } from './DiagnosticJobTag';
-import { useExternalAlertData, type AlertDetail } from './useExternalAlertData';
+import { useExternalAlertData, type AlertDetail, type AlertRow } from './useExternalAlertData';
 
 const PAGE_SIZE = 20;
 
@@ -56,46 +58,48 @@ const options = (values: Record<string, string>) =>
   Object.entries(values).map(([value, label]) => ({ value, label }));
 
 export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId, onOpenTerminal, onOpenIncidents, onOpenConfiguration }: {
-  currentUser: Pick<AuthUser, 'role'>;
+  currentUser: Pick<AuthUser, 'role' | 'permissions'>;
   initialAssetId?: string;
   initialAlertId?: string;
   onOpenTerminal?: (assetId: string) => void;
   onOpenIncidents?: () => void;
   onOpenConfiguration?: (tab: 'notifications' | 'diagnostic-grants', alert: ExternalAlert) => void;
 }) {
-  const [assets, setAssets] = useState<Asset[]>([]);
-  const [serverFilters, setServerFilters] = useState<Record<string, string>>((): Record<string, string> => initialAssetId ? { asset_id: initialAssetId } : {});
-  const [page, setPage] = useState(1);
-  const [searchInput, setSearchInput] = useState('');
+  const scoped = !!initialAssetId || !!initialAlertId;
+  const canReadAssets = canAccessPage(currentUser, 'assets');
+  const assets = useResource(['assets', 'active'], signal => getAssets('active', signal), { enabled: canReadAssets });
+  const [serverFilters, setServerFilters] = usePageState<Record<string, string>>(scoped ? null : 'alerts:filters',
+    (): Record<string, string> => initialAssetId ? { asset_id: initialAssetId } : {});
+  const [page, setPage] = usePageState(scoped ? null : 'alerts:page', 1);
+  const [searchInput, setSearchInput] = useState(serverFilters.q ?? '');
   const [operationLoading, setOperationLoading] = useState(false);
   const [diagnosticTarget, setDiagnosticTarget] = useState<DiagnosticJobAction | null>(null);
-  const [advanceTarget, setAdvanceTarget] = useState<ExternalAlert | null>(null);
-  const [incidentTarget, setIncidentTarget] = useState<ExternalAlert | null>(null);
+  const [advanceTarget, setAdvanceTarget] = useState<Pick<ExternalAlert, 'id' | 'status'> | null>(null);
+  const [incidentTarget, setIncidentTarget] = useState<Pick<ExternalAlert, 'id'> | null>(null);
   const [note, setNote] = useState('');
   const operationPending = useRef(false);
   const [messages, holder] = message.useMessage();
-  const readOnly = currentUser.role === 'auditor';
+  const readOnly = !canAccessPage(currentUser, 'alerts', 'write');
   const {
-    data, detail, loading: refreshing, authoritative, detailLoading, detailAuthoritative,
-    load, refresh, showDetail, closeDetail,
+    data, detail, loading: cold, refreshing, error, authoritative, detailLoading, detailAuthoritative,
+    load, refresh, refreshDetail, showDetail, closeDetail,
   }
     = useExternalAlertData(serverFilters, page, (text) => messages.error(text));
-  const loading = refreshing || operationLoading;
+  const loading = cold || operationLoading;
   useEffect(() => {
     closeDetail();
     if (initialAlertId) void showDetail({ id: initialAlertId, asset_id: initialAssetId });
   }, [initialAlertId, initialAssetId, showDetail, closeDetail]);
   useEffect(() => {
-    let stopped = false;
-    void getAssets('active').then((items) => { if (!stopped) setAssets(items); }).catch(() => { if (!stopped) messages.error('资产列表加载失败'); });
-    return () => { stopped = true; };
-  }, []);
-  const metrics = useMemo(() => data.summary ?? {
+    if (!error || !('status' in error) || ![401, 403].includes(Number(error.status))) return;
+    closeDetail(); setDiagnosticTarget(null); setAdvanceTarget(null); setIncidentTarget(null); setNote('');
+  }, [error, closeDetail]);
+  const metrics = useMemo(() => data?.summary ?? (data && data.items.length === data.total ? {
     open: data.items.filter((item) => !['resolved', 'closed'].includes(item.status)).length,
     urgent: data.items.filter((item) => ['critical', 'high'].includes(item.severity)).length,
     pending_rca: data.items.filter((item) => item.latest_job ? item.latest_job.status !== 'completed' : item.latest_analysis?.status !== 'completed').length,
     linked: data.items.filter((item) => item.incident_id).length,
-  }, [data.items, data.summary]);
+  } : undefined), [data]);
   const setServerFilter = (key: string, value?: string) => setServerFilters((current) => {
     const next = { ...current };
     if (value) next[key] = value; else delete next[key];
@@ -110,7 +114,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     try {
       await updateExternalAlertStatus(advanceTarget.id, targetStatus, note.trim());
       messages.success(`告警已推进至${statusLabels[targetStatus]}`);
-      setAdvanceTarget(null); setNote(''); await refresh();
+      setAdvanceTarget(null); setNote(''); await refreshDetail();
     } catch (error) { messages.error(error instanceof Error ? error.message : '状态推进失败'); }
     finally { operationPending.current = false; setOperationLoading(false); }
   };
@@ -120,21 +124,33 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     try {
       await createIncidentFromAlert(incidentTarget.id, note.trim());
       messages.success('已人工转为故障并保留关联证据');
-      setIncidentTarget(null); setNote(''); await refresh();
+      setIncidentTarget(null); setNote(''); await refreshDetail();
     } catch (error) { messages.error(error instanceof Error ? error.message : '转故障失败'); }
     finally { operationPending.current = false; setOperationLoading(false); }
   };
   return <div>{holder}
-    <div className="metric-band alert-metrics"><div><span>筛选后待处理</span><strong>{metrics.open}</strong></div><div><span>筛选后严重 / 高危</span><strong>{metrics.urgent}</strong></div><div><span>筛选后待完成研判</span><strong>{metrics.pending_rca}</strong></div><div><span>筛选后已关联故障</span><strong>{metrics.linked}</strong></div></div>
+    <div className="metric-band alert-metrics">
+      <div><span>筛选后待处理</span><strong>{metrics?.open ?? '—'}</strong></div>
+      <div><span>筛选后严重 / 高危</span><strong>{metrics?.urgent ?? '—'}</strong></div>
+      <div><span>筛选后待完成研判</span><strong>{metrics?.pending_rca ?? '—'}</strong></div>
+      <div><span>筛选后已关联故障</span><strong>{metrics?.linked ?? '—'}</strong></div>
+    </div>
     <div className="alert-filter-row">
       <Input.Search allowClear aria-label="搜索外部告警" value={searchInput} placeholder="标题、连接器、外部编号或资产" onChange={(event) => { setSearchInput(event.target.value); if (!event.target.value) setServerFilter('q'); }} onSearch={(value) => setServerFilter('q', value.trim() || undefined)} />
-      <Select allowClear aria-label="外部告警级别" placeholder="严重度" options={options(severityLabels)} onChange={(value) => setServerFilter('severity', value)} />
-      <Select allowClear aria-label="外部告警状态" placeholder="处置状态" options={options(statusLabels)} onChange={(value) => setServerFilter('status', value)} />
-      <Select allowClear aria-label="根因分析状态" placeholder="研判状态" options={options({ ...analysisLabels, unassessed: '未研判' })} onChange={(value) => setServerFilter('analysis_status', value)} />
-      <Select allowClear showSearch optionFilterProp="label" aria-label="外部告警资产" placeholder="服务器资产" value={serverFilters.asset_id} options={assets.map((item) => ({ value: item.id, label: `${item.name} · ${item.host}` }))} onChange={(value) => setServerFilter('asset_id', value)} />
-      <Button aria-label="刷新外部告警" icon={<RefreshCw size={16} />} onClick={() => void load()} />
+      <Select allowClear aria-label="外部告警级别" value={serverFilters.severity} placeholder="严重度" options={options(severityLabels)} onChange={(value) => setServerFilter('severity', value)} />
+      <Select allowClear aria-label="外部告警状态" value={serverFilters.status} placeholder="处置状态" options={options(statusLabels)} onChange={(value) => setServerFilter('status', value)} />
+      <Select allowClear aria-label="根因分析状态" value={serverFilters.analysis_status} placeholder="研判状态" options={options({ ...analysisLabels, unassessed: '未研判' })} onChange={(value) => setServerFilter('analysis_status', value)} />
+      {canReadAssets && <Select allowClear showSearch optionFilterProp="label" aria-label="外部告警资产" placeholder="服务器资产"
+        value={serverFilters.asset_id} loading={assets.loading} options={assets.data?.map((item) => ({ value: item.id, label: `${item.name} · ${item.host}` }))}
+        onChange={(value) => setServerFilter('asset_id', value)} />}
+      <Button aria-label="刷新外部告警" loading={cold || refreshing} icon={<RefreshCw size={16} />} onClick={() => void load()} />
     </div>
-    <div className="table-frame"><Table<ExternalAlert> rowKey="id" loading={loading} dataSource={data.items} pagination={{ current: page, pageSize: PAGE_SIZE, total: data.total, showSizeChanger: false, onChange: setPage }} scroll={{ x: 1220 }} locale={{ emptyText: <Empty description="暂无符合条件的告警" /> }} columns={[
+    {assets.error && <Alert type="warning" showIcon message="资产列表加载失败"
+      action={<Button onClick={() => void assets.refresh()}>重试</Button>} />}
+    <ResourceFailure title="外部告警" retained={!!data} error={error} refresh={load} />
+    <div className="table-frame"><Table<AlertRow> rowKey="id" dataSource={data?.items}
+      pagination={data ? { current: page, pageSize: PAGE_SIZE, total: data.total, showSizeChanger: false, onChange: setPage } : false}
+      scroll={{ x: 1220 }} locale={{ emptyText: cold ? <Skeleton active /> : data ? <Empty description="暂无符合条件的告警" /> : null }} columns={[
       { title: '告警', width: 250, render: (_, item) => <div className="asset-identity"><div><strong>{item.title}</strong><small>{item.connector_name ?? `连接器 ${item.connector_id}`} · 累计 {item.occurrence_count ?? 1} 次</small></div></div> },
       { title: '资产', dataIndex: 'asset_name', width: 150, render: (value: string, item) => value || item.asset_id },
       { title: '级别', dataIndex: 'severity', width: 90, render: (value: AlertSeverity) => <Tag color={severityColors[value]}>{severityLabels[value]}</Tag> },
@@ -147,9 +163,9 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     <AlertDetailDrawer detail={detail} currentUser={currentUser} onClose={closeDetail}
       onOpenConfiguration={onOpenConfiguration}
       onOpenIncidents={onOpenIncidents}
-      actionsDisabled={loading || !authoritative || detailLoading || !detailAuthoritative}
+      actionsDisabled={loading || refreshing || !authoritative || detailLoading || !detailAuthoritative}
       onOpenTerminal={onOpenTerminal}
-      terminalAssetEnabled={Boolean(detail?.alert.asset_id && assets.some((item) =>
+      terminalAssetEnabled={Boolean(detail?.alert.asset_id && !assets.error && !assets.refreshing && assets.data?.some((item) =>
         item.id === detail.alert.asset_id && item.lifecycle_status === 'enabled'))}
       onAdvance={(item) => { setAdvanceTarget(item); setNote(''); }}
       onIncident={(item) => { setIncidentTarget(item); setNote(''); }}
@@ -172,7 +188,7 @@ function formatEvidence(value: unknown) {
 }
 
 function AlertDetailDrawer({ detail, currentUser, onClose, onUpdated, onCancelJob, onAnalysisPage, onAdvance, onIncident, actionsDisabled, onOpenTerminal, onOpenIncidents, onOpenConfiguration, terminalAssetEnabled }: {
-  detail: AlertDetail | null; currentUser: Pick<AuthUser, 'role'>; onClose: () => void; onUpdated: () => void;
+  detail: AlertDetail | null; currentUser: Pick<AuthUser, 'role' | 'permissions'>; onClose: () => void; onUpdated: () => void;
   onAdvance: (alert: ExternalAlert) => void; onIncident: (alert: ExternalAlert) => void;
   actionsDisabled: boolean;
   onOpenTerminal?: (assetId: string) => void; onOpenIncidents?: () => void; terminalAssetEnabled: boolean;
@@ -200,7 +216,7 @@ function AlertDetailDrawer({ detail, currentUser, onClose, onUpdated, onCancelJo
             onClick={() => onOpenConfiguration('notifications', alert)}>配置管理员通知</Button>
         </> : null}
         {alert.incident_id && onOpenIncidents ? <Button aria-label={`查看关联故障 ${alert.title}`} icon={<TicketCheck size={15} />} onClick={onOpenIncidents}>查看关联故障</Button> : null}
-      {currentUser.role !== 'auditor' ? <>
+      {canAccessPage(currentUser, 'alerts', 'write') ? <>
         {onOpenTerminal ? <Button aria-label={`打开 ${alert.asset_name || alert.asset_id} SSH`} title={terminalAssetEnabled ? '打开资产 SSH' : '资产未启用或未关联'} disabled={actionsDisabled || !terminalAssetEnabled} icon={<TerminalSquare size={15} />} onClick={() => onOpenTerminal(alert.asset_id)}>打开资产 SSH</Button> : null}
         {nextStatus[alert.status] ? <Button aria-label={`详情推进 ${alert.title}`} disabled={actionsDisabled} icon={<StepForward size={15} />} onClick={() => onAdvance(alert)}>推进处置</Button> : null}
         {!alert.incident_id ? <Button aria-label={`详情转为故障 ${alert.title}`} disabled={actionsDisabled} icon={<TicketCheck size={15} />} onClick={() => onIncident(alert)}>转为故障</Button> : null}

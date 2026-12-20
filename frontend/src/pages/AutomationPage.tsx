@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Dropdown, Empty, Input, Pagination, Progress, Segmented, Skeleton, Spin, Switch, Tooltip } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Dropdown, Empty, Input, Pagination, Progress, Segmented, Skeleton, Switch, Tooltip } from 'antd';
+import { usePageState } from '../hooks/useResource';
 import { ArrowRight, CalendarCheck, ChevronRight, Clock3, ListChecks, LoaderCircle, PanelRightClose, Plus, RadioTower, RefreshCw, Search } from 'lucide-react';
 import type { PageKey } from '../App';
 import type { AuthUser } from '../api/auth';
 import { canAccessPage } from '../utils/pageAccess';
 import { AutomationRecords } from './AutomationRecords';
 import {
-  buildWorkbenchTasks, filterWorkbenchTasks, formatWorkbenchTime, loadWorkbenchData,
-  moduleEntries, statusLabels, statusTone, type WorkbenchData, type WorkbenchTask,
+  buildWorkbenchTasks, filterWorkbenchTasks, formatWorkbenchTime, useWorkbenchData,
+  moduleEntries, statusLabels, statusTone, type WorkbenchTask,
 } from './automation-workbench';
 import './automation-workbench.css';
 
@@ -49,37 +50,22 @@ function TaskDetail({ task, open, onClose, onNavigate }: {
 }
 
 export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page: PageKey) => void; currentUser?: AuthUser }) {
-  const [data, setData] = useState<WorkbenchData | null>(null);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('all');
-  const [pendingOnly, setPendingOnly] = useState(false);
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = usePageState('automation:search', '');
+  const [category, setCategory] = usePageState('automation:category', 'all');
+  const [pendingOnly, setPendingOnly] = usePageState('automation:pending', false);
+  const [page, setPage] = usePageState('automation:page', 1);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [recordTab, setRecordTab] = useState('approvals');
-  const dataRef = useRef(data);
-  const requestVersion = useRef(0);
+  const [recordTab, setRecordTab] = usePageState('automation:records', 'approvals');
   const allowed = useCallback((page: PageKey, action: 'read' | 'write' = 'read') => !currentUser || canAccessPage(currentUser, page, action), [currentUser]);
   const visibleModules = moduleEntries.filter(({ key }) => allowed(key));
   const writableModules = visibleModules.filter(({ key }) => allowed(key, 'write'));
   const showIntegrations = allowed('alerts');
-  const load = useCallback(async () => {
-    const version = ++requestVersion.current;
-    setLoading(true);
-    const result = await loadWorkbenchData(dataRef.current, allowed);
-    if (version !== requestVersion.current) return;
-    dataRef.current = result.data;
-    setData(result.data);
-    setErrors(result.errors);
-    setLoading(false);
-  }, [allowed]);
-  useEffect(() => { void load(); return () => { requestVersion.current += 1; }; }, [load]);
+  const { data, errors, load, loading, pending } = useWorkbenchData(allowed);
   const tasks = useMemo(() => buildWorkbenchTasks(data), [data]);
   const filtered = useMemo(() => filterWorkbenchTasks(tasks, search, category, pendingOnly), [tasks, search, category, pendingOnly]);
   const selected = tasks.find((task) => task.key === selectedKey);
-  useEffect(() => { setPage(1); setDetailOpen(false); }, [search, category, pendingOnly]);
+  const resetPage = () => { setPage(1); setDetailOpen(false); };
   const pageSize = 8;
   const currentPage = Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)));
   const pageRows = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
@@ -103,11 +89,11 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
     { key: 'integrations', label: '启用告警来源', count: data?.integrations?.filter((item) => item.status === 'active').length, icon: RadioTower },
   ];
 
-  return <section className="automation-page automation-workbench" aria-busy={loading}>
+  return <section className="automation-page automation-workbench">
     <div className="page-heading">
       <h1>自动化任务</h1>
       <div className="automation-heading-actions">
-        <Button aria-label="刷新自动化任务" icon={<RefreshCw size={16} />} loading={loading} onClick={() => void load()}>刷新</Button>
+        <Button aria-label="刷新自动化任务" icon={<RefreshCw size={16} />} onClick={load}>刷新</Button>
         {writableModules.length ? <Dropdown trigger={['click']} menu={{ items: writableModules.map((entry) => ({
           key: entry.key, label: entry.label, onClick: () => onNavigate(entry.key),
         })) }}>
@@ -118,7 +104,7 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
     {errors.length ? <Alert role="alert" type="warning" showIcon
       message={`部分数据加载失败：${errors.join('、')}`}
       description={data && tasks.length ? '失败来源保留上次数据或显示“—”。' : '失败来源显示“—”。'}
-      action={<Button size="small" onClick={() => void load()} loading={loading}>重试</Button>} /> : null}
+      action={<Button size="small" onClick={load}>重试</Button>} /> : null}
     <div className="automation-metrics">
       {metrics.filter(({ key }) => showIntegrations || key !== 'integrations').map(({ key, label, count, icon: Icon }) => <div key={key} data-testid={`automation-metric-${key}`}>
         <div><span>{label}</span><strong>{count ?? '—'}</strong></div><Icon size={22} aria-hidden="true" />
@@ -131,16 +117,17 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
     </nav> : null}
     <div className="automation-controls">
       <Input aria-label="搜索任务" allowClear prefix={<Search size={16} />} placeholder="搜索任务名称、目标或执行记录"
-        value={search} onChange={(event) => setSearch(event.target.value)} />
-      <Segmented aria-label="任务类型" value={category} onChange={(value) => setCategory(String(value))}
+        value={search} onChange={(event) => { setSearch(event.target.value); resetPage(); }} />
+      <Segmented aria-label="任务类型" value={category} onChange={(value) => { setCategory(String(value)); resetPage(); }}
         options={[{ label: '全部', value: 'all' }, { label: '检查', value: 'check' }, { label: '变更', value: 'change' }]} />
-      <label className="automation-pending"><Switch size="small" aria-label="仅看待确认" checked={pendingOnly} onChange={setPendingOnly} />仅看待确认</label>
+      <label className="automation-pending"><Switch size="small" aria-label="仅看待确认" checked={pendingOnly} onChange={value => { setPendingOnly(value); resetPage(); }} />仅看待确认</label>
     </div>
-    <Spin spinning={loading}>
+    <div>
       <div className={`automation-console${showDetail ? ' is-detail-open' : ''}`} data-testid="automation-console">
         <section className="automation-queue" aria-label="任务队列">
-          <header><h2 id="automation-queue-title" tabIndex={-1}>任务队列</h2><span>{data ? `${filtered.length} 项已加载记录` : '加载中…'}</span></header>
-          {!data && loading ? <div className="automation-queue-skeleton"><Skeleton active paragraph={{ rows: 5 }} /></div>
+          <header><h2 id="automation-queue-title" tabIndex={-1}>任务队列</h2>
+            <span>{!filtered.length && loading ? '加载中…' : !filtered.length && errors.length ? '部分来源不可用' : `${filtered.length} 项已加载记录`}</span></header>
+          {!filtered.length && loading ? <div className="automation-queue-skeleton"><Skeleton active paragraph={{ rows: 5 }} /></div>
             : filtered.length ? <div className="automation-queue-list">
               {pageRows.map((task, index) => <button type="button"
                 className="automation-queue-row" id={`automation-row-${task.key}`} key={task.key}
@@ -163,7 +150,8 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
           } else onNavigate(target);
         }} />
       </div>
-      <AutomationRecords data={data} activeTab={recordTab} onTabChange={setRecordTab} showIntegrations={showIntegrations} />
-    </Spin>
+      <AutomationRecords data={data} pending={pending} activeTab={!showIntegrations && recordTab === 'integrations' ? 'approvals' : recordTab}
+        onTabChange={setRecordTab} showIntegrations={showIntegrations} />
+    </div>
   </section>;
 }

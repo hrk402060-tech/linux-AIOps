@@ -246,12 +246,12 @@ export function createIncidentFromAlert(id: string, description: string): Promis
   });
 }
 
-export function getAlertConnectors(): Promise<AlertConnector[]> {
-  return request('/api/v1/alert-connectors');
+export function getAlertConnectors(signal?: AbortSignal): Promise<AlertConnector[]> {
+  return request('/api/v1/alert-connectors', signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
-export function getAlertConnectorRuntime(): Promise<ConnectorRuntime[]> {
-  return request('/api/v1/alert-connectors/runtime');
+export function getAlertConnectorRuntime(signal?: AbortSignal): Promise<ConnectorRuntime[]> {
+  return request('/api/v1/alert-connectors/runtime', signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function getAlertConnectorReceipts(

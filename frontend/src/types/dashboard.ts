@@ -69,7 +69,7 @@ export interface DashboardSnapshot {
   affected_assets: Array<{ asset_id: string; asset_name: string; total: number; critical: number; high: number }>;
   resource_alerts: { cpu: number; memory: number; disk: number };
   monitoring_assets: DashboardMonitoringAsset[];
-  resource_trends: Array<{ collected_at: string; cpu_percent: number; memory_percent: number; disk_percent: number }>;
+  resource_trends: Array<{ collected_at: string; cpu_percent: number | null; memory_percent: number | null; disk_percent: number | null }>;
   active_alerts: Array<{ asset_id: string; asset_name: string; metric: string; value: number; threshold: number; triggered_at: string | null }>;
   catalog: DashboardCatalog;
   service_health: DashboardServiceHealth;

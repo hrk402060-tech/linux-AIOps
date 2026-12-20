@@ -1,4 +1,4 @@
-import { Empty, Table, Tabs, Tag } from 'antd';
+import { Empty, Skeleton, Table, Tabs, Tag } from 'antd';
 import type { WorkbenchData } from './automation-workbench';
 import { statusLabels, statusTone } from './automation-workbench';
 
@@ -9,11 +9,12 @@ function status(value: string) {
   </Tag>;
 }
 
-export function AutomationRecords({ data, activeTab, onTabChange, showIntegrations = true }: {
+export function AutomationRecords({ data, activeTab, onTabChange, showIntegrations = true, pending }: {
   data: WorkbenchData | null; activeTab: string; onTabChange: (key: string) => void;
-  showIntegrations?: boolean;
+  showIntegrations?: boolean; pending: Record<string, boolean>;
 }) {
-  const missing = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="记录尚未加载，请刷新重试" />;
+  const missing = pending[activeTab] ? <Skeleton active paragraph={{ rows: 3 }} />
+    : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="记录尚未加载，请刷新重试" />;
   return <section id="automation-records" className="automation-records" aria-label="审批与变更记录">
     <Tabs activeKey={activeTab} onChange={onTabChange} items={[
       {

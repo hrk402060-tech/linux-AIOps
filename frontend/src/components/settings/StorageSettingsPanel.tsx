@@ -1,47 +1,36 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Input, Table, Tag } from 'antd';
 import { Archive, ListFilter, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { createSettingsDataJob, getCleanupPreview, getSettingsDataJobs, type CleanupPreview, type SettingsDataJob } from '../../api/settingsData';
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
+import { useResource } from '../../hooks/useResource';
+import { updateResource } from '../../hooks/resourceStore';
+import { ResourceFailure } from '../ResourceFailure';
 
 const statuses = { queued: '排队中', running: '执行中', completed: '已完成', failed: '失败' };
 const kinds = { cleanup: '历史清理', backup: '创建备份', verify_backup: '恢复验证' };
 export function StorageSettingsPanel({ tab }: { tab: 'cleanup' | 'backup' }) {
   const [preview, setPreview] = useState<CleanupPreview | null>(null);
-  const [items, setItems] = useState<SettingsDataJob[]>([]);
+  const key = ['system', 'data-jobs', useId()];
+  const jobs = useResource(key, getSettingsDataJobs, {
+    volatile: true,
+    pollMs: data => data?.items.some(item => item.status === 'queued' || item.status === 'running') ? 4000 : 0,
+  });
   const [working, setWorking] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const generation = useRef(0);
   const scopeGeneration = useRef(0);
   const mounted = useRef(false);
   const mutation = useRef(false);
-  const load = async (report = true) => {
-    const sequence = ++generation.current;
-    if (report) { setLoading(true); setError(''); }
-    try {
-      const result = await getSettingsDataJobs();
-      if (sequence === generation.current) setItems(result.items);
-    } catch (cause) {
-      if (sequence === generation.current) setError(cause instanceof Error ? cause.message : '数据任务加载失败');
-    } finally { if (sequence === generation.current) setLoading(false); }
-  };
   useEffect(() => {
     mounted.current = true;
-    void load();
-    return () => { mounted.current = false; generation.current += 1; scopeGeneration.current += 1; };
+    return () => { mounted.current = false; scopeGeneration.current += 1; };
   }, []);
   useEffect(() => {
     scopeGeneration.current += 1;
     setConfirmation(''); setNotice(''); setPreview(null); setError('');
   }, [tab]);
-  useEffect(() => {
-    if (!items.some((item) => ['queued', 'running'].includes(item.status))) return;
-    const timer = window.setInterval(() => void load(false), 4000);
-    return () => window.clearInterval(timer);
-  }, [items]);
   const inspect = async () => {
     if (mutation.current) return;
     const scope = scopeGeneration.current;
@@ -60,7 +49,8 @@ export function StorageSettingsPanel({ tab }: { tab: 'cleanup' | 'backup' }) {
     try {
       const job = await createSettingsDataJob({ kind, confirmation, ...(backupId ? { backup_job_id: backupId } : {}) });
       if (!mounted.current) return;
-      setItems((current) => [job, ...current.filter((item) => item.id !== job.id)]);
+      updateResource<{ items: SettingsDataJob[] }>(key, current => current.items.some(item => item.id === job.id)
+        ? current : { items: [job, ...current.items] });
       if (scope !== scopeGeneration.current) return;
       setConfirmation(''); setNotice(`${kinds[kind]}已提交后台执行`);
       if (kind === 'cleanup') setPreview(null);
@@ -68,7 +58,7 @@ export function StorageSettingsPanel({ tab }: { tab: 'cleanup' | 'backup' }) {
       if (mounted.current && scope === scopeGeneration.current) setError(cause instanceof Error ? cause.message : '数据任务提交失败');
     } finally { mutation.current = false; if (mounted.current) setWorking(false); }
   };
-  const visible = items.filter((item) => tab === 'cleanup' ? item.kind === 'cleanup' : item.kind !== 'cleanup');
+  const visible = jobs.data?.items.filter((item) => tab === 'cleanup' ? item.kind === 'cleanup' : item.kind !== 'cleanup');
   return <section className="settings-section" aria-label="数据后台任务">
     <h3>{tab === 'cleanup' ? '清理预览与执行' : '备份任务与恢复验证'}</h3>
     {error ? <Alert type="error" showIcon message={error} /> : null}
@@ -91,9 +81,11 @@ export function StorageSettingsPanel({ tab }: { tab: 'cleanup' | 'backup' }) {
         onClick={() => void enqueue('cleanup')}>执行清理</Button>
         : <Button icon={<Archive size={16} />} loading={working} disabled={confirmation !== 'yes'}
           onClick={() => void enqueue('backup')}>创建备份</Button>}
-      <Button aria-label="刷新数据任务" icon={<RefreshCw size={16} />} loading={loading} disabled={working} onClick={() => void load()} />
+      <Button aria-label="刷新数据任务" icon={<RefreshCw size={16} />} loading={jobs.loading || jobs.refreshing} disabled={working} onClick={() => void jobs.refresh()} />
     </div>
-    <Table<SettingsDataJob> rowKey="id" loading={loading} dataSource={visible} size="small" scroll={{ x: 700 }}
+    <ResourceFailure title="数据任务" error={jobs.error} retained={!!jobs.data} refresh={jobs.refresh} />
+    <Table<SettingsDataJob> rowKey="id" loading={jobs.loading} dataSource={visible} size="small" scroll={{ x: 700 }}
+      locale={{ emptyText: jobs.data ? '暂无数据任务' : null }}
       pagination={{ pageSize: 8, showSizeChanger: false }} columns={[
         { title: '任务', dataIndex: 'kind', render: (value: SettingsDataJob['kind']) => kinds[value] },
         { title: '状态', dataIndex: 'status', render: (value: SettingsDataJob['status']) =>

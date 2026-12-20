@@ -12,6 +12,7 @@ from src.models.asset import (
 )
 from src.models.alert import Alert, AlertConnector
 from src.models.monitoring import MonitoringAlertState, MonitoringPolicy, MonitoringSnapshot
+from test_feature_permissions import save_permissions
 from test_user_asset_scope_monitoring import _grant, _sign_in, _user
 
 
@@ -196,6 +197,7 @@ def test_fleet_and_trends_enforce_asset_scope(
     hidden = make_asset(database_session, "fleet-hidden")
     database_session.commit()
     user = _user(client)
+    save_permissions(client, user["id"], ["server-monitoring:read"])
     _grant(client, user, allowed.id)
     _sign_in(client, user)
     response = client.get("/api/v1/monitoring/fleet")
@@ -224,6 +226,7 @@ def test_auditor_can_read_authorized_fleet_but_cannot_change_rules(
     })
     assert response.status_code == 201, response.text
     auditor = response.json()
+    save_permissions(client, auditor["id"], ["server-monitoring:read"])
     _grant(client, auditor, allowed.id)
     _sign_in(client, auditor)
     fleet = client.get("/api/v1/monitoring/fleet")

@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
+import { usePageState, useViewVisible } from './useResource';
 import {
   getKubernetesClusters, kubernetesRequestError, updateKubernetesCluster, type KubernetesCluster,
 } from '../api/kubernetes';
 import { getKubernetesOverview, refreshKubernetesOverview, type KubernetesOverview } from '../api/kubernetesOverview';
 
-export function useKubernetesOverview(allowed: boolean, initialCluster?: KubernetesCluster) {
-  const [clusters, setClusters] = useState<KubernetesCluster[]>(initialCluster ? [initialCluster] : []);
+export function useKubernetesOverview(allowed: boolean, initialCluster?: KubernetesCluster | Pick<KubernetesCluster, 'id'>) {
+  const explicit = initialCluster && 'revision' in initialCluster;
+  const [search, setSearch] = usePageState(allowed && !explicit ? 'kubernetes:overview:search' : null, '');
+  const [clusters, setClusters] = useState<KubernetesCluster[]>(
+    initialCluster && 'revision' in initialCluster ? [initialCluster] : [],
+  );
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState(0);
-  const [selectedId, setSelectedId] = useState(initialCluster?.id ?? '');
+  const [selectedId, setSelectedId] = useState(search ? '' : initialCluster?.id ?? '');
   const [data, setData] = useState<KubernetesOverview | null>(null);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState('');
@@ -17,7 +22,6 @@ export function useKubernetesOverview(allowed: boolean, initialCluster?: Kuberne
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [search, setSearch] = useState('');
   const [pollSeconds, setPollSeconds] = useState(30);
   const sequence = useRef(0);
   const listSequence = useRef(0);
@@ -95,13 +99,14 @@ export function useKubernetesOverview(allowed: boolean, initialCluster?: Kuberne
     return () => { sequence.current += 1; readController.current?.abort(); writeController.current?.abort(); };
   }, [allowed, load]);
   const collecting = data?.collection_state === 'queued' || data?.collection_state === 'running';
+  const visible = useViewVisible();
   useEffect(() => {
-    if (!allowed || !selectedId || (!collecting && !pollSeconds)) return;
+    if (!visible || !allowed || !selectedId || (!collecting && !pollSeconds)) return;
     const timer = window.setInterval(() => {
-      if (!document.hidden && !pending.current) void load();
+      if (!document.hidden && navigator.onLine && !pending.current && !readController.current) void load();
     }, collecting ? 2_000 : pollSeconds * 1_000);
     return () => window.clearInterval(timer);
-  }, [allowed, selectedId, collecting, pollSeconds, load]);
+  }, [allowed, selectedId, collecting, pollSeconds, load, visible]);
 
   const refresh = async () => {
     const id = selectedId;

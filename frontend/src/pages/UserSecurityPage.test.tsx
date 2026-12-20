@@ -5,6 +5,27 @@ import { UserSecurityPage } from './UserSecurityPage';
 
 afterEach(() => { Modal.destroyAll(); vi.unstubAllGlobals(); });
 
+it('retains only the last known status during a retry and never shares it with another view', async () => {
+  let finish!: (response: Response) => void;
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, can_disable: true }) })
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ detail: '权限失效' }) })
+    .mockImplementation(() => new Promise(() => {})));
+  const view = render(<UserSecurityPage onLogout={vi.fn()} />);
+  await screen.findByText('已启用');
+  fireEvent.click(screen.getByLabelText('刷新个人安全设置'));
+  expect(screen.getByText('已启用')).toBeInTheDocument();
+  expect(view.container.querySelector('.ant-spin-blur')).toBeNull();
+  await act(async () => finish({ ok: false, status: 503, json: async () => ({ detail: '暂时不可用' }) } as Response));
+  expect(screen.getByText('已启用')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '关闭 MFA' })).toBeDisabled();
+  const other = render(<UserSecurityPage onLogout={vi.fn()} />);
+  expect(within(other.container).queryByText('已启用')).not.toBeInTheDocument();
+  await within(other.container).findByText('权限失效');
+  expect(screen.queryByText('已启用')).not.toBeInTheDocument();
+});
+
 it('lets a user scan a QR code and confirm personal MFA', async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
@@ -31,6 +52,8 @@ it('lets a user scan a QR code and confirm personal MFA', async () => {
   expect(await screen.findByText('恢复码只显示这一次，请安全保存。')).toBeInTheDocument();
   expect(screen.queryByText('当前策略要求保持 MFA 绑定')).not.toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/me/mfa/confirm', expect.objectContaining({ method: 'POST' }));
+  act(() => { window.dispatchEvent(new Event('sentinel:session-expired')); });
+  expect(screen.queryByText('AAAAA-BBBBB')).not.toBeInTheDocument();
 });
 
 it('keeps unknown MFA state unavailable while loading and after a failed request', async () => {

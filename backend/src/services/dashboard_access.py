@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import TypeVar
 
 from sqlalchemy import Select, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from src.models.asset import Asset, AssetLifecycleStatus
 from src.models.baseline import BaselineTask
@@ -68,7 +68,12 @@ def _visible_tasks(
     if not allowed:
         return set()
     result = set()
-    for task in session.scalars(select(model)):
+    columns = [model.id, model.asset_ids, model.asset_snapshot]
+    if model is ScanTask:
+        columns.append(ScanTask.findings)
+    elif model in (BaselineTask, ExposureTask):
+        columns.append(model.results)
+    for task in session.scalars(select(model).options(load_only(*columns))):
         evidence = task.findings if isinstance(task, ScanTask) else (
             task.results if isinstance(task, BaselineTask | ExposureTask) else []
         )

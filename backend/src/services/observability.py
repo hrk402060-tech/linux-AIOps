@@ -10,7 +10,7 @@ from src.models.cmdb import (
     CmdbServiceAsset, ServiceAssetStatus,
 )
 from src.services.dashboard_queries import (
-    get_finding_counts, get_latest_active_findings, get_latest_snapshots,
+    DashboardRows, get_finding_counts, get_latest_active_findings, get_latest_snapshots,
 )
 from src.services.observability_evidence import get_alerts, get_probe_evidence, is_stale
 from src.services.observability_health import apply_health
@@ -30,7 +30,7 @@ def get_services(
     health_status: str | None = None,
     visible_asset_ids: set[str] | None = None,
     monitoring_interval_seconds: int = DEFAULT_MONITORING_INTERVAL_SECONDS,
-    *, service_id: str | None = None,
+    *, service_id: str | None = None, dashboard_rows: DashboardRows | None = None,
 ) -> dict[str, object]:
     if health_status and health_status not in HEALTH_STATES:
         raise ValueError("无效的服务健康状态")
@@ -38,9 +38,12 @@ def get_services(
     freshness_threshold = timedelta(seconds=freshness_limit_seconds)
     catalog = _catalog_rows(session, query.strip(), business_id, visible_asset_ids, service_id)
     asset_ids = list({relation.asset_id for _, _, _, relation, _ in catalog if relation})
-    snapshots = get_latest_snapshots(session, asset_ids)
+    if dashboard_rows is not None:
+        snapshots, findings = dashboard_rows.snapshots, dashboard_rows.counts
+    else:
+        snapshots = get_latest_snapshots(session, asset_ids)
+        findings = get_finding_counts(get_latest_active_findings(session, set(asset_ids))) if asset_ids else {}
     alerts = get_alerts(session, asset_ids)
-    findings = get_finding_counts(get_latest_active_findings(session, visible_asset_ids))
     now = datetime.now(timezone.utc)
     grouped: dict[str, dict[str, object]] = {}
     for business, application, service, relation, asset in catalog:

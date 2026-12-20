@@ -1,23 +1,20 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { getUsers } from '../../api/auth';
 import { deleteIdentityBinding, getIdentityBindings, inviteIdentityUser } from '../../api/identitySources';
 import { IdentityBindingsPanel } from './IdentityBindingsPanel';
 
-vi.mock('../../api/auth', () => ({ getUsers: vi.fn() }));
 vi.mock('../../api/identitySources', () => ({
   getIdentityBindings: vi.fn(), createIdentityBinding: vi.fn(), deleteIdentityBinding: vi.fn(), inviteIdentityUser: vi.fn(),
 }));
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(getUsers).mockResolvedValue([{
-    id: 'bound-user', username: 'bound-admin', display_name: null, role: 'admin',
-    enabled: true, must_change_password: false, created_at: '', last_login_at: null,
-  }]);
   vi.mocked(getIdentityBindings).mockResolvedValue([{ subject: 'external-subject', user_id: 'bound-user' }]);
 });
-const mount = () => render(<ConfigProvider theme={{ token: { motion: false } }}><IdentityBindingsPanel /></ConfigProvider>);
+const mount = () => render(<ConfigProvider theme={{ token: { motion: false } }}><IdentityBindingsPanel users={[{
+  id: 'bound-user', username: 'bound-admin', display_name: null, role: 'admin',
+  enabled: true, must_change_password: false, created_at: '', last_login_at: null,
+}]} usersUnavailable={false} /></ConfigProvider>);
 
 it('removes a binding only after confirmation', async () => {
   vi.mocked(deleteIdentityBinding).mockResolvedValue(undefined);

@@ -18,6 +18,22 @@ const policy = {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('keeps edited settings in place while a reload stalls or fails', async () => {
+  let fail!: (error: Error) => void;
+  const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => policy })
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  vi.stubGlobal('fetch', request);
+  const view = render(<ConfigProvider><AuthPolicyPanel /></ConfigProvider>);
+  const threshold = await screen.findByDisplayValue('5');
+  fireEvent.change(threshold, { target: { value: '9' } });
+  fireEvent.click(screen.getByLabelText('重新加载登录安全策略'));
+  expect(view.container.querySelector('.ant-spin-blur')).toBeNull();
+  expect(threshold).toBeEnabled();
+  await act(async () => fail(new Error('连接断开')));
+  expect(await screen.findByText(/保留上次数据/)).toBeVisible();
+  expect(screen.getByLabelText('连续失败次数')).toHaveValue('9');
+});
+
 it('loads and saves the administrator login security policy', async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => Promise.resolve({
     ok: true,

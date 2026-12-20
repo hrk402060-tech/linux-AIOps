@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
+    "build": "node scripts/check-page-reads.mjs && tsc -b && vite build",
+    "check:reads": "node scripts/check-page-reads.mjs",
     "test": "vitest run"
   },
   "dependencies": {

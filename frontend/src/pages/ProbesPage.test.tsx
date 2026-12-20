@@ -5,6 +5,7 @@ import { ProbesPage } from './ProbesPage';
 import { getProbePolicy, getProbes, getProbeResults, runProbe, updateProbePolicy, type HttpProbe, type ProbeResult } from '../api/probes';
 import { getCmdbTree } from '../api/cmdb';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
+import { readResource } from '../hooks/resourceStore';
 
 vi.mock('../api/cmdb', () => ({ getCmdbTree: vi.fn().mockResolvedValue({ businesses: [] }) }));
 vi.mock('../api/probes', () => ({
@@ -26,6 +27,22 @@ describe('ProbesPage', () => {
     vi.clearAllMocks();
     vi.mocked(getProbePolicy).mockResolvedValue({ allowed_cidrs: ['192.0.2.0/24'], configured: true, source: '平台配置' });
     vi.mocked(getCmdbTree).mockResolvedValue({ businesses: [] });
+  });
+  it('restores display fields but never reuses history evidence or policy to enable checks', async () => {
+    vi.mocked(getProbes).mockResolvedValue({ items: [{ ...target, latest_result: lastSuccess }], total: 1 });
+    const first = render(<ProbesPage currentUser={currentUser} />);
+    await screen.findByText('API 健康');
+    first.unmount();
+    const cached = JSON.stringify(readResource(['probes', 'list', null, 1]));
+    expect(cached).not.toContain('fixture-trace');
+    expect(cached).not.toContain('config_snapshot');
+    vi.mocked(getProbePolicy).mockReturnValueOnce(new Promise(() => undefined));
+    render(<ProbesPage currentUser={currentUser} />);
+    expect(screen.getByText('API 健康')).toBeVisible();
+    expect(screen.getByRole('button', { name: '检查 API 健康' })).toBeDisabled();
+    expect(getProbes).toHaveBeenCalledTimes(1);
+    expect(getProbePolicy).toHaveBeenCalledTimes(2);
+    expect(runProbe).not.toHaveBeenCalled();
   });
   it('separates current health from historical outcome and execution time', async () => {
     const failed: ProbeResult = { ...lastSuccess, status: 'unhealthy', http_status: 503 };

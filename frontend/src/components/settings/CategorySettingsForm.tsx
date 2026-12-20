@@ -10,9 +10,10 @@ function apiCategory(category: SettingsCategory): PlatformSettingsCategory {
   return category === 'ai' ? 'ai_policy' : category as PlatformSettingsCategory;
 }
 
-export function CategorySettingsForm({ category, tab, source, onSaved }: {
+export function CategorySettingsForm({ category, tab, source, onSaved, onEdit }: {
   category: SettingsCategory; tab: string; source: PlatformSettingsResponse;
   onSaved: (source: PlatformSettingsResponse) => void;
+  onEdit?: () => void;
 }) {
   const key = apiCategory(category);
   const [form] = Form.useForm<Values>();
@@ -45,7 +46,7 @@ export function CategorySettingsForm({ category, tab, source, onSaved }: {
   return <>
     {error ? <Alert type="error" showIcon message={error} /> : null}
     {notice ? <Alert type="success" showIcon message={notice} /> : null}
-    <Form form={form} layout="vertical" disabled={saving}
+    <Form form={form} layout="vertical" disabled={saving} onValuesChange={onEdit}
       onFinish={(values) => void save(values)} className="platform-settings-form">
       <SettingsFields category={category} tab={tab} />
       <div className="platform-settings-actions">

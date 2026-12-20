@@ -15,6 +15,7 @@ from src.models.monitoring import MonitoringAlertState, MonitoringPolicy, Monito
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.models.scan_task import ScanStatus, ScanTask, ScanType
 from src.models.vulnerability import VulnerabilityFinding
+from src.services.knowledge import SOURCE_DEFINITIONS
 
 
 def test_dashboard_returns_empty_operational_snapshot(client: TestClient) -> None:
@@ -28,9 +29,9 @@ def test_dashboard_returns_empty_operational_snapshot(client: TestClient) -> Non
     assert body["vulnerabilities"]["total"] == 0
     assert body["scans"]["success_rate"] == 0
     assert body["knowledge"]["active_version"] is None
-    assert body["knowledge"]["source_count"] == 9
+    assert body["knowledge"]["source_count"] == len(SOURCE_DEFINITIONS)
     assert body["knowledge"]["healthy_source_count"] == 0
-    assert body["knowledge"]["never_synced_source_count"] == 9
+    assert body["knowledge"]["never_synced_source_count"] == len(SOURCE_DEFINITIONS)
     assert body["knowledge"]["freshness"] == "未同步"
     assert body["recent_scans"] == []
     assert body["affected_assets"] == []
@@ -125,9 +126,9 @@ def test_dashboard_aggregates_risk_and_recent_activity(
     }
     assert body["knowledge"]["active_version"] == "2026.09.03"
     assert body["knowledge"]["last_sync_status"] == "completed"
-    assert body["knowledge"]["source_count"] == 9
+    assert body["knowledge"]["source_count"] == len(SOURCE_DEFINITIONS)
     assert body["knowledge"]["healthy_source_count"] == 1
-    assert body["knowledge"]["never_synced_source_count"] == 8
+    assert body["knowledge"]["never_synced_source_count"] == len(SOURCE_DEFINITIONS) - 1
     assert body["knowledge"]["freshness"] == "未完整同步"
     assert body["recent_scans"][0]["finding_count"] == 2
     assert body["affected_assets"] == [

@@ -3,10 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AuthUser } from '../api/auth';
 import { getCurrentUser } from '../api/auth';
 import { useCurrentUser } from './useCurrentUser';
-import { clearDashboardCache } from './dashboardSnapshotCache';
+import { resourceGeneration } from './resourceStore';
 
 vi.mock('../api/auth', () => ({ getCurrentUser: vi.fn() }));
-vi.mock('./dashboardSnapshotCache', () => ({ clearDashboardCache: vi.fn() }));
 const user: AuthUser = {
   id: 'scoped-user', username: 'scoped-user', display_name: null,
   role: 'operator', enabled: true, must_change_password: false,
@@ -51,6 +50,59 @@ it('checks a visible session every thirty seconds', async () => {
   expect(getCurrentUser).toHaveBeenCalledTimes(2);
 });
 
+it('pauses checks in a hidden tab and shares one pending check across visibility, focus and reconnect', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const reset = vi.fn();
+  render(<Harness reset={reset} />);
+  await act(async () => { await Promise.resolve(); });
+  hidden.mockReturnValue(true);
+  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  await act(async () => vi.advanceTimersByTimeAsync(90_000));
+  act(() => window.dispatchEvent(new Event('online')));
+  expect(getCurrentUser).toHaveBeenCalledTimes(1);
+  const pending = deferred<AuthUser>();
+  vi.mocked(getCurrentUser).mockReturnValue(pending.promise);
+  hidden.mockReturnValue(false);
+  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  expect(getCurrentUser).toHaveBeenCalledTimes(2);
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+  });
+  expect(getCurrentUser).toHaveBeenCalledTimes(2);
+  await act(async () => pending.resolve({ ...user, enabled: false }));
+  expect(screen.getByText('signed-out')).toBeInTheDocument();
+  expect(reset).toHaveBeenCalledOnce();
+});
+
+it('cancels a previous identity check and lets the new account recheck immediately', async () => {
+  render(<Harness reset={vi.fn()} />);
+  await screen.findByText('user:1');
+  const pending = deferred<AuthUser>();
+  vi.mocked(getCurrentUser).mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ ...user, id: 'new-user', access_revision: 6 });
+  act(() => window.dispatchEvent(new Event('focus')));
+  const signal = vi.mocked(getCurrentUser).mock.calls.at(-1)?.[0] as AbortSignal | undefined;
+  act(() => screen.getByText('login').click());
+  expect(signal?.aborted).toBe(true);
+  act(() => window.dispatchEvent(new Event('focus')));
+  await screen.findByText('user:6');
+  await act(async () => pending.resolve(user));
+  expect(screen.getByText('user:6')).toBeInTheDocument();
+});
+
+it('does not renew the grace period on repeated network failures', async () => {
+  vi.useFakeTimers();
+  render(<Harness reset={vi.fn()} />);
+  await act(async () => { await Promise.resolve(); });
+  vi.mocked(getCurrentUser).mockRejectedValue(new TypeError('offline'));
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.getByText('user:1')).toBeInTheDocument();
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(screen.getByText('signed-out')).toBeInTheDocument();
+});
+
 it('clears a disabled or revoked session and stops background requests when signed out', async () => {
   const reset = vi.fn();
   render(<Harness reset={reset} />);
@@ -82,22 +134,34 @@ it('cleans up polling and focus listeners when unmounted', async () => {
   await waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(1));
 });
 
-it('clears dashboard snapshots when checking identity, changing scope and signing out', async () => {
+it('preserves a verified session on a brief connection loss but checks again on reconnect', async () => {
   render(<Harness reset={vi.fn()} />);
   await screen.findByText('user:1');
-  expect(clearDashboardCache).toHaveBeenCalled();
-  const initial = vi.mocked(clearDashboardCache).mock.calls.length;
+  vi.mocked(getCurrentUser).mockRejectedValueOnce(new TypeError('offline'));
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(screen.getByText('user:1')).toBeInTheDocument();
+  vi.mocked(getCurrentUser).mockResolvedValue({ ...user, access_revision: 4 });
+  await act(async () => window.dispatchEvent(new Event('online')));
+  expect(screen.getByText('user:4')).toBeInTheDocument();
+});
+
+it('clears resources when checking identity, changing scope and signing out', async () => {
+  const before = resourceGeneration();
+  render(<Harness reset={vi.fn()} />);
+  await screen.findByText('user:1');
+  const initial = resourceGeneration();
+  expect(initial).toBeGreaterThan(before);
   act(() => window.dispatchEvent(new Event('focus')));
   await waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(2));
-  expect(clearDashboardCache).toHaveBeenCalledTimes(initial);
+  expect(resourceGeneration()).toBe(initial);
   vi.mocked(getCurrentUser).mockResolvedValue({ ...user, access_revision: 3 });
   act(() => window.dispatchEvent(new Event('focus')));
   await screen.findByText('user:3');
-  expect(clearDashboardCache).toHaveBeenCalledTimes(initial + 1);
+  expect(resourceGeneration()).toBe(initial + 1);
   act(() => screen.getByText('logout').click());
-  expect(clearDashboardCache).toHaveBeenCalledTimes(initial + 2);
+  expect(resourceGeneration()).toBe(initial + 2);
   act(() => screen.getByText('login').click());
-  expect(clearDashboardCache).toHaveBeenCalledTimes(initial + 3);
+  expect(resourceGeneration()).toBe(initial + 3);
   act(() => window.dispatchEvent(new Event('sentinel:session-expired')));
-  expect(clearDashboardCache).toHaveBeenCalledTimes(initial + 4);
+  expect(resourceGeneration()).toBe(initial + 4);
 });

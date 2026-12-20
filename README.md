@@ -49,6 +49,8 @@ config/     Non-secret configuration templates
 
 ## 运行环境
 
+新页面按[统一数据加载规范](docs/data-loading.md)接入，服务端读取遵循[条件请求与分页约定](docs/api.md)。前端构建会检查新增页面和数据钩子是否绕过公共读取路径。
+
 - Linux servers
 - Docker Engine and Docker Compose v2
 - UTF-8 files with LF line endings

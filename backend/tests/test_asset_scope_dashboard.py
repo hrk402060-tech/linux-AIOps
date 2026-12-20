@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -10,15 +11,21 @@ from src.models.auth import User
 from src.models.cmdb import CmdbServiceAsset, ServiceAssetStatus
 from src.models.monitoring import MonitoringAlertState, MonitoringSnapshot
 from src.models.scan_task import ScanStatus
+from src.services.knowledge import SOURCE_DEFINITIONS
 from test_asset_scope_scan_cmdb import _create_service
 from test_dashboard_api import _finding, _task
+from test_feature_permissions import save_permissions
 from test_user_asset_scope_alerts import ADMIN, _asset, _grant, _sign_in, _user
 
 
 def _context(client: TestClient, session: Session) -> tuple[dict[str, str], str, str]:
-    allowed = _asset(client, "dashboard-allowed")
-    hidden = _asset(client, "dashboard-hidden")
+    with patch("src.services.assets.open_client"):
+        allowed = _asset(client, "dashboard-allowed")
+        hidden = _asset(client, "dashboard-hidden")
     user = _user(client)
+    save_permissions(client, user["id"], [
+        "dashboard:read", "assets:read", "observability:read", "cmdb:read", "findings:read",
+    ])
     _grant(client, user, allowed)
     service_id = _create_service(client, "SHARED")
     session.add_all([
@@ -94,7 +101,7 @@ def test_empty_asset_scope_has_no_operational_statistics_or_search_results(
                     "recent_scans", "affected_assets", "attention_items"):
         assert body[section] == [], section
     assert body["service_health"]["summary"]["total"] == 0
-    assert body["knowledge"]["source_count"] == 9
+    assert body["knowledge"]["source_count"] == len(SOURCE_DEFINITIONS)
     assert client.get("/api/v1/assets").json() == []
     assert client.get("/api/v1/cmdb/tree?query=SHARED").json()["businesses"] == []
     assert client.get("/api/v1/vulnerabilities?query=CVE-2026").json()["total"] == 0

@@ -196,14 +196,14 @@ export function getKubernetesClusters(params: {
   limit?: number;
   search?: string;
   status?: KubernetesClusterLifecycle;
-} = {}): Promise<KubernetesClusterList> {
+} = {}, signal?: AbortSignal): Promise<KubernetesClusterList> {
   const query = new URLSearchParams({
     offset: String(params.offset ?? 0),
     limit: String(params.limit ?? 50),
   });
   if (params.search?.trim()) query.set('search', params.search.trim());
   if (params.status) query.set('status', params.status);
-  return request<KubernetesClusterList>(`${endpoint}?${query.toString()}`, undefined, 'Kubernetes 集群列表加载失败');
+  return request<KubernetesClusterList>(`${endpoint}?${query.toString()}`, { signal }, 'Kubernetes 集群列表加载失败');
 }
 
 export function createKubernetesCluster(payload: KubernetesClusterCreateInput): Promise<KubernetesCluster> {

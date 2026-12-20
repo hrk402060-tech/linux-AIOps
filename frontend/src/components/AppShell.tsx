@@ -36,6 +36,7 @@ import { GlobalSearch } from './GlobalSearch';
 import type { SearchTarget } from './GlobalSearch';
 import { requestedPlatformPage, userDocsHref } from '../utils/userDocsNavigation';
 import { usePlatformPreferences } from '../hooks/usePlatformPreferences';
+import { warmPage } from '../hooks/navigationData';
 
 const { Header, Sider, Content } = Layout;
 
@@ -140,7 +141,8 @@ function writeNavigationMemory(userId: string, memory: NavigationMemory) {
   }
 }
 
-function Navigation({ selectedPage, onNavigate, onSwitchWorkspace, collapsed = false, platformName, available }: {
+function Navigation({ currentUser, selectedPage, onNavigate, onSwitchWorkspace, collapsed = false, platformName, available }: {
+  currentUser: AuthUser;
   selectedPage: PageKey; onNavigate: (page: PageKey) => void;
   onSwitchWorkspace: (workspace: WorkspaceDefinition) => void;
   collapsed?: boolean;
@@ -150,7 +152,10 @@ function Navigation({ selectedPage, onNavigate, onSwitchWorkspace, collapsed = f
   const activeWorkspace = available.find((workspace) => workspace.key === pageWorkspaces[selectedPage]) ?? available[0];
   const selectable = available.filter((workspace) => workspace.key !== 'system' && workspace.children.length > 0);
   const items = (activeWorkspace.key === 'system' ? [] : activeWorkspace.children)
-    .map((entry) => ({ key: entry.key, icon: entry.icon, label: entry.label }));
+    .map((entry) => {
+      const warm = () => { if (selectedPage !== entry.key) void warmPage(entry.key, currentUser); };
+      return { key: entry.key, icon: entry.icon, label: entry.label, onMouseEnter: warm, onFocus: warm };
+    });
   const selectedKey = getNavigationPageKey(selectedPage) === 'schedules'
     ? activeWorkspace.children.find((entry) => entry.label === '安全检查')?.key ?? selectedPage : selectedPage;
   return (
@@ -189,7 +194,7 @@ function Navigation({ selectedPage, onNavigate, onSwitchWorkspace, collapsed = f
         onClick={({ key }) => { if (Object.hasOwn(pageWorkspaces, key)) onNavigate(key as PageKey); }}
       />
       <div className="nav-footer">
-        <div className="nav-status"><Radar size={16} /><span><strong>平台运行正常</strong><small>服务连接稳定</small></span></div>
+        <div className="nav-status"><Radar size={16} /><span><strong>{activeWorkspace.label}</strong><small>{activeWorkspace.description}</small></span></div>
         <a className="nav-help" aria-label="打开使用文档" href={userDocsHref()}
           target="_blank" rel="noopener noreferrer">
           <CircleHelp size={16} />
@@ -252,7 +257,7 @@ export function AppShell({ children, currentUser, onLogout, selectedPage, onNavi
   return (
     <ConfigProvider componentSize={platform.display_density === 'compact' ? 'small' : 'middle'}>
     <Layout data-density={platform.display_density} className={`app-layout${collapsed ? ' sidebar-collapsed' : ''}${hideNavigation ? ' app-layout-settings' : ''}`}>
-      {!hideNavigation ? <Sider width={232} collapsedWidth={72} collapsed={collapsed} trigger={null} className="desktop-sider"><Navigation available={available} platformName={platform.platform_name} collapsed={collapsed} selectedPage={selectedPage} onNavigate={onNavigate} onSwitchWorkspace={switchWorkspace} /><Tooltip title={collapsed ? '展开侧栏' : '收起侧栏'}><Button className="sidebar-collapse" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'} icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />} onClick={() => setCollapsed((value) => !value)} /></Tooltip></Sider> : null}
+      {!hideNavigation ? <Sider width={232} collapsedWidth={72} collapsed={collapsed} trigger={null} className="desktop-sider"><Navigation currentUser={currentUser} available={available} platformName={platform.platform_name} collapsed={collapsed} selectedPage={selectedPage} onNavigate={onNavigate} onSwitchWorkspace={switchWorkspace} /><Tooltip title={collapsed ? '展开侧栏' : '收起侧栏'}><Button className="sidebar-collapse" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'} icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />} onClick={() => setCollapsed((value) => !value)} /></Tooltip></Sider> : null}
       {!hideNavigation ? <Drawer
         className="mobile-navigation"
         placement="left"
@@ -261,7 +266,7 @@ export function AppShell({ children, currentUser, onLogout, selectedPage, onNavi
         width={300}
         closable={false}
       >
-        <Navigation available={available} platformName={platform.platform_name} selectedPage={selectedPage} onNavigate={(page) => { onNavigate(page); setMobileOpen(false); }} onSwitchWorkspace={switchWorkspace} />
+        <Navigation currentUser={currentUser} available={available} platformName={platform.platform_name} selectedPage={selectedPage} onNavigate={(page) => { onNavigate(page); setMobileOpen(false); }} onSwitchWorkspace={switchWorkspace} />
       </Drawer> : null}
       <Layout>
         <Header className="topbar">

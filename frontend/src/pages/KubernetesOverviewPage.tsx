@@ -130,7 +130,8 @@ function ResourceDetailFields({ item, observedAt, node }: {
 }
 
 export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConnections }: {
-  currentUser: Pick<AuthUser, 'role'>; initialCluster?: KubernetesCluster; onOpenConnections: () => void;
+  currentUser: Pick<AuthUser, 'role'>; initialCluster?: KubernetesCluster | Pick<KubernetesCluster, 'id'>;
+  onOpenConnections: () => void;
 }) {
   const allowed = currentUser.role === 'admin';
   const view = useKubernetesOverview(allowed, initialCluster);
@@ -189,7 +190,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
           label: `${item.name}${item.lifecycle === 'active' ? '' : item.lifecycle === 'disabled' ? '（已停用）' : '（已归档）'}` }))}
         onChange={view.selectCluster} />
       <Input.Search aria-label="搜索总览集群" placeholder="搜索集群" allowClear
-        onSearch={view.setSearch} disabled={view.busy} maxLength={100} />
+        defaultValue={view.search} onSearch={view.setSearch} disabled={view.busy} maxLength={100} />
       <Select aria-label="页面自动刷新" value={view.pollSeconds} onChange={view.setPollSeconds}
         options={[{ value: 0, label: '关闭页面刷新' }, { value: 30, label: '页面刷新 30 秒' }, { value: 60, label: '页面刷新 60 秒' }]} />
       {view.nextOffset < view.total ? <Button disabled={view.listLoading || view.busy}
@@ -199,7 +200,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
       <Button onClick={() => void view.loadClusters()}>重试</Button>} /> : null}
     {view.error ? <Alert showIcon type="error" message={view.error} /> : null}
     {view.notice ? <Alert showIcon type="info" message={view.notice} /> : null}
-    {view.listLoading && !view.clusters.length ? <div className="k8s-loading"><Spin /><span>正在加载集群</span></div> : null}
+    {view.listLoading && !view.selectedId && !view.clusters.length ? <div className="k8s-loading"><Spin /><span>正在加载集群</span></div> : null}
     {!view.listLoading && !view.listError && !view.clusters.length
       ? <Empty description={view.search ? '暂无匹配集群' : '暂无已接入集群'}>
         <Button onClick={onOpenConnections}>接入集群</Button>
@@ -216,7 +217,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
       <div className="k8s-statusline k8s-times">
         <span>采集时间 {date(data?.observed_at)}</span><span>最近成功 {date(data?.last_success_at)}</span>
         <span>采集周期</span>
-        <Select aria-label="集群采集周期" value={cluster?.collection_interval_seconds ?? 0}
+        <Select aria-label="集群采集周期" value={cluster?.collection_interval_seconds} placeholder="—"
           disabled={view.busy || !cluster || Boolean(disabled)} onChange={view.setCollectionInterval}
           options={[{ value: 0, label: '手动采集' }, { value: 60, label: '60 秒' }, { value: 300, label: '5 分钟' }]} />
       </div>

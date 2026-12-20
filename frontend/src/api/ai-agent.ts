@@ -1,18 +1,10 @@
-import { apiFetch } from './client';
+import { apiFetch, parseApiResponse as parse } from './client';
 import type { AgentRecommendation, AgentWorkspace } from '../types/ai-agent';
 import type { AgentProvider } from '../types/ai-agent';
 
 const endpoint = '/api/v1/agent';
 
 const headers = { 'Content-Type': 'application/json' };
-
-async function parse<T>(response: Response, fallback: string): Promise<T> {
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(body?.detail ?? fallback);
-  }
-  return (await response.json()) as T;
-}
 
 export interface AgentWorkspacePages {
   queuePage?: number;
@@ -33,8 +25,10 @@ export async function getAgentWorkspace(pages: AgentWorkspacePages = {}): Promis
   );
 }
 
-export async function getProviderConfigs(): Promise<AgentProvider[]> {
-  return parse<AgentProvider[]>(await apiFetch(endpoint + '/providers/config', { headers }), '模型配置加载失败');
+export async function getProviderConfigs(signal?: AbortSignal): Promise<AgentProvider[]> {
+  return parse<AgentProvider[]>(await apiFetch(endpoint + '/providers/config', {
+    headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : undefined,
+  }), '模型配置加载失败');
 }
 
 export async function saveProviderConfig(providerId: string, apiKey: string, enabled: boolean): Promise<{ provider_id: string; enabled: boolean; api_key_masked: string }> {

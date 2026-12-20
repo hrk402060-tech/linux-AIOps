@@ -34,8 +34,10 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   });
   return parseApiResponse<T>(response, '告警通知请求失败，请检查权限或稍后重试');
 }
-export function getAlertNotificationConfig(): Promise<AlertNotificationConfig> {
-  return request('/api/v1/alert-notification-config');
+export function getAlertNotificationConfig(signal?: AbortSignal): Promise<AlertNotificationConfig> {
+  return request('/api/v1/alert-notification-config', signal ? {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  } : undefined);
 }
 export function saveAlertNotificationConfig(payload: AlertNotificationConfigInput): Promise<AlertNotificationConfig> {
   return request('/api/v1/alert-notification-config', { method: 'PATCH', body: JSON.stringify(payload) });

@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { apiFetch, parseApiResponse } from './client';
 import type {
   KnowledgeAdvisory, KnowledgeBackfill, KnowledgeBackfillPayload, KnowledgeCoverage,
   KnowledgeImportPayload, KnowledgeRelease, KnowledgeSource, KnowledgeSummary, KnowledgeSyncRun,
@@ -14,11 +14,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(body?.detail ?? '请求失败，请稍后重试');
-  }
-  return (await response.json()) as T;
+  return parseApiResponse<T>(response, '请求失败，请稍后重试');
 }
 
 export const getKnowledgeSummary = () => request<KnowledgeSummary>(`${endpoint}/summary`);

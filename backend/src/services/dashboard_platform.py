@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, select
+from sqlalchemy.orm import Session, load_only
+from sqlalchemy.sql.selectable import ScalarSelect
 
 from src.models.alert import Alert
 from src.models.asset import Asset, AssetLifecycleStatus
@@ -18,7 +19,8 @@ from src.models.incident import Incident
 from src.models.monitoring import MonitoringAlertState
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.models.vulnerability import VulnerabilityCase
-from src.services.dashboard_access import DashboardScope, resolve_scope
+from src.services.dashboard_access import DashboardScope
+from src.services.dashboard_queries import DashboardRows
 from src.services.dashboard_tasks import failed_task_attention, task_summary
 from src.services.probe_access import scope_context
 
@@ -26,22 +28,23 @@ ACTIVE_WORKFLOW_STATUSES = {"open", "acknowledged", "in_progress"}
 
 
 def get_platform_snapshot(
-    session: Session, scope: DashboardScope | None = None,
-    monitoring_interval_seconds: int = 300,
+    session: Session, scope: DashboardScope, monitoring_interval_seconds: int,
+    *, rows: DashboardRows, scans: dict[str, int],
 ) -> dict[str, object]:
-    scope = scope if scope is not None else resolve_scope(session, None)
-    service_health = _service_health(session, scope, monitoring_interval_seconds)
+    service_health = _service_health(session, scope, monitoring_interval_seconds, rows)
     probe_summary, probe_attention = _probe_snapshot(session, scope)
     return {
-        "catalog": _catalog_summary(session, scope),
+        "catalog": _catalog_summary(session, scope, rows),
         "service_health": service_health,
-        "operations": _operations(session, probe_summary, scope),
+        "operations": _operations(session, probe_summary, scope, scans),
         "attention_items": _attention_items(session, probe_attention, scope),
     }
 
 
-def _catalog_summary(session: Session, scope: DashboardScope) -> dict[str, int]:
-    linked_assets = int(session.scalar(
+def _catalog_summary(
+    session: Session, scope: DashboardScope, rows: DashboardRows,
+) -> dict[str, int]:
+    linked = (
         select(func.count(func.distinct(CmdbServiceAsset.asset_id)))
         .join(CmdbService, CmdbService.id == CmdbServiceAsset.service_id)
         .join(CmdbApplication, CmdbApplication.id == CmdbService.application_id)
@@ -55,34 +58,36 @@ def _catalog_summary(session: Session, scope: DashboardScope) -> dict[str, int]:
             CmdbBusiness.lifecycle_status == CmdbLifecycle.ACTIVE,
             *(() if scope.asset_ids is None else (Asset.id.in_(scope.asset_ids),)),
         )
-    ) or 0)
-    current_assets = int(session.scalar(
-        select(func.count(Asset.id)).where(
-            Asset.lifecycle_status != AssetLifecycleStatus.ARCHIVED
-        ).where(*(() if scope.asset_ids is None else (Asset.id.in_(scope.asset_ids),)))
-    ) or 0)
+    ).scalar_subquery()
+    catalog = scope.catalog
+    businesses, applications, services, apis, linked_assets = session.execute(select(
+        _active_count(CmdbBusiness, catalog.business_ids),
+        _active_count(CmdbApplication, catalog.application_ids),
+        _active_count(CmdbService, catalog.service_ids),
+        _active_count(CmdbServiceApi, catalog.api_ids),
+        linked,
+    )).one()
     return {
-        "businesses": _active_count(session, CmdbBusiness, scope.catalog.business_ids),
-        "applications": _active_count(session, CmdbApplication, scope.catalog.application_ids),
-        "services": _active_count(session, CmdbService, scope.catalog.service_ids),
-        "apis": _active_count(session, CmdbServiceApi, scope.catalog.api_ids),
+        "businesses": businesses, "applications": applications,
+        "services": services, "apis": apis,
         "linked_assets": linked_assets,
-        "unlinked_assets": max(current_assets - linked_assets, 0),
+        "unlinked_assets": max(len(rows.assets) - linked_assets, 0),
     }
 
 
 def _active_count(
-    session: Session, model: type[object], ids: frozenset[str] | None,
-) -> int:
-    return int(session.scalar(
-        select(func.count()).select_from(model).where(
-            model.lifecycle_status == CmdbLifecycle.ACTIVE  # type: ignore[attr-defined]
-        ).where(*(() if ids is None else (model.id.in_(ids),)))  # type: ignore[attr-defined]
-    ) or 0)
+    model: type[CmdbBusiness | CmdbApplication | CmdbService | CmdbServiceApi],
+    ids: frozenset[str] | None,
+) -> ScalarSelect[int]:
+    statement = select(func.count(model.id)).where(model.lifecycle_status == CmdbLifecycle.ACTIVE)
+    if ids is not None:
+        statement = statement.where(model.id.in_(ids))
+    return statement.scalar_subquery()
 
 
 def _service_health(
     session: Session, scope: DashboardScope, monitoring_interval_seconds: int,
+    rows: DashboardRows,
 ) -> dict[str, object]:
     from src.services import observability
 
@@ -90,6 +95,7 @@ def _service_health(
         session,
         visible_asset_ids=scope.asset_ids,
         monitoring_interval_seconds=monitoring_interval_seconds,
+        dashboard_rows=rows,
     )
     return {
         "summary": snapshot["summary"],
@@ -99,60 +105,50 @@ def _service_health(
 
 def _operations(
     session: Session, probe_summary: dict[str, int], scope: DashboardScope,
+    scans: dict[str, int],
 ) -> dict[str, int]:
+    alerts, severe_alerts = _workflow_counts(session, Alert, scope)
+    incidents, severe_incidents = _workflow_counts(session, Incident, scope)
+    monitoring = select(func.count(MonitoringAlertState.id)).join(
+        Asset, Asset.id == MonitoringAlertState.asset_id
+    ).where(
+        MonitoringAlertState.status == "triggered",
+        Asset.lifecycle_status == AssetLifecycleStatus.ENABLED,
+    )
+    pending = select(func.count(VulnerabilityCase.id)).where(
+        VulnerabilityCase.status == "pending_verification"
+    )
+    if scope.asset_ids is not None:
+        monitoring = monitoring.where(MonitoringAlertState.asset_id.in_(scope.asset_ids))
+        pending = pending.where(VulnerabilityCase.asset_id.in_(scope.asset_ids))
+    triggered, verification = session.execute(select(
+        monitoring.scalar_subquery(), pending.scalar_subquery(),
+    )).one()
     return {
-        "active_alerts": _count_asset_scoped(
-            session, Alert, Alert.status.in_(ACTIVE_WORKFLOW_STATUSES), scope,
-        ) + _count_asset_scoped(
-            session, MonitoringAlertState, MonitoringAlertState.status == "triggered", scope,
-        ),
-        "severe_alerts": _count_asset_scoped(
-            session, Alert,
-            Alert.status.in_(ACTIVE_WORKFLOW_STATUSES)
-            & Alert.severity.in_(("critical", "high")),
-            scope,
-        ),
-        "active_incidents": _count_asset_scoped(
-            session, Incident, Incident.status.in_(ACTIVE_WORKFLOW_STATUSES), scope,
-        ),
-        "severe_incidents": _count_asset_scoped(
-            session, Incident,
-            Incident.status.in_(ACTIVE_WORKFLOW_STATUSES)
-            & Incident.severity.in_(("critical", "high")),
-            scope,
-        ),
-        **task_summary(session, scope),
+        "active_alerts": alerts + triggered, "severe_alerts": severe_alerts,
+        "active_incidents": incidents, "severe_incidents": severe_incidents,
+        **task_summary(session, scope, scans),
         **probe_summary,
-        "pending_verification": _count_where(
-            session, VulnerabilityCase,
-            VulnerabilityCase.status == "pending_verification",
-            scope,
-        ),
+        "pending_verification": verification,
     }
 
 
-def _count_where(
-    session: Session, model: type[object], condition: object, scope: DashboardScope,
-) -> int:
-    return int(session.scalar(
-        select(func.count()).select_from(model).where(
-            condition,
-            *(() if scope.asset_ids is None else (model.asset_id.in_(scope.asset_ids),)),
-        )
-    ) or 0)
-
-
-def _count_asset_scoped(
-    session: Session, model: type[object], condition: object, scope: DashboardScope,
-) -> int:
-    statement = select(model).join(
-            Asset, Asset.id == model.asset_id  # type: ignore[attr-defined]
-        ).where(condition, Asset.lifecycle_status == AssetLifecycleStatus.ENABLED)
-    if scope.asset_ids is not None:
-        statement = statement.where(model.asset_id.in_(scope.asset_ids))
+def _workflow_counts(
+    session: Session, model: type[Alert | Incident], scope: DashboardScope,
+) -> tuple[int, int]:
+    statement = select(model).join(Asset, Asset.id == model.asset_id).where(
+        model.status.in_(ACTIVE_WORKFLOW_STATUSES),
+        Asset.lifecycle_status == AssetLifecycleStatus.ENABLED,
+    )
     if model is Incident:
         statement = scope.incidents(statement)
-    return int(session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+    elif scope.asset_ids is not None:
+        statement = statement.where(model.asset_id.in_(scope.asset_ids))
+    active, severe = session.execute(statement.with_only_columns(
+        func.count(model.id),
+        func.count(case((model.severity.in_(("critical", "high")), 1))),
+    )).one()
+    return active, severe
 
 
 def _probe_snapshot(
@@ -212,7 +208,10 @@ def _attention_items(
 
 def _alert_attention(session: Session, scope: DashboardScope) -> list[dict[str, object]]:
     rows = session.scalars(
-        select(Alert).join(Asset, Asset.id == Alert.asset_id).where(
+        select(Alert).options(load_only(
+            Alert.id, Alert.title, Alert.asset_name, Alert.status, Alert.severity,
+            Alert.updated_at, Alert.asset_id,
+        )).join(Asset, Asset.id == Alert.asset_id).where(
             Alert.status.in_(ACTIVE_WORKFLOW_STATUSES),
             Asset.lifecycle_status == AssetLifecycleStatus.ENABLED,
             *(() if scope.asset_ids is None else (Alert.asset_id.in_(scope.asset_ids),)),
@@ -249,7 +248,10 @@ def _monitoring_attention(session: Session, scope: DashboardScope) -> list[dict[
 
 def _incident_attention(session: Session, scope: DashboardScope) -> list[dict[str, object]]:
     rows = session.scalars(
-        scope.incidents(select(Incident).join(Asset, Asset.id == Incident.asset_id).where(
+        scope.incidents(select(Incident).options(load_only(
+            Incident.id, Incident.title, Incident.asset_name, Incident.status,
+            Incident.severity, Incident.updated_at, Incident.asset_id,
+        )).join(Asset, Asset.id == Incident.asset_id).where(
             Incident.status.in_(ACTIVE_WORKFLOW_STATUSES),
             Asset.lifecycle_status == AssetLifecycleStatus.ENABLED,
         )).order_by(Incident.updated_at.desc()).limit(8)

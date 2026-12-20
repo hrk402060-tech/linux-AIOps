@@ -5,7 +5,7 @@ import {
   type DiagnosticJob, type ExternalAlert,
 } from '../../api/externalAlerts';
 
-export type DiagnosticJobAction = { kind: 'enqueue'; alert: ExternalAlert }
+export type DiagnosticJobAction = { kind: 'enqueue'; alert: Pick<ExternalAlert, 'id' | 'title' | 'asset_name'> }
   | { kind: 'cancel'; alert: ExternalAlert; job: DiagnosticJob };
 
 export function DiagnosticJobActionModal({ target, onClose, onUpdated }: {

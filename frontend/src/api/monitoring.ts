@@ -14,8 +14,8 @@ async function request<T>(path: string, signal?: AbortSignal, init?: RequestInit
 export function getFleet(signal?: AbortSignal): Promise<FleetOverview> {
   return request('/fleet', signal);
 }
-export function getMonitoringSummary(): Promise<MonitoringSummary> {
-  return request('/summary');
+export function getMonitoringSummary(signal?: AbortSignal): Promise<MonitoringSummary> {
+  return request('/summary', signal);
 }
 export function getFleetTrends(assetIds: string[], hours: number, signal?: AbortSignal): Promise<FleetTrends> {
   const params = new URLSearchParams({ hours: String(hours) });

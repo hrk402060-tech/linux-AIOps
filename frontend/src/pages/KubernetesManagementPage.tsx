@@ -1,43 +1,42 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Spin, Tabs } from 'antd';
+import { Alert, Button, Skeleton, Tabs } from 'antd';
+import { usePageState, useResource } from '../hooks/useResource';
 import type { AuthUser } from '../api/auth';
 import { getKubernetesClusters, kubernetesRequestError, type KubernetesCluster } from '../api/kubernetes';
 import { KubernetesClustersPage } from './KubernetesClustersPage';
 import { KubernetesChangesPage } from './KubernetesChangesPage';
 import { KubernetesOverviewPage } from './KubernetesOverviewPage';
 
+async function readLanding(signal: AbortSignal): Promise<{ id: string } | null> {
+  const { items } = await getKubernetesClusters({ status: 'active', limit: 1 }, signal);
+  const active = items.find(item => item.lifecycle === 'active');
+  return active ? { id: active.id } : null;
+}
+
 export function KubernetesManagementPage({ currentUser }: { currentUser: Pick<AuthUser, 'role'> }) {
-  const [manualTab, setManualTab] = useState<string>();
-  const [defaultTab, setDefaultTab] = useState<'connections' | 'overview'>();
-  const [selected, setSelected] = useState<KubernetesCluster>();
-  const [loadError, setLoadError] = useState('');
-  const [attempt, setAttempt] = useState(0);
   const admin = currentUser.role === 'admin';
-  useEffect(() => {
-    if (!admin || manualTab || defaultTab) return;
-    let live = true;
-    setLoadError('');
-    getKubernetesClusters({ status: 'active', limit: 1 }).then(({ items }) => {
-      if (!live) return;
-      const active = items.find((item) => item.lifecycle === 'active');
-      setSelected(active);
-      setDefaultTab(active ? 'overview' : 'connections');
-    }).catch((error: unknown) => { if (live) setLoadError(kubernetesRequestError(error)); });
-    return () => { live = false; };
-  }, [admin, manualTab, defaultTab, attempt]);
-  const tab = admin ? manualTab ?? defaultTab : 'connections';
+  const [manualTab, setManualTab] = usePageState<string | undefined>(admin ? 'kubernetes:tab' : null, undefined);
+  const [selected, setSelected] = useState<KubernetesCluster>();
+  const landing = useResource(['kubernetes', 'landing'], readLanding, {
+    enabled: admin && !manualTab, staleMs: 15_000, maxAgeMs: 60_000, cancelOnUnmount: true,
+  });
+  const [entered, setEntered] = useState<'connections' | 'overview'>();
+  const defaultTab = landing.data === undefined ? undefined : landing.data ? 'overview' : 'connections';
+  // A background change to the default must not interrupt an already open view.
+  useEffect(() => { if (!entered && defaultTab) setEntered(defaultTab); }, [entered, defaultTab]);
+  const tab = admin ? manualTab ?? entered ?? defaultTab : 'connections';
   return <div className="kubernetes-management">
     <Tabs activeKey={tab ?? ''} onChange={setManualTab} items={[
       { key: 'connections', label: '集群接入' }, { key: 'overview', label: '集群总览' },
       ...(admin ? [{ key: 'changes', label: '变更预检' }] : []),
     ]} />
-    {!tab ? (loadError ? <Alert type="error" showIcon message={loadError}
-      action={<Button onClick={() => setAttempt((value) => value + 1)}>重试</Button>} />
-      : <div className="k8s-loading" role="status"><Spin /><span>正在加载集群</span></div>)
+    {!tab ? (landing.error ? <Alert type="error" showIcon message={kubernetesRequestError(landing.error)}
+      action={<Button onClick={() => void landing.refresh()}>重试</Button>} />
+      : <Skeleton active paragraph={{ rows: 4 }} />)
       : tab === 'connections' ? <KubernetesClustersPage currentUser={currentUser} onOpenOverview={(cluster) => {
         setSelected(cluster); setManualTab('overview');
       }} /> : tab === 'changes' && admin ? <KubernetesChangesPage initialCluster={selected} />
-      : <KubernetesOverviewPage currentUser={currentUser} initialCluster={selected}
+      : <KubernetesOverviewPage currentUser={currentUser} initialCluster={selected ?? landing.data ?? undefined}
         onOpenConnections={() => setManualTab('connections')} />}
   </div>;
 }

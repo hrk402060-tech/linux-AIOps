@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Button, Tabs, Tooltip } from 'antd';
 import { ArrowLeft, ClockArrowUp, ShieldCheck } from 'lucide-react';
 import { getDiagnosticGrants } from '../api/diagnostics';
@@ -9,6 +9,7 @@ import { AlertConnectorsTab } from '../components/events/AlertConnectorsTab';
 import { ExternalAlertsTab } from '../components/events/ExternalAlertsTab';
 import { AlertNotificationsTab } from '../components/events/AlertNotificationsTab';
 import { DiagnosticGrantsTab } from '../components/events/DiagnosticGrantsTab';
+import { usePageState, useResource } from '../hooks/useResource';
 
 type EventsPageProps = {
   currentUser: AuthUser;
@@ -21,21 +22,9 @@ type EventsPageProps = {
 type ConfigurationTab = 'notifications' | 'diagnostic-grants';
 
 function RenewalReminder({ assetId, onOpen }: { assetId?: string; onOpen: () => void }) {
-  const [count, setCount] = useState<number | null>(null);
-  useEffect(() => {
-    let active = true;
-    const refresh = async () => {
-      try {
-        const page = await getDiagnosticGrants(0, assetId, true, 1);
-        if (active) setCount(page.total);
-      } catch {
-        if (active) setCount(null);
-      }
-    };
-    void refresh();
-    const timer = window.setInterval(refresh, 60_000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [assetId]);
+  const { data: count } = useResource(['diagnostic-grants', 'renewal', assetId],
+    async () => (await getDiagnosticGrants(0, assetId, true, 1)).total,
+    { pollMs: 60_000, maxAgeMs: 120_000 });
   return count ? <Button icon={<ClockArrowUp size={16} />} onClick={onOpen}>
     Kubernetes 授权待续期 {count}
   </Button> : null;
@@ -47,7 +36,8 @@ export function EventsPage(props: EventsPageProps) {
 }
 
 function EventsContent({ currentUser, onOpenTerminal, onOpenIncidents, initialAssetId, initialAlertId, initialTab = 'activity' }: EventsPageProps) {
-  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [activeTab, setActiveTab] = usePageState<string>(
+    initialAssetId || initialAlertId || initialTab !== 'activity' ? null : 'events:tab', initialTab);
   const [renewalDue, setRenewalDue] = useState(false);
   const [configurationAlert, setConfigurationAlert] = useState<Pick<ExternalAlert, 'id' | 'asset_id'> | null>(null);
   const openConfiguration = (tab: ConfigurationTab, alert: ExternalAlert) => {

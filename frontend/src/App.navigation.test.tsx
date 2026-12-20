@@ -162,7 +162,7 @@ describe('使用文档独立页面', () => {
     });
     render(<App />);
     await screen.findByRole('heading', { name: '使用文档', level: 1 });
-    expect(screen.getByRole('heading', { name: '系统介绍' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: '系统介绍' })).toBeVisible();
     expect(screen.getByRole('link', { name: '返回平台' })).toHaveAttribute('href', `${window.location.origin}/`);
     expect(screen.queryByRole('menu', { name: '主导航' })).not.toBeInTheDocument();
     expect(screen.queryByText(/终端测试页/)).not.toBeInTheDocument();

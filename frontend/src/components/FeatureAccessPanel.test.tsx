@@ -17,6 +17,24 @@ beforeEach(() => {
   vi.mocked(getAccessPolicy).mockResolvedValue(initial);
 });
 
+it('leaves role editing available during a failing foreground refresh without hiding the draft', async () => {
+  let reject!: (error: Error) => void;
+  vi.mocked(getAccessPolicy).mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  const { container } = render(<FeatureAccessPanel users={[operator]} />);
+  expect(container.querySelector('.ant-skeleton')).toBeInTheDocument();
+  const create = await screen.findByRole('button', { name: '新建角色' });
+  fireEvent.click(screen.getByRole('button', { name: '重新加载授权策略' }));
+  expect(create).toBeEnabled();
+  expect(container.querySelector('.ant-spin-blur')).toBeNull();
+  fireEvent.click(create);
+  const name = screen.getByRole('textbox', { name: '角色名称' });
+  fireEvent.change(name, { target: { value: '未提交' } });
+  reject(new ApiError('读取超时', 503));
+  await screen.findByText('读取超时');
+  expect(name).toHaveValue('未提交');
+});
+
 it('saves an administrator-defined role with the loaded policy revision', async () => {
   vi.mocked(saveAccessPolicy).mockImplementation(async (revision, update) => ({ ...initial, ...update, revision }));
   render(<FeatureAccessPanel users={[operator]} />);

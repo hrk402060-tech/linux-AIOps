@@ -1,5 +1,6 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { usePageState, useResource } from '../hooks/useResource';
 import { canAccessPage } from '../utils/pageAccess';
 import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Tooltip, message } from 'antd';
 import { Archive, Eye, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search } from 'lucide-react';
@@ -10,31 +11,28 @@ import { getAssets } from '../api/assets';
 import { CmdbCatalogTree, flattenCmdbTree } from '../components/CmdbCatalogTree';
 import { CmdbDetailPanel } from '../components/CmdbDetailPanel';
 import { CmdbEntityModal } from '../components/CmdbEntityModal';
-import type { Asset } from '../types/asset';
 import type { CmdbBusinessTree, CmdbEntityPayload, CmdbEntityRow, CmdbEntityType, CmdbLifecycleStatus, CmdbServiceAsset } from '../types/cmdb';
 import './cmdb-catalog.css';
 
 const typeLabels = { business: '业务系统', application: '应用', service: '服务', api: 'API' };
+const noBusinesses: CmdbBusinessTree[] = [];
 
 export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
   currentUser: AuthUser; initialServiceId?: string;
   onOpenService?: (page: 'observability' | 'probes', service: { id: string; name: string }) => void;
 }) {
-  const [businesses, setBusinesses] = useState<CmdbBusinessTree[]>([]);
-  const [assets, setAssets] = useState<Asset[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const stateKey = (name: string) => initialServiceId ? null : `cmdb:${name}`;
   const [submitting, setSubmitting] = useState(false);
-  const [lifecycle, setLifecycle] = useState<CmdbLifecycleStatus | 'all'>('active');
-  const [query, setQuery] = useState('');
-  const [businessId, setBusinessId] = useState<string>();
-  const [applicationId, setApplicationId] = useState<string>();
-  const [serviceId, setServiceId] = useState<string | undefined>(initialServiceId);
-  const [assetId, setAssetId] = useState<string>();
+  const [lifecycle, setLifecycle] = usePageState<CmdbLifecycleStatus | 'all'>(stateKey('lifecycle'), 'active');
+  const [query, setQuery] = usePageState(stateKey('query'), '');
+  const [businessId, setBusinessId] = usePageState<string | undefined>(stateKey('business'), undefined);
+  const [applicationId, setApplicationId] = usePageState<string | undefined>(stateKey('application'), undefined);
+  const [serviceId, setServiceId] = usePageState<string | undefined>(stateKey('service'), initialServiceId);
+  const [assetId, setAssetId] = usePageState<string | undefined>(stateKey('asset'), undefined);
   const [modalType, setModalType] = useState<CmdbEntityType | null>(null);
   const [editing, setEditing] = useState<CmdbEntityRow | null>(null);
-  const [selected, setSelected] = useState<CmdbEntityRow | null>(null);
-  const openingService = useRef(initialServiceId);
+  const [selectedKey, setSelectedKey] = usePageState(stateKey('selected'), initialServiceId ? `service-${initialServiceId}` : '');
+  const setSelected = (row: CmdbEntityRow | null) => setSelectedKey(row?.key ?? '');
   const [discovery, setDiscovery] = useState<CmdbDiscoveryResponse | null>(null);
   const [discoveryLoading, setDiscoveryLoading] = useState(false);
   const [discoveryTarget, setDiscoveryTarget] = useState<{ assetId: string; assetName: string; serviceName: string; source: 'systemd' | 'container' } | null>(null);
@@ -43,23 +41,20 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
   const [messages, holder] = message.useMessage();
   const canWrite = canAccessPage(currentUser, 'cmdb', 'write');
   const isAdmin = currentUser.role === 'admin';
-  const load = async () => {
-    setLoading(true);
-    setLoadError('');
-    try { const [tree, serverAssets] = await Promise.all([getCmdbTree(lifecycle), getAssets('enabled')]); setBusinesses(tree.businesses); setAssets(serverAssets); }
-    catch (error) { const text = error instanceof Error ? error.message : '服务目录加载失败'; setLoadError(text); messages.error(text); }
-    finally { setLoading(false); }
+  const catalog = useResource(['cmdb', lifecycle], signal => getCmdbTree(lifecycle, '', signal));
+  const canReadAssets = canAccessPage(currentUser, 'assets');
+  const servers = useResource(['assets', 'enabled'], signal => getAssets('enabled', signal), { enabled: canReadAssets });
+  const { loading, error: loadError } = catalog;
+  const businesses = catalog.data?.businesses ?? noBusinesses;
+  const assets = canReadAssets ? servers.data ?? [] : [];
+  const load = () => {
+    void catalog.refresh();
+    if (canReadAssets) void servers.refresh();
   };
-  useEffect(() => { void load(); }, [lifecycle]);
   const applications = useMemo(() => businesses.flatMap((item) => item.applications), [businesses]);
   const services = useMemo(() => applications.flatMap((item) => item.services), [applications]);
   const allRows = useMemo(() => flattenCmdbTree(businesses), [businesses]);
-  useEffect(() => {
-    if (!openingService.current) return;
-    const row = allRows.find((entry) => entry.type === 'service' && entry.entity.id === openingService.current);
-    if (row) { openingService.current = undefined; setSelected(row); }
-  }, [allRows]);
-  const selectedRow = allRows.find((row) => row.key === selected?.key) ?? null;
+  const selectedRow = allRows.find((row) => row.key === selectedKey) ?? null;
   const rows = useMemo(() => allRows.filter((row) => {
     const text = `${row.entity.name} ${row.entity.code} ${row.entity.description}`.toLowerCase();
     const hasAsset = !assetId || Boolean(row.service?.assets.some((relation) => relation.status === 'active' && relation.asset_id === assetId));
@@ -72,18 +67,18 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
     setSubmitting(true);
     try {
       if (editing) await updateCmdbEntity(type, editing.entity.id, payload); else await createCmdbEntity(type, payload);
-      messages.success(editing ? '配置项已更新' : '配置项已创建'); setModalType(null); setEditing(null); await load();
+      messages.success(editing ? '配置项已更新' : '配置项已创建'); setModalType(null); setEditing(null);
     } catch (error) { messages.error(error instanceof Error ? error.message : '保存失败'); }
     finally { setSubmitting(false); }
   };
   const changeLifecycle = (row: CmdbEntityRow, status: CmdbLifecycleStatus) => Modal.confirm({
     title: `${status === 'archived' ? '归档' : status === 'disabled' ? '停用' : '恢复'} ${row.entity.name}`,
     content: status === 'archived' ? '归档会保留配置和关系历史，不会物理删除。' : '状态变化将写入统一审计。',
-    okText: '确认', onOk: async () => { await updateCmdbEntity(row.type, row.entity.id, { lifecycle_status: status, lifecycle_reason: '配置项管理页面操作' }); await load(); },
+    okText: '确认', onOk: async () => { await updateCmdbEntity(row.type, row.entity.id, { lifecycle_status: status, lifecycle_reason: '配置项管理页面操作' }); },
   });
-  const bindAsset = async (id: string, targetAssetId: string, role: string) => { await bindServiceAsset(id, targetAssetId, role); messages.success('服务器已绑定'); setSelected(null); await load(); };
-  const unbindAsset = async (relation: CmdbServiceAsset) => { await updateServiceAsset(relation.id, 'unlinked'); messages.success('服务器关系已解除，历史记录已保留'); setSelected(null); await load(); };
-  const restoreAsset = async (relation: CmdbServiceAsset) => { await updateServiceAsset(relation.id, 'active'); messages.success('服务器关系已恢复'); setSelected(null); await load(); };
+  const bindAsset = async (id: string, targetAssetId: string, role: string) => { await bindServiceAsset(id, targetAssetId, role); messages.success('服务器已绑定'); setSelected(null); };
+  const unbindAsset = async (relation: CmdbServiceAsset) => { await updateServiceAsset(relation.id, 'unlinked'); messages.success('服务器关系已解除，历史记录已保留'); setSelected(null); };
+  const restoreAsset = async (relation: CmdbServiceAsset) => { await updateServiceAsset(relation.id, 'active'); messages.success('服务器关系已恢复'); setSelected(null); };
   const openDiscovery = async () => {
     setDiscoveryLoading(true);
     try { setDiscovery(await getCmdbDiscoveryPreview()); }
@@ -104,7 +99,6 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
       setDiscoveryTarget(null);
       setDiscoveryApplicationId(undefined);
       setDiscovery(null);
-      await load();
     } catch (error) { messages.error(error instanceof Error ? error.message : '自动发现确认失败'); }
     finally { setDiscoveryConfirming(false); }
   };
@@ -115,9 +109,11 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
     {isAdmin ? row.entity.lifecycle_status === 'archived' ? <Tooltip title="恢复"><Button type="text" icon={<RotateCcw size={16} />} aria-label={`恢复${row.entity.name}`} onClick={() => changeLifecycle(row, 'active')} /></Tooltip> : <Tooltip title="归档"><Button type="text" icon={<Archive size={16} />} aria-label={`归档${row.entity.name}`} onClick={() => changeLifecycle(row, 'archived')} /></Tooltip> : null}
   </Space>;
   return <section className="cmdb-page">{holder}<div className="page-heading"><div><h1>业务服务</h1></div><Space className="cmdb-heading-actions"><Button aria-label="自动发现预览" loading={discoveryLoading} onClick={() => void openDiscovery()}>自动发现预览</Button><Button aria-label="刷新业务服务" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} />{canWrite ? <><Button type="primary" icon={<Plus size={17} />} aria-label="新建业务系统" onClick={() => openCreate('business')}>新建业务</Button><Button onClick={() => openCreate('application')}>新建应用</Button><Button onClick={() => openCreate('service')}>新建服务</Button><Button onClick={() => openCreate('api')}>新建 API</Button></> : <Tag color="blue">审计员只读</Tag>}</Space></div>
-    {loadError ? <Alert type="error" showIcon message="配置项数据读取失败" description={loadError} action={<Button onClick={() => void load()}>重试</Button>} /> : null}
+    {loadError ? <Alert type={catalog.data ? 'warning' : 'error'} showIcon message="配置项数据读取失败" description={loadError.message} action={<Button onClick={() => void catalog.refresh()}>重试</Button>} /> : null}
+    {canReadAssets && servers.error ? <Alert type="warning" message="服务器选项读取失败" description={servers.error.message}
+      action={<Button onClick={() => void servers.refresh()}>重新加载服务器</Button>} /> : null}
     {!loading && !loadError && !businesses.length ? <Alert type="info" showIcon message="业务服务还没有编目数据" description="先创建业务系统，再补充应用、服务和 API；服务绑定服务器后，监控、告警和漏洞才能形成影响关系。" action={canWrite ? <Button type="link" onClick={() => openCreate('business')}>开始建模</Button> : null} /> : null}
-    <div hidden={Boolean(loadError)} className={`cmdb-data-shell${loading ? ' is-loading' : ''}`}>
+    <div hidden={Boolean(loadError && !catalog.data)} className={`cmdb-data-shell${loading ? ' is-loading' : ''}`}>
     <div className={`metric-band cmdb-metrics${loading ? ' data-shell-loading' : ''}`}><div><span>业务系统</span><strong>{loading ? '—' : businesses.length}</strong></div><div><span>应用</span><strong>{loading ? '—' : applications.length}</strong></div><div><span>服务</span><strong>{loading ? '—' : services.length}</strong></div><div><span>API</span><strong>{loading ? '—' : services.reduce((sum, service) => sum + service.apis.length, 0)}</strong></div></div>
     <div className="cmdb-toolbar"><Input allowClear aria-label="搜索目录" prefix={<Search size={15} />} placeholder="搜索名称、编码或说明" value={query} onChange={(event) => setQuery(event.target.value)} /><Select aria-label="生命周期" value={lifecycle} onChange={setLifecycle} options={[{ value: 'active', label: '当前有效' }, { value: 'disabled', label: '已停用' }, { value: 'archived', label: '已归档' }, { value: 'all', label: '全部历史' }]} /><Select allowClear aria-label="业务系统筛选" placeholder="业务系统" value={businessId} onChange={(value) => { setBusinessId(value); setApplicationId(undefined); setServiceId(undefined); }} options={businesses.map((item) => ({ value: item.id, label: item.name }))} /><Select allowClear aria-label="应用筛选" placeholder="应用" value={applicationId} onChange={(value) => { setApplicationId(value); setServiceId(undefined); }} options={applications.filter((item) => !businessId || item.business_id === businessId).map((item) => ({ value: item.id, label: item.name }))} /><Select allowClear aria-label="服务筛选" placeholder="服务" value={serviceId} onChange={setServiceId} options={services.filter((item) => !applicationId || item.application_id === applicationId).map((item) => ({ value: item.id, label: item.name }))} /><Select allowClear aria-label="服务器筛选" placeholder="服务器" value={assetId} onChange={setAssetId} options={assets.map((item) => ({ value: item.id, label: `${item.name} · ${item.host}` }))} /></div>
     <div className={`cmdb-catalog-layout${selectedRow ? ' details-open' : ''}`}>

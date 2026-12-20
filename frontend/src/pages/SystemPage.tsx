@@ -1,14 +1,16 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
-import { useEffect, useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Alert, Button, Checkbox, Descriptions, Form, Input, Modal, Select, Space, Spin,
-  Switch, Table, Tag, message,
+  Skeleton, Switch, Table, Tag, message,
 } from 'antd';
 import {
   Eye, KeyRound, RefreshCw, ShieldCheck, UserPlus,
 } from 'lucide-react';
 
-import { getSystemStatus, type SystemStatus } from '../api/system';
+import { getSystemStatus } from '../api/system';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { useResource } from '../hooks/useResource';
 import {
   createUser, getUsers, resetUserPassword, updateUser,
   unlockUser,
@@ -24,16 +26,6 @@ import { useUserMfa } from '../hooks/useUserMfa';
 import { IdentityBindingsPanel } from '../components/settings/IdentityBindingsPanel';
 import { FeatureAccessPanel } from '../components/FeatureAccessPanel';
 
-const emptyStatus: SystemStatus = {
-  database_status: 'unavailable', database_engine: '-', schema_revision: null,
-  monitoring_interval_seconds: 0, knowledge_sync_interval_seconds: 0,
-  terminal: { max_connections: 0, idle_timeout_seconds: 0, max_duration_seconds: 0, host_key_verification: false },
-  security: { scan_read_only_default: true, ai_direct_execution: false, credential_encryption: '-', authentication: '-' },
-  diagnostic_scheduler: { enabled: false, status: 'disabled', stale_after_seconds: 10, started_at: null, last_loop_at: null, last_claim_at: null, recovered_jobs: 0, last_error: null, last_error_at: null, queued: 0, running: 0, retry_wait: 0, active_slots: 0 },
-  health: { status: 'unknown', is_stale: true, stale_after_seconds: 300, last_observed_at: null },
-  checked_at: '',
-};
-
 function duration(seconds: number) {
   if (seconds < 60) return `${seconds} 秒`;
   if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟`;
@@ -42,18 +34,48 @@ function duration(seconds: number) {
 
 const roleLabels = { admin: '管理员', operator: '操作员', auditor: '审计员' };
 
-export function SystemPage({
-  currentUser, onLogout, usersOnly = false,
-}: { currentUser: AuthUser; onLogout?: () => void; usersOnly?: boolean }) {
-  const [status, setStatus] = useState<SystemStatus>(emptyStatus);
-  const [loading, setLoading] = useState(!usersOnly);
-  const [users, setUsers] = useState<AuthUser[]>([]);
-  const [userLoading, setUserLoading] = useState(false);
+interface SystemPageProps { currentUser: AuthUser; onLogout?: () => void; usersOnly?: boolean }
+
+export function SystemPage(props: SystemPageProps) {
+  const { currentUser, usersOnly } = props;
+  const scope = `${currentUser.id}:${currentUser.role}:${currentUser.access_revision}`;
+  const admin = currentUser.role === 'admin';
+  const health = useResource(['system', 'status'], getSystemStatus, { enabled: !usersOnly, staleMs: 10_000 });
+  const accounts = useResource(['users', useId(), scope], getUsers, { enabled: admin, volatile: true });
+  const assetList = useResource(['assets', 'active'], (signal) => getAssets('active', signal), { enabled: admin });
+  const status = health.data;
+  const denied = accounts.error && 'status' in accounts.error && (accounts.error.status === 401 || accounts.error.status === 403);
+  const databaseOk = status?.database_status === 'ok';
+  return <section className="system-page">
+    <div className="page-heading"><h1>{usersOnly ? '用户与授权' : '系统管理'}</h1>
+      <Button aria-label={usersOnly ? '刷新用户与授权' : '刷新系统状态'} icon={<RefreshCw size={17} />}
+        onClick={() => { void health.refresh(); void accounts.refresh(); }} />
+    </div>
+    <ResourceFailure title="系统状态" error={health.error} retained={!!status} refresh={health.refresh} />
+    {health.loading ? <Skeleton active /> : null}
+    {status ? <>
+      {!databaseOk ? <Alert type="error" message="平台服务不可用" showIcon /> : null}
+      <div className="metric-band system-metrics"><div><span>数据库</span><strong>{databaseOk ? '正常' : '异常'}</strong><small>{status.database_engine}</small></div><div><span>数据库结构</span><strong className="metric-text">{status.schema_revision ?? '未迁移'}</strong><small>当前 Alembic 版本</small></div><div><span>监控采集周期</span><strong>{duration(status.monitoring_interval_seconds)}</strong><small>SSH 无 Agent</small></div><div><span>知识库同步周期</span><strong>{duration(status.knowledge_sync_interval_seconds)}</strong><small>服务端调度</small></div></div>
+      <div className="system-grid">
+        <section className="ops-panel"><div className="panel-heading"><div><strong>终端连接策略</strong><span>Web SSH 网关运行边界</span></div></div><Descriptions column={1} size="small" items={[{ key: 'connections', label: '最大并发连接', children: `${status.terminal.max_connections} 个` }, { key: 'idle', label: '空闲超时', children: duration(status.terminal.idle_timeout_seconds) }, { key: 'duration', label: '最长会话', children: duration(status.terminal.max_duration_seconds) }, { key: 'host-key', label: '主机密钥策略', children: <Tag color="green">{status.terminal.host_key_verification ? '严格校验已登记密钥' : '首次连接自动接受，仅内存使用'}</Tag> }]} /></section>
+        <section className="ops-panel"><div className="panel-heading"><div><strong>安全边界</strong><span>只读与凭据保护策略</span></div><ShieldCheck size={20} /></div><Descriptions column={1} size="small" items={[{ key: 'scan', label: '扫描默认模式', children: status.security.scan_read_only_default ? <Tag color="green">只读</Tag> : <Tag color="red">需检查</Tag> }, { key: 'ai', label: 'AI 直接执行', children: status.security.ai_direct_execution ? <Tag color="red">允许</Tag> : <Tag color="green">禁止</Tag> }, { key: 'encryption', label: '凭据加密', children: status.security.credential_encryption }, { key: 'auth', label: '认证方式', children: status.security.authentication }]} /></section>
+      </div>
+    </> : null}
+    <ResourceFailure title="用户列表" error={accounts.error} retained={!!accounts.data} refresh={accounts.refresh} />
+    <ResourceFailure title="资产列表" error={assetList.error} retained={!!assetList.data} refresh={assetList.refresh} />
+    {admin && !denied ? <UserManagement key={scope} {...props}
+      users={accounts.data ?? []} userLoading={accounts.loading} userError={accounts.error} loadUsers={accounts.refresh}
+      assets={assetList.data ?? []} assetsLoading={assetList.loading} assetsError={assetList.error} /> : null}
+  </section>;
+}
+
+function UserManagement({ currentUser, onLogout, usersOnly, users, userLoading, userError, loadUsers, assets, assetsLoading, assetsError }:
+  SystemPageProps & { users: AuthUser[]; userLoading: boolean; userError: Error | null; loadUsers: () => Promise<void>;
+    assets: Asset[]; assetsLoading: boolean; assetsError: Error | null }) {
   const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<AuthUser | null>(null);
   const [accessTarget, setAccessTarget] = useState<AuthUser | null>(null);
-  const [assets, setAssets] = useState<Asset[]>([]);
   const [access, setAccess] = useState<UserAccess | null>(null);
   const [accessEntries, setAccessEntries] = useState<AssetAccessEntry[]>([]);
   const [accessScope, setAccessScope] = useState<'all' | 'assigned'>('assigned');
@@ -65,25 +87,7 @@ export function SystemPage({
   const [resetForm] = Form.useForm<{ password: string; must_change_password: boolean }>();
   const [accessForm] = Form.useForm<{ confirmation: string; reason: string }>();
   const [messages, holder] = message.useMessage();
-  const load = async () => {
-    setLoading(true);
-    try { setStatus(await getSystemStatus()); }
-    catch (error) { messages.error(error instanceof Error ? error.message : '系统状态加载失败'); }
-    finally { setLoading(false); }
-  };
-  const loadUsers = async () => {
-    if (currentUser.role !== 'admin') return;
-    setUserLoading(true);
-    try { setUsers(await getUsers()); }
-    catch (error) { messages.error(error instanceof Error ? error.message : '用户列表加载失败'); }
-    finally { setUserLoading(false); }
-  };
   const mfa = useUserMfa({ currentUser, loadUsers, messages, onLogout });
-  const loadAssets = async () => {
-    if (currentUser.role !== 'admin') return;
-    try { setAssets(await getAssets('active')); }
-    catch (error) { messages.error(error instanceof Error ? error.message : '资产列表加载失败'); }
-  };
   const openAccess = async (user: AuthUser) => {
     setAccessTarget(user);
     setAccessLoading(true);
@@ -177,29 +181,18 @@ export function SystemPage({
     resetForm.setFieldsValue({ password: '', must_change_password: false });
     setResetTarget(user);
   };
-  useEffect(() => { if (!usersOnly) void load(); void loadUsers(); void loadAssets(); }, []);
-  useEffect(() => { setSessionTarget(null); setAllSessionsTarget(null); }, [currentUser.id, currentUser.role, currentUser.access_revision]);
-  const databaseOk = status.database_status === 'ok';
-  return <section className="system-page">{holder}
-    <div className="page-heading"><h1>{usersOnly ? '用户与授权' : '系统管理'}</h1><Button aria-label={usersOnly ? '刷新用户与授权' : '刷新系统状态'} icon={<RefreshCw size={17} />} loading={loading || userLoading} onClick={() => { if (!usersOnly) void load(); void loadUsers(); }} /></div>
-    <Spin spinning={loading}>
-      {!usersOnly ? <>
-      <div className="metric-band system-metrics"><div><span>数据库</span><strong>{databaseOk ? '正常' : '异常'}</strong><small>{status.database_engine}</small></div><div><span>数据库结构</span><strong className="metric-text">{status.schema_revision ?? '未迁移'}</strong><small>当前 Alembic 版本</small></div><div><span>监控采集周期</span><strong>{duration(status.monitoring_interval_seconds)}</strong><small>SSH 无 Agent</small></div><div><span>知识库同步周期</span><strong>{duration(status.knowledge_sync_interval_seconds)}</strong><small>服务端调度</small></div></div>
-      <div className="system-grid">
-        <section className="ops-panel"><div className="panel-heading"><div><strong>终端连接策略</strong><span>Web SSH 网关运行边界</span></div></div><Descriptions column={1} size="small" items={[{ key: 'connections', label: '最大并发连接', children: `${status.terminal.max_connections} 个` }, { key: 'idle', label: '空闲超时', children: duration(status.terminal.idle_timeout_seconds) }, { key: 'duration', label: '最长会话', children: duration(status.terminal.max_duration_seconds) }, { key: 'host-key', label: '主机密钥策略', children: <Tag color="green">{status.terminal.host_key_verification ? '严格校验已登记密钥' : '首次连接自动接受，仅内存使用'}</Tag> }]} /></section>
-        <section className="ops-panel"><div className="panel-heading"><div><strong>安全边界</strong><span>只读与凭据保护策略</span></div><ShieldCheck size={20} /></div><Descriptions column={1} size="small" items={[{ key: 'scan', label: '扫描默认模式', children: status.security.scan_read_only_default ? <Tag color="green">只读</Tag> : <Tag color="red">需检查</Tag> }, { key: 'ai', label: 'AI 直接执行', children: status.security.ai_direct_execution ? <Tag color="red">允许</Tag> : <Tag color="green">禁止</Tag> }, { key: 'encryption', label: '凭据加密', children: status.security.credential_encryption }, { key: 'auth', label: '认证方式', children: status.security.authentication }]} /></section>
-      </div>
-      </> : null}
-      {currentUser.role === 'admin' ? <section className="user-management">
+  return <>{holder}
+      <section className="user-management">
         <div className="panel-heading">
           <div><strong>用户与权限</strong><span>用户密码不可查看，停用和重置密码会撤销已有会话</span></div>
           <Space wrap>
-            {usersOnly && !featureAccessOpen ? <Button icon={<ShieldCheck size={17} />} onClick={() => setFeatureAccessOpen(true)}>功能权限</Button> : null}
+            {usersOnly && !featureAccessOpen ? <Button disabled={userLoading || !!userError} icon={<ShieldCheck size={17} />} onClick={() => setFeatureAccessOpen(true)}>功能权限</Button> : null}
             <Button type="primary" icon={<UserPlus size={17} />} onClick={() => setCreateOpen(true)}>新建用户</Button>
           </Space>
         </div>
         <div className="table-frame"><Table<AuthUser>
           rowKey="id" loading={userLoading} dataSource={users} pagination={false}
+          locale={{ emptyText: userLoading || userError ? null : '暂无用户' }}
           columns={[
             { title: '用户', render: (_, item) => <div><strong>{item.display_name || item.username}</strong><br /><small>{item.username}</small></div> },
             { title: '角色', dataIndex: 'role', render: (role: AuthUser['role'], item) => <Space><Tag>{roleLabels[role]}</Tag>{role !== 'admin' ? <Tag color={item.asset_scope === 'all' ? 'blue' : 'default'}>{item.asset_scope === 'all' ? '全部资产' : '指定资产'}</Tag> : null}</Space> },
@@ -215,10 +208,9 @@ export function SystemPage({
             </Space> },
           ]}
         /></div>
-      </section> : null}
-    </Spin>
+      </section>
     {usersOnly && currentUser.role === 'admin' && featureAccessOpen ? <FeatureAccessPanel users={users} /> : null}
-    {usersOnly && currentUser.role === 'admin' ? <IdentityBindingsPanel /> : null}
+    {usersOnly && currentUser.role === 'admin' ? <IdentityBindingsPanel users={users} usersUnavailable={userLoading || !!userError} /> : null}
     <Modal title="新建平台用户" open={createOpen} footer={null} onCancel={() => setCreateOpen(false)} destroyOnHidden>
       <Form form={createForm} layout="vertical" onFinish={(values) => void submitUser(values)} initialValues={{ role: 'operator', asset_scope: 'assigned' }}>
         <Form.Item name="username" label="用户名" rules={[{ required: true, min: 3, pattern: /^[A-Za-z0-9._-]+$/ }]}><Input autoComplete="off" /></Form.Item>
@@ -260,7 +252,7 @@ export function SystemPage({
             <Select value={accessScope} onChange={(value: 'all' | 'assigned') => { setAccessScope(value); if (value === 'all') setAccessEntries([]); }} options={[{ value: 'assigned', label: '指定资产' }, { value: 'all', label: '全部资产' }]} />
           </Form.Item>
           {accessScope === 'assigned' ? <div className="table-frame">
-            <Table<Asset> rowKey="id" dataSource={assets} pagination={false} size="small" locale={{ emptyText: '暂无可授权资产' }} columns={[
+            <Table<Asset> rowKey="id" dataSource={assets} loading={assetsLoading} pagination={false} size="small" locale={{ emptyText: assetsLoading ? null : assetsError?.message ?? '暂无可授权资产' }} columns={[
               { title: '服务器', render: (_, item) => <div><strong>{item.name}</strong><br /><small>{item.host}</small></div> },
               { title: '查看', render: (_, item) => <Checkbox aria-label={`${item.name}查看权限`} checked={accessEntries.some((entry) => entry.asset_id === item.id)} onChange={(event) => setAssetView(item.id, event.target.checked)} /> },
               { title: 'SSH', render: (_, item) => { const entry = accessEntries.find((candidate) => candidate.asset_id === item.id); return <Checkbox aria-label={`${item.name}SSH权限`} checked={entry?.can_ssh === true} disabled={!entry || accessTarget?.role === 'auditor'} onChange={(event) => setAssetSsh(item.id, event.target.checked)} />; } },
@@ -279,5 +271,5 @@ export function SystemPage({
       ? <RevokeUserSessionsModal key={`revoke:${currentUser.id}:${currentUser.access_revision ?? 0}`}
         target={allSessionsTarget} currentUserId={currentUser.id} onLogout={onLogout}
         onClose={() => { setAllSessionsTarget(null); setSessionTarget(null); }} /> : null}
-  </section>;
+  </>;
 }

@@ -7,7 +7,7 @@ import paramiko
 from paramiko.ssh_exception import NoValidConnectionsError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from src.database import Base
 from src.models.ai_agent import AgentRecommendation
@@ -55,8 +55,11 @@ def list_assets(
 ) -> list[Asset]:
     statement = (
         select(Asset)
-        .options(selectinload(Asset.credential))
-        .order_by(Asset.updated_at.desc())
+        .options(joinedload(Asset.credential).load_only(
+            Credential.id, Credential.name, Credential.username,
+            Credential.credential_type, raiseload=True,
+        ))
+        .order_by(Asset.updated_at.desc(), Asset.id.desc())
     )
     if lifecycle == "active":
         statement = statement.where(Asset.lifecycle_status != AssetLifecycleStatus.ARCHIVED)

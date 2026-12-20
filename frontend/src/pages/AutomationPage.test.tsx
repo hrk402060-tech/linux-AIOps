@@ -62,6 +62,25 @@ beforeEach(() => {
   }));
 });
 
+it('renders independent sources and restores safe view state without retaining execution details', async () => {
+  const base = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, options) => String(input).endsWith('/exposures')
+    ? new Promise<Response>(() => undefined) : base(input, options));
+  const page = render(<AutomationPage onNavigate={vi.fn()} />);
+  fireEvent.click(await loaded());
+  expect(screen.getByText('已完成配置读取')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('仅看待确认'));
+  fireEvent.click(screen.getByRole('tab', { name: /变更与回滚/ }));
+  page.unmount();
+  await Promise.resolve();
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => undefined));
+  renderPage();
+  expect(screen.getByRole('tab', { name: /变更与回滚/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByLabelText('仅看待确认')).toHaveAttribute('aria-checked', 'true');
+  expect(screen.queryByText('已完成配置读取')).not.toBeInTheDocument();
+  expect(screen.queryByText('0 项已加载记录')).not.toBeInTheDocument();
+});
+
 it('skips sources outside the feature grants', async () => {
   const fetchMock = vi.mocked(fetch);
   render(<AutomationPage onNavigate={vi.fn()} currentUser={{ id: 'policy-user', username: 'reader',

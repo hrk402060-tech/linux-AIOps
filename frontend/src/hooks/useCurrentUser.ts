@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentUser, type AuthUser } from '../api/auth';
-import { clearDashboardCache } from './dashboardSnapshotCache';
+import { resetResources } from './resourceStore';
 import { permissionScope } from '../utils/pageAccess';
 
 const REFRESH_INTERVAL_MS = 30_000;
@@ -20,66 +20,83 @@ export function useCurrentUser(onScopeReset: () => void = () => undefined) {
   const [authLoading, setAuthLoading] = useState(true);
   const mounted = useRef(true);
   const userRef = useRef<AuthUser | null>(null);
-  const requestVersion = useRef(0);
+  const confirmedAt = useRef(0);
+  const pending = useRef<AbortController | null>(null);
   const resetRef = useRef(onScopeReset);
   resetRef.current = onScopeReset;
 
   const applyUser = useCallback((next: AuthUser | null) => {
     if (!mounted.current) return;
     const previous = userRef.current;
-    if (!previous || !next || changed(previous, next)) clearDashboardCache();
+    if (next && !next.enabled) next = null;
+    confirmedAt.current = Date.now();
+    const scopeChanged = !previous || !next || changed(previous, next);
+    if (scopeChanged) resetResources();
     userRef.current = next;
-    if (previous && next && changed(previous, next)) resetRef.current();
-    if (previous && !next) resetRef.current();
+    if (previous && scopeChanged) resetRef.current();
     setCurrentUserState(next);
   }, []);
 
-  const refresh = useCallback(async () => {
-    if (!mounted.current || !userRef.current) return;
-    const version = ++requestVersion.current;
+  const cancelCheck = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
+
+  const refresh = useCallback(async (initial = false) => {
+    if (!mounted.current || pending.current || (!initial && (!userRef.current || document.hidden))) return;
+    const controller = new AbortController();
+    pending.current = controller;
     try {
-      const next = await getCurrentUser();
-      if (version === requestVersion.current) applyUser(next);
-    } catch {
-      if (version === requestVersion.current) applyUser(null);
+      const next = await getCurrentUser(controller.signal);
+      if (pending.current === controller) applyUser(next);
+    } catch (cause) {
+      const transient = cause instanceof TypeError || (cause instanceof Error
+        && (cause.name === 'TimeoutError' || ('status' in cause && Number(cause.status) >= 500)));
+      if (pending.current === controller && (initial || !transient || Date.now() - confirmedAt.current >= 60_000)) {
+        applyUser(null);
+      }
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        if (initial) setAuthLoading(false);
+      }
     }
   }, [applyUser]);
 
   useEffect(() => {
-    clearDashboardCache();
+    resetResources();
     mounted.current = true;
-    const version = ++requestVersion.current;
-    getCurrentUser().then((user) => {
-      if (version === requestVersion.current) applyUser(user);
-    }).catch(() => {
-      if (version === requestVersion.current) applyUser(null);
-    })
-      .finally(() => { if (mounted.current) setAuthLoading(false); });
+    void refresh(true);
     const expire = () => {
-      clearDashboardCache();
-      requestVersion.current += 1;
+      cancelCheck();
       userRef.current = null;
       setCurrentUserState(null);
       setAuthLoading(false);
       resetRef.current();
     };
     const onFocus = () => { void refresh(); };
+    document.addEventListener('visibilitychange', onFocus);
     window.addEventListener('sentinel:session-expired', expire);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onFocus);
     const timer = window.setInterval(onFocus, REFRESH_INTERVAL_MS);
     return () => {
-      clearDashboardCache();
+      resetResources();
       mounted.current = false;
+      cancelCheck();
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onFocus);
       window.removeEventListener('sentinel:session-expired', expire);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onFocus);
     };
-  }, [applyUser, refresh]);
+  }, [cancelCheck, refresh]);
 
   const setCurrentUser = useCallback((next: AuthUser | null) => {
-    requestVersion.current += 1;
+    cancelCheck();
     applyUser(next);
-  }, [applyUser]);
+    setAuthLoading(false);
+  }, [applyUser, cancelCheck]);
 
   return { currentUser, authLoading, setCurrentUser };
 }

@@ -71,6 +71,23 @@ beforeEach(() => {
 });
 
 describe('AIAgentPage', () => {
+  it('waits for real metrics, keeps the view interactive on refresh and clears it on read denial', async () => {
+    const { fetchMock } = stubApi();
+    const first = deferredResponse(), refresh = deferredResponse();
+    fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(refresh.promise);
+    const { container } = renderPage();
+    expect(container.querySelector('.agent-metrics')).not.toHaveTextContent('0');
+    expect(screen.queryByText('暂无待研判漏洞')).toBeNull();
+    first.resolve(response(workspace));
+    await screen.findAllByText(finding.cve_id);
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(container.querySelector('.agent-finding')).toBeEnabled();
+    expect(container.querySelector('.ant-spin-blur')).toBeNull();
+    refresh.resolve(response({ detail: '无读取权限' }, 403));
+    await waitFor(() => expect(screen.queryAllByText(finding.cve_id)).toHaveLength(0));
+    expect(screen.getByRole('alert')).toHaveTextContent('无读取权限');
+  });
+
   it.each(['admin', 'operator', 'auditor'] as const)('keeps %s vulnerability analysis separate from administrator model management', async (role) => {
     const { fetchMock } = stubApi();
     renderPage(role);

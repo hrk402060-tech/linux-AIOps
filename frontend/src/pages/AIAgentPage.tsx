@@ -1,7 +1,7 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { canAccessPage } from '../utils/pageAccess';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Pagination, Select, Spin, Tag, Tooltip, message } from 'antd';
+import { Button, Empty, Pagination, Select, Skeleton, Tag, Tooltip, message } from 'antd';
 import {
   BellRing, Bot, CheckCircle2, CircleAlert, History, RefreshCw, Sparkles,
   XCircle,
@@ -11,22 +11,18 @@ import {
   createAgentTriage, getAgentWorkspace, reviewAgentRecommendation,
 } from '../api/ai-agent';
 import type { AuthUser } from '../api/auth';
+import { ApiError } from '../api/client';
+import { ResourceFailure } from '../components/ResourceFailure';
 import type { AgentFinding, AgentRecommendation, AgentWorkspace } from '../types/ai-agent';
 import { vulnerabilitySeverityColors, vulnerabilitySeverityLabels } from '../types/vulnerability';
 
-const emptyWorkspace: AgentWorkspace = {
-  providers: [],
-  summary: { pending_findings: 0, pending_review: 0, approved: 0, urgent_alerts: 0 },
-  findings: [], recommendations: [],
-  queue_total: 0, queue_page: 1, history_total: 0, history_page: 1,
-};
 const priorityText: Record<string, string> = {
   urgent: '紧急', high: '高优先级', normal: '常规', review: '先核验',
 };
 
 export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
   const canReview = canAccessPage(currentUser, 'agent', 'write');
-  const [workspace, setWorkspace] = useState(emptyWorkspace);
+  const [workspace, setWorkspace] = useState<AgentWorkspace>();
   const [selection, setSelection] = useState<{ findingId: string | null; adviceId: string | null }>({ findingId: null, adviceId: null });
   const refreshSequence = useRef(0);
   const mutationActive = useRef(false);
@@ -34,17 +30,18 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
   const [providerId, setProviderId] = useState('local-rules');
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
-  const [workspaceStale, setWorkspaceStale] = useState(false);
+  const [readError, setReadError] = useState<Error | null>(null);
+  const workspaceStale = !!readError;
   const [messageApi, contextHolder] = message.useMessage();
 
-  const load = async (queuePage = workspace.queue_page, historyPage = workspace.history_page, preferredAdviceId?: string) => {
+  const load = async (queuePage = workspace?.queue_page ?? 1, historyPage = workspace?.history_page ?? 1, preferredAdviceId?: string) => {
     const sequence = ++refreshSequence.current;
     setLoading(true);
     try {
       const data = await getAgentWorkspace({ queuePage, historyPage });
       if (!mounted.current || sequence !== refreshSequence.current) return;
       setWorkspace(data);
-      setWorkspaceStale(false);
+      setReadError(null);
       setProviderId((current) => data.providers.some((item) => item.id === current) ? current : data.providers[0]?.id ?? 'local-rules');
       setSelection((current) => {
         const findingId = data.findings.find((item) => item.id === current.findingId)?.id ?? data.findings[0]?.id ?? null;
@@ -54,29 +51,32 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
       });
     } catch (error) {
       if (mounted.current && sequence === refreshSequence.current) {
-        setWorkspaceStale(true);
-        messageApi.error(error instanceof Error ? error.message : 'AI Agent 数据加载失败');
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setWorkspace(undefined);
+          setSelection({ findingId: null, adviceId: null });
+        }
+        setReadError(error instanceof Error ? error : new Error('AI Agent 数据加载失败'));
       }
     } finally { if (mounted.current && sequence === refreshSequence.current) setLoading(false); }
   };
 
   useEffect(() => { mounted.current = true; void load(); return () => { mounted.current = false; refreshSequence.current += 1; }; }, []);
   const finding = useMemo(
-    () => workspace.findings.find((item) => item.id === selection.findingId) ?? null,
-    [selection.findingId, workspace.findings],
+    () => workspace?.findings.find((item) => item.id === selection.findingId) ?? null,
+    [selection.findingId, workspace?.findings],
   );
-  const selectedAdvice = workspace.recommendations.find((item) => item.id === selection.adviceId) ?? null;
-  const selectedProvider = workspace.providers.find((item) => item.id === providerId);
+  const selectedAdvice = workspace?.recommendations.find((item) => item.id === selection.adviceId) ?? null;
+  const selectedProvider = workspace?.providers.find((item) => item.id === providerId);
   const selectFinding = (item: AgentFinding) => {
-    setSelection({ findingId: item.id, adviceId: workspace.recommendations.find((advice) => advice.finding_id === item.id)?.id ?? null });
+    setSelection({ findingId: item.id, adviceId: workspace?.recommendations.find((advice) => advice.finding_id === item.id)?.id ?? null });
   };
   const selectAdvice = (id: string) => {
-    const advice = workspace.recommendations.find((item) => item.id === id);
-    setSelection({ adviceId: advice?.id ?? null, findingId: workspace.findings.find((item) => item.id === advice?.finding_id)?.id ?? null });
+    const advice = workspace?.recommendations.find((item) => item.id === id);
+    setSelection({ adviceId: advice?.id ?? null, findingId: workspace?.findings.find((item) => item.id === advice?.finding_id)?.id ?? null });
   };
 
   const mutateAdvice = async (request: () => Promise<AgentRecommendation>, success: string, resetHistory: boolean) => {
-    if (!canReview || workspaceStale || mutationActive.current) return;
+    if (!workspace || !canReview || workspaceStale || mutationActive.current) return;
     mutationActive.current = true; refreshSequence.current += 1; setWorking(true); setLoading(false);
     try {
       const advice = await request();
@@ -103,14 +103,15 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
       <Tooltip title="刷新"><Button aria-label="刷新" aria-busy={loading} icon={<RefreshCw size={17} />} disabled={working} onClick={() => void load()} /></Tooltip>
     </div>
 
+    <ResourceFailure title="研判数据" error={readError} retained={!!workspace} refresh={load} />
     <div className="metric-band agent-metrics">
-      <div><span>待研判漏洞</span><strong>{workspace.summary.pending_findings}</strong></div>
-      <div><span>待人工审核</span><strong>{workspace.summary.pending_review}</strong></div>
-      <div><span>已确认建议</span><strong>{workspace.summary.approved}</strong></div>
-      <div><span>值守告警</span><strong className="metric-text">{workspace.summary.urgent_alerts}</strong></div>
+      <div><span>待研判漏洞</span><strong>{workspace?.summary.pending_findings ?? '—'}</strong></div>
+      <div><span>待人工审核</span><strong>{workspace?.summary.pending_review ?? '—'}</strong></div>
+      <div><span>已确认建议</span><strong>{workspace?.summary.approved ?? '—'}</strong></div>
+      <div><span>值守告警</span><strong className="metric-text">{workspace?.summary.urgent_alerts ?? '—'}</strong></div>
     </div>
 
-    <Spin spinning={loading}>
+    {workspace ? <>
       <div className="agent-provider-row">
         <div><Bot size={18} /><span><strong>推理引擎</strong></span></div>
         <Select aria-label="推理引擎" value={providerId} disabled={working} onChange={setProviderId} options={workspace.providers.map((item) => ({ value: item.id, label: item.name, disabled: item.status !== 'ready' }))} />
@@ -121,7 +122,7 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
         <div className="agent-queue">
           <div className="agent-section-title"><span><BellRing size={17} />研判队列</span><small>本页 {workspace.findings.length} / 共 {workspace.queue_total} 项</small></div>
           {workspace.findings.length ? workspace.findings.map((item) => (
-            <FindingItem key={item.id} item={item} selected={item.id === selection.findingId} disabled={working || loading} onSelect={() => selectFinding(item)} />
+            <FindingItem key={item.id} item={item} selected={item.id === selection.findingId} disabled={working} onSelect={() => selectFinding(item)} />
           )) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待研判漏洞" />}
           <nav aria-label="研判队列分页"><Pagination size="small" current={workspace.queue_page} total={workspace.queue_total} pageSize={50} showSizeChanger={false} disabled={working || loading} onChange={(page) => void load(page, workspace.history_page)} /></nav>
         </div>
@@ -141,7 +142,7 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
           </div>
         </div>
       </div>
-    </Spin>
+    </> : loading ? <Skeleton active paragraph={{ rows: 6 }} /> : null}
   </section>;
 }
 

@@ -9,6 +9,7 @@ RUN pnpm install --frozen-lockfile
 
 COPY frontend/index.html frontend/tsconfig.json frontend/tsconfig.app.json frontend/tsconfig.node.json frontend/vite.config.ts ./
 COPY frontend/src ./src
+COPY frontend/scripts/check-page-reads.mjs ./scripts/check-page-reads.mjs
 RUN pnpm build
 
 FROM nginx:1.27-alpine

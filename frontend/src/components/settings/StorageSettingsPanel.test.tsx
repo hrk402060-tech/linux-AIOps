@@ -10,6 +10,28 @@ beforeEach(() => {
   vi.clearAllMocks(); vi.mocked(getSettingsDataJobs).mockResolvedValue({ items: [] });
   vi.mocked(getCleanupPreview).mockResolvedValue({ retention_days: 30, cutoff_at: '2026-10-17T00:00:00Z', counts: [{ resource: 'monitoring_snapshots', label: '服务器监控历史', count: 8 }], total: 8 });
 });
+it('preserves the task and confirmation during a slow or failed refresh and retries only the read', async () => {
+  const job = {
+    id: 'task-1', kind: 'backup' as const, status: 'completed' as const, result: {},
+    created_at: '2026-11-17T01:00:00Z', started_at: null, finished_at: null, error_code: null,
+  };
+  let fail!: (error: Error) => void;
+  vi.mocked(getSettingsDataJobs).mockResolvedValueOnce({ items: [job] })
+    .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  const view = render(<StorageSettingsPanel tab="backup" />);
+  const field = screen.getByLabelText('输入 yes 确认备份操作');
+  fireEvent.change(field, { target: { value: 'ye' } });
+  await screen.findByText('已完成');
+  fireEvent.click(screen.getByLabelText('刷新数据任务'));
+  expect(view.container.querySelector('.ant-spin-blur')).toBeNull();
+  await act(async () => fail(new Error('任务读取超时')));
+  expect(await screen.findByText(/保留上次数据/)).toBeVisible();
+  expect(screen.getByText('已完成')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  await waitFor(() => expect(screen.queryByText('已完成')).not.toBeInTheDocument());
+  expect(field).toHaveValue('ye');
+  expect(createSettingsDataJob).not.toHaveBeenCalled();
+});
 it('previews only and enqueues cleanup only after explicit delete confirmation', async () => {
   render(<ConfigProvider theme={{ token: { motion: false } }}><StorageSettingsPanel tab="cleanup" /></ConfigProvider>);
   await waitFor(() => expect(getSettingsDataJobs).toHaveBeenCalledOnce());

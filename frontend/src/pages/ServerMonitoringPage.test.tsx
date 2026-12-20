@@ -28,11 +28,27 @@ beforeEach(() => {
 });
 
 describe('ServerMonitoringPage', () => {
+  it('keeps filters available during a cold read and retains metrics on a failed refresh', async () => {
+    let finish!: (value: Response) => void;
+    vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new TypeError('offline'));
+    const { container } = render(<ServerMonitoringPage />);
+    expect(container.querySelector('.ant-skeleton')).toBeInTheDocument();
+    expect(container.querySelector('.server-monitoring-kpis')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('搜索服务器名称或 IP'), { target: { value: 'git' } });
+    finish(Response.json(snapshot));
+    await screen.findByText('gitlab');
+    fireEvent.click(screen.getByRole('button', { name: '刷新服务器监控' }));
+    await screen.findByText(/已保留上次数据/);
+    expect(screen.getByText('gitlab')).toBeVisible();
+    expect(screen.queryByText('jenkins')).toBeNull();
+  });
+
   it('shows real server status and resource metrics', async () => {
     render(<ConfigProvider><ServerMonitoringPage /></ConfigProvider>);
 
     expect(await screen.findByRole('heading', { name: '服务器监控' })).toBeInTheDocument();
-    expect(screen.getByText('gitlab')).toBeInTheDocument();
+    expect(await screen.findByText('gitlab')).toBeInTheDocument();
     expect(screen.getByText('jenkins')).toBeInTheDocument();
     expect(screen.getAllByText('在线').length).toBeGreaterThan(0);
     expect(screen.getAllByText('离线').length).toBeGreaterThan(0);

@@ -113,6 +113,20 @@ def test_incident_filters_count_and_pagination_use_the_same_scope(
     assert scope["foreign"] not in client.get("/api/v1/incidents").text
 
 
+def test_title_search_precedes_pagination_and_keeps_asset_scope(
+    client: TestClient, scope: dict[str, str],
+) -> None:
+    match = _create(client, scope["allowed"], title="Payment CPU 95%_A")
+    _create(client, scope["allowed"], title="Payment CPU 95xxA")
+    _create(client, scope["hidden"], title="Hidden CPU 95%_A", headers=ADMIN)
+    path = "/api/v1/incidents"
+    response = client.get(path, params={"query": " cpu 95%_a ", "limit": 1})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert [item["id"] for item in response.json()["items"]] == [match["id"]]
+    assert client.get(path, params={"query": "a" * 161}).status_code == 422
+
+
 @pytest.mark.parametrize("operation", ["detail", "timeline", "create", "update"])
 def test_foreign_incident_access_is_denied_without_mutation(
     client: TestClient, database_session: Session, scope: dict[str, str], operation: str,

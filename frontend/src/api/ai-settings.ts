@@ -17,8 +17,9 @@ export interface TerminalAISettingsUpdate {
   clear_api_key: boolean;
 }
 const endpoint = '/api/v1/agent/settings/terminal';
-export async function getTerminalAISettings(): Promise<TerminalAISettings> {
-  return parseApiResponse<TerminalAISettings>(await apiFetch(endpoint), '运维 AI 配置加载失败');
+export async function getTerminalAISettings(signal?: AbortSignal): Promise<TerminalAISettings> {
+  const init = signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined;
+  return parseApiResponse<TerminalAISettings>(await apiFetch(endpoint, init), '运维 AI 配置加载失败');
 }
 export async function saveTerminalAISettings(payload: TerminalAISettingsUpdate): Promise<TerminalAISettings> {
   return parseApiResponse<TerminalAISettings>(await apiFetch(endpoint, {

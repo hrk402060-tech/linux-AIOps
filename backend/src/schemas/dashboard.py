@@ -83,9 +83,9 @@ class DashboardServiceContext(BaseModel):
 
 class DashboardTrendPoint(BaseModel):
     collected_at: datetime
-    cpu_percent: float
-    memory_percent: float
-    disk_percent: float
+    cpu_percent: float | None
+    memory_percent: float | None
+    disk_percent: float | None
 
 
 class DashboardActiveAlert(BaseModel):

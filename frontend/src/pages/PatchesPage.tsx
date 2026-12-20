@@ -1,31 +1,37 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Alert, Button, Empty, Input, Modal, Space, Table, Tag, message } from 'antd';
+import { Alert, Button, Empty, Input, Modal, Skeleton, Space, Table, Tag, message } from 'antd';
 import { Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import { approvePatchAdvice, executePatchAdvice, getPatchAdvice, type PatchAdvice } from '../api/patches';
 import { vulnerabilitySeverityColors, vulnerabilitySeverityLabels, type VulnerabilitySeverity } from '../types/vulnerability';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { usePageState, useResource } from '../hooks/useResource';
 
 const approvalPhrase = '确认补丁建议';
 const executionPhrase = '确认更新软件包';
 const defaultReason = '已完成变更，等待重新扫描验证';
 type PatchAction = 'approve' | 'execute';
+type AdviceRow = Pick<PatchAdvice, 'id' | 'asset_id' | 'asset_name' | 'cve_id' | 'package_name' | 'current_version'
+  | 'target_version' | 'status' | 'target_version_relation' | 'target_version_issue' | 'severity' | 'source_name'
+  | 'rollback_plan' | 'history_count' | 'execution_enabled' | 'execution_issue'>;
+type SelectedAdvice = { item: AdviceRow; action: PatchAction; phrase: string };
 const patchStatusLabels: Record<PatchAdvice['status'], string> = {
   pending_approval: '待人工确认', pending_verification: '待复扫验证',
   fixed: '已修复', ignored: '已忽略', risk_accepted: '风险接受',
   invalid_target: '目标版本异常', manual_confirmation: '需人工核对',
 };
 
-function canApproveAdvice(item: PatchAdvice): boolean {
+function canApproveAdvice(item: AdviceRow): boolean {
   return item.status === 'pending_approval' && item.target_version_relation === 'higher_than_current'
     && !item.target_version_issue;
 }
 
-function displayedStatus(item: PatchAdvice): PatchAdvice['status'] {
+function displayedStatus(item: AdviceRow): PatchAdvice['status'] {
   if (item.status !== 'pending_approval' || canApproveAdvice(item)) return item.status;
   return ['lower_than_current', 'equal_to_current'].includes(item.target_version_relation ?? '')
     ? 'invalid_target' : 'manual_confirmation';
 }
 
-function versionIssue(item: PatchAdvice): string | null {
+function versionIssue(item: AdviceRow): string | null {
   if (item.target_version_issue) return item.target_version_issue;
   if (!['pending_approval', 'manual_confirmation', 'invalid_target'].includes(item.status)) return null;
   if (item.target_version_relation === 'lower_than_current') return '目标版本低于当前版本，禁止确认降级建议';
@@ -34,10 +40,36 @@ function versionIssue(item: PatchAdvice): string | null {
   return item.target_version_relation === 'higher_than_current' ? null : '版本比较证据不足，请人工核对厂商公告';
 }
 
+function visibleAdvice(item: PatchAdvice): AdviceRow {
+  const { id, asset_id, asset_name, cve_id, package_name, current_version, target_version, status,
+    target_version_relation, target_version_issue, severity, source_name, rollback_plan, history_count,
+    execution_enabled, execution_issue } = item;
+  return { id, asset_id, asset_name, cve_id, package_name, current_version, target_version, status,
+    target_version_relation, target_version_issue, severity, source_name, rollback_plan, history_count,
+    execution_enabled, execution_issue };
+}
+
+function usePatchList() {
+  // Approval material belongs to the active view and must not follow the list into the cache.
+  const approvals = useRef(new Map<string, string>());
+  const resource = useResource(['patches'], async signal => {
+    const rows = await getPatchAdvice(signal);
+    signal.throwIfAborted();
+    approvals.current = new Map(rows.map(row => [row.id, row.approval_phrase]));
+    return rows.map(visibleAdvice);
+  }, { staleMs: 0, maxAgeMs: 60_000, pollMs: 30_000, cancelOnUnmount: true });
+  useEffect(() => {
+    if (resource.error) approvals.current.clear();
+    // A remount can share an outstanding list request, but never its old view's action material.
+    else if (resource.data?.length && !resource.refreshing && !approvals.current.size) void resource.refresh();
+  }, [resource.data, resource.error, resource.refreshing, resource.refresh]);
+  return { ...resource, approvals: approvals.current };
+}
+
 export function PatchesPage() {
-  const [items, setItems] = useState<PatchAdvice[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [selection, setSelection] = useState<{ item: PatchAdvice; action: PatchAction } | null>(null);
+  const { data: items, loading, refreshing, error, refresh, approvals } = usePatchList();
+  const [page, setPage] = usePageState('patches:page', 1);
+  const [selection, setSelection] = useState<SelectedAdvice | null>(null);
   const [reason, setReason] = useState(defaultReason);
   const [confirmation, setConfirmation] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -51,37 +83,50 @@ export function PatchesPage() {
     : reasonLength > 1000 ? `${reasonLabel}不能超过 1000 个字符。` : '';
   const confirmationError = confirmation.length > 0 && confirmation.trim() !== phrase
     ? `确认文本不匹配，请输入“${phrase}”。` : '';
-  const valid = Boolean(target && (executing ? target.execution_enabled :
-    canApproveAdvice(target) && target.approval_phrase === `APPROVE ${target.id}`)
+  const current = target && items?.find(item => item.id === target.id);
+  const changed = !!target && (current !== target || approvals.get(target.id) !== selection?.phrase);
+  const valid = Boolean(target && !error && !changed && (executing ? target.execution_enabled :
+    canApproveAdvice(target) && selection?.phrase === `APPROVE ${target.id}`)
     && reasonLength >= 2 && reasonLength <= 1000 && confirmation.trim() === phrase);
   const [messages, holder] = message.useMessage();
-  const load = async () => { setLoading(true); try { setItems(await getPatchAdvice()); } catch (error) { messages.error(error instanceof Error ? error.message : '加载失败'); } finally { setLoading(false); } };
-  useEffect(() => { void load(); }, []);
-  const openAction = (item: PatchAdvice, action: PatchAction) => {
-    if (pending.current || !(action === 'execute' ? item.execution_enabled : canApproveAdvice(item))) return;
-    setSelection({ item, action }); setReason(action === 'execute' ? '' : defaultReason); setConfirmation('');
+  useEffect(() => {
+    if (error && !items) { setSelection(null); setConfirmation(''); }
+  }, [error, items]);
+  const openAction = (item: AdviceRow, action: PatchAction) => {
+    if (error || !approvals.has(item.id) || pending.current || !(action === 'execute' ? item.execution_enabled : canApproveAdvice(item))) return;
+    setSelection({ item, action, phrase: approvals.get(item.id) ?? '' });
+    setReason(action === 'execute' ? '' : defaultReason); setConfirmation('');
   };
   const submit = async () => {
-    if (!target || !valid || pending.current) return;
+    if (!selection || !target || !valid || pending.current) return;
     pending.current = true; setSubmitting(true);
     try {
       if (executing) {
         await executePatchAdvice(target.id, reason.trim(), confirmation.trim());
         messages.success('软件包已更新，等待重新扫描验证');
       } else {
-        await approvePatchAdvice(target.id, reason.trim(), target.approval_phrase);
+        await approvePatchAdvice(target.id, reason.trim(), selection.phrase);
         messages.success('已人工确认，等待重新扫描验证');
       }
-      setSelection(null); await load();
+      setSelection(null);
     } catch (error) {
       messages.error(error instanceof Error ? error.message : executing ? '补丁更新失败' : '审批失败');
-      if (executing) { setSelection(null); await load(); }
+      if (executing) { setSelection(null); void refresh(); }
     } finally { pending.current = false; setSubmitting(false); }
   };
   return <section className="scan-tasks-page">{holder}
-    <div className="page-heading"><div><h1>补丁与变更中心</h1></div><Button aria-label="刷新补丁建议" icon={<RefreshCw size={17} />} onClick={() => void load()} /></div>
-    <div className="metric-band"><div><span>待人工确认</span><strong>{items.filter(canApproveAdvice).length}</strong></div><div><span>待确认高危</span><strong>{items.filter((item) => canApproveAdvice(item) && ['critical', 'high'].includes(item.severity)).length}</strong></div><div><span>支持自动更新</span><strong>{loading && !items.length ? '—' : items.filter((item) => item.execution_enabled).length}</strong></div><div><span>验证方式</span><strong>重新扫描</strong></div></div>
-    <div className="table-frame"><Table rowKey="id" loading={loading} dataSource={items} scroll={{ x: 1480 }} locale={{ emptyText: <Empty description="暂无补丁建议" /> }} columns={[
+    <div className="page-heading"><div><h1>补丁与变更中心</h1></div><Button aria-label="刷新补丁建议" icon={<RefreshCw size={17} />}
+      loading={loading || refreshing} onClick={() => void refresh()} /></div>
+    <div className="metric-band">
+      <div><span>待人工确认</span><strong>{items?.filter(canApproveAdvice).length ?? '—'}</strong></div>
+      <div><span>待确认高危</span><strong>{items?.filter(item => canApproveAdvice(item) && ['critical', 'high'].includes(item.severity)).length ?? '—'}</strong></div>
+      <div><span>支持自动更新</span><strong>{items?.filter(item => item.execution_enabled).length ?? '—'}</strong></div>
+      <div><span>验证方式</span><strong>重新扫描</strong></div>
+    </div>
+    <ResourceFailure title="补丁建议" error={error} retained={!!items} refresh={refresh} />
+    <div className="table-frame"><Table<AdviceRow> rowKey="id" dataSource={items} scroll={{ x: 1480 }}
+      pagination={{ current: page, onChange: setPage, pageSize: 10, showSizeChanger: false }}
+      locale={{ emptyText: loading ? <Skeleton active /> : items ? <Empty description="暂无补丁建议" /> : null }} columns={[
       { title: '资产 / CVE', render: (_, item) => <div className="asset-identity"><span><ShieldCheck size={17} /></span><div><strong>{item.asset_name}</strong><small>{item.asset_id} · {item.cve_id}</small></div></div> },
       { title: '软件包', dataIndex: 'package_name' },
       { title: '当前版本', dataIndex: 'current_version' },
@@ -92,8 +137,8 @@ export function PatchesPage() {
       { title: '历史扫描', dataIndex: 'history_count', render: (value: number) => `${value} 次` },
       { title: '状态', render: (_, item) => <Tag color={displayedStatus(item) === 'invalid_target' ? 'red' : item.status === 'pending_verification' ? 'blue' : item.status === 'fixed' ? 'green' : 'gold'}>{patchStatusLabels[displayedStatus(item)]}</Tag> },
       { title: '操作', width: 216, render: (_, item) => <Space wrap size={6}>
-        {item.execution_enabled ? <Button size="small" type="primary" icon={<Download size={14} />} disabled={submitting} onClick={() => openAction(item, 'execute')}>自动更新</Button> : null}
-        <Button size="small" disabled={!canApproveAdvice(item) || submitting} onClick={() => openAction(item, 'approve')}>确认建议</Button>
+        {item.execution_enabled ? <Button size="small" type="primary" icon={<Download size={14} />} disabled={submitting || !!error || !approvals.has(item.id)} onClick={() => openAction(item, 'execute')}>自动更新</Button> : null}
+        <Button size="small" disabled={!canApproveAdvice(item) || submitting || !!error || !approvals.has(item.id)} onClick={() => openAction(item, 'approve')}>确认建议</Button>
         {!item.execution_enabled && item.execution_issue ? <small>{item.execution_issue}</small> : null}
       </Space> },
     ]} /></div>
@@ -118,7 +163,7 @@ export function PatchesPage() {
           onChange={(event) => setReason(event.target.value)} rows={2} style={{ marginTop: 12 }} />
         <p id={fieldId + '-reason-hint'}>{reasonLabel}需 2 至 1000 个字符，首尾空格不计入。</p>
         {reasonError ? <p id={fieldId + '-reason-error'} role="alert">{reasonError}</p> : null}
-        {!executing && target.approval_phrase !== `APPROVE ${target.id}` ? <p role="alert">确认信息无效，请关闭后刷新补丁建议。</p> : null}
+        {changed || (!executing && selection?.phrase !== `APPROVE ${target.id}`) ? <p role="alert">确认信息无效，请关闭后刷新补丁建议。</p> : null}
       </> : null}
     </Modal>
   </section>;

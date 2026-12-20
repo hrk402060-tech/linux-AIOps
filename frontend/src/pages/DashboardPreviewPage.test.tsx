@@ -47,6 +47,20 @@ beforeEach(() => {
 });
 
 describe('DashboardPreviewPage', () => {
+  it('preserves real zeros and breaks the trend at missing measurements', async () => {
+    const sample = snapshot.resource_trends[0];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...snapshot, resource_trends: [
+      sample, { ...sample, cpu_percent: null }, { ...sample, cpu_percent: 0, memory_percent: null },
+    ] })));
+    const { container } = render(<DashboardPreviewPage onNavigate={vi.fn()} />);
+    const chart = await screen.findByRole('img', { name: 'CPU 内存 磁盘资源趋势图' });
+    expect(chart.querySelectorAll('circle')).toHaveLength(7);
+    expect(chart.querySelectorAll('polyline')).toHaveLength(2);
+    expect(chart.querySelector('title:last-of-type')?.textContent).not.toContain('null%');
+    expect(container.querySelector('.preview-chart-legend')).toHaveTextContent('CPU 0.0%内存 —');
+    expect(chart.textContent).toContain('内存 —');
+  });
+
   it('separates resource alerts and recent work, with no links around permissions', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
       ...snapshot,

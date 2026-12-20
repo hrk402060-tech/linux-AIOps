@@ -79,6 +79,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('KubernetesOverviewPage', () => {
+  it('restores the submitted read-only filter when reopening the overview', async () => {
+    const first = show();
+    const search = screen.getByRole('searchbox', { name: '搜索总览集群' });
+    fireEvent.change(search, { target: { value: '生产' } });
+    fireEvent.keyDown(search, { key: 'Enter', code: 'Enter' });
+    await waitFor(() => expect(getKubernetesClusters).toHaveBeenLastCalledWith(expect.objectContaining({ search: '生产' })));
+    first.unmount();
+    show();
+    expect(screen.getByRole('searchbox', { name: '搜索总览集群' })).toHaveValue('生产');
+    expect(getKubernetesClusters).toHaveBeenLastCalledWith(expect.objectContaining({ search: '生产' }));
+  });
   it.each(['operator', 'auditor'] as const)('does not query cluster data for %s', (role) => {
     show(role);
     expect(screen.getByText('当前阶段仅管理员可查看 Kubernetes 集群总览。')).toBeInTheDocument();

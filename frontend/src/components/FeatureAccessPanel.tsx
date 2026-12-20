@@ -1,10 +1,12 @@
-import { Alert, Button, Popconfirm, Space, Spin, Table, Tabs, Tag, Tooltip } from 'antd';
+import { Alert, Button, Popconfirm, Skeleton, Space, Table, Tabs, Tag, Tooltip } from 'antd';
 import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { AuthUser } from '../api/auth';
 import { getAccessPolicy, saveAccessPolicy, type AccessPolicy, type CustomRole, type UserAssignment, type UserGroup } from '../api/accessPolicy';
 import { ApiError } from '../api/client';
 import { FeatureAccessEditor, type AccessEdit } from './FeatureAccessEditor';
+import { useSettingsDraft } from './settings/useSettingsDraft';
+import { ResourceFailure } from './ResourceFailure';
 import './FeatureAccessPanel.css';
 
 function newId(): string {
@@ -37,34 +39,42 @@ function effectiveFeatureCount(policy: AccessPolicy, assignment: UserAssignment)
 }
 
 export function FeatureAccessPanel({ users }: { users: AuthUser[] }) {
-  const [policy, setPolicy] = useState<AccessPolicy>();
-  const [edit, setEdit] = useState<AccessEdit>();
-  const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(true);
+  const query = useSettingsDraft(['access-policy'], getAccessPolicy);
+  const [draft, setDraft] = useState<AccessPolicy>();
+  const [edit, setEditor] = useState<AccessEdit>();
+  const policy = query.denied ? undefined : draft ?? query.source;
+  const dirty = Boolean(draft);
+  const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState('');
   const request = useRef(0);
+  const setEdit = (next?: AccessEdit) => {
+    request.current++;
+    if (next) query.edit();
+    setEditor(next);
+  };
   const load = async () => {
     const version = ++request.current;
-    setBusy(true);
     setError('');
-    try {
-      const next = await getAccessPolicy();
-      if (request.current === version) { setPolicy(next); setDirty(false); setConflict(false); }
-    } catch (cause) {
-      if (request.current === version) setError(cause instanceof Error ? cause.message : '功能授权读取失败');
-    } finally { if (request.current === version) setBusy(false); }
+    if (await query.refreshConfirmed() && request.current === version) {
+      setDraft(undefined);
+      query.discard();
+      setConflict(false);
+    }
   };
-  useEffect(() => { void load(); return () => { request.current += 1; }; }, []);
+  useEffect(() => {
+    if (query.denied) { setDraft(undefined); setEditor(undefined); setBusy(false); }
+    return () => { request.current++; };
+  }, [query.denied]);
   const save = async () => {
-    if (!policy || !dirty || busy || conflict) return;
+    if (!policy || !dirty || busy || conflict || !query.data || query.error) return;
     const version = ++request.current;
     setBusy(true);
     setError('');
     try {
       const { revision, roles, groups, users: assignments } = policy;
       const next = await saveAccessPolicy(revision, { roles, groups, users: assignments });
-      if (request.current === version) { setPolicy(next); setDirty(false); }
+      if (request.current === version) { query.saved(next); setDraft(undefined); }
     } catch (cause) {
       if (request.current !== version) return;
       if (cause instanceof ApiError && cause.status === 409) {
@@ -74,13 +84,14 @@ export function FeatureAccessPanel({ users }: { users: AuthUser[] }) {
     } finally { if (request.current === version) setBusy(false); }
   };
 
-  const reload = <Button title="重新加载授权策略" aria-label="重新加载授权策略" disabled={busy} icon={<RefreshCw size={16} />}
+  const reload = <Button title="重新加载授权策略" aria-label="重新加载授权策略" disabled={busy} loading={query.loading || query.refreshing} icon={<RefreshCw size={16} />}
     onClick={dirty ? undefined : () => void load()} />;
   const actions = (item: CustomRole | UserGroup, kind: 'role' | 'group') => <Space>
     <Tooltip title="编辑"><Button type="text" aria-label={`编辑 ${item.name}`} icon={<Pencil size={16} />}
       onClick={() => setEdit('permissions' in item ? { kind: 'role', value: item } : { kind: 'group', value: item })} /></Tooltip>
     <Popconfirm title={`删除「${item.name}」及其授权引用？`} okText="确定" cancelText="取消" onConfirm={() => {
-      setPolicy((current) => current && removeFromDraft(current, kind, item.id)); setDirty(true);
+      request.current++;
+      if (policy) setDraft(removeFromDraft(policy, kind, item.id));
     }}><Button danger type="text" aria-label={`删除 ${item.name}`} icon={<Trash2 size={16} />} /></Popconfirm>
   </Space>;
   return <section className="feature-access-panel" aria-label="功能权限">
@@ -88,10 +99,11 @@ export function FeatureAccessPanel({ users }: { users: AuthUser[] }) {
       {dirty ? <Tag color="orange">未保存</Tag> : null}
       {dirty ? <Popconfirm title="放弃当前草稿并重新加载？" okText="放弃草稿" cancelText="保留草稿"
         onConfirm={() => void load()}>{reload}</Popconfirm> : reload}
-      <Button type="primary" loading={busy && Boolean(policy)} disabled={!dirty || conflict} onClick={() => void save()}>保存授权策略</Button>
+      <Button type="primary" loading={busy} disabled={!dirty || conflict || !query.data || !!query.error} onClick={() => void save()}>保存授权策略</Button>
     </Space></div>
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <Spin spinning={busy}>
+    <ResourceFailure title="功能授权" error={query.error} retained={!!policy} refresh={query.refresh} />
+    {!policy && query.loading && <Skeleton active />}
       {policy ? <fieldset className="feature-access-tabs" disabled={busy}><Tabs items={[
         { key: 'roles', label: '自定义角色', children: <>
           <Button icon={<Plus size={16} />} onClick={() => setEdit({ kind: 'role', value: { id: newId(), name: '', permissions: [] } })}>新建角色</Button>
@@ -121,8 +133,7 @@ export function FeatureAccessPanel({ users }: { users: AuthUser[] }) {
                   ?? { user_id: user.id, permissions: [], role_ids: [], group_ids: [] } })} /></Tooltip> },
           ]} /> },
       ]} /></fieldset> : null}
-    </Spin>
-    {policy && edit ? <FeatureAccessEditor policy={policy} edit={edit} onCancel={() => setEdit(undefined)}
-      onApply={(change) => { setPolicy(updateDraft(policy, change)); setDirty(true); setEdit(undefined); }} /> : null}
+    {policy && edit ? <FeatureAccessEditor policy={policy} edit={edit} onCancel={() => { setEdit(); query.discard(); }}
+      onApply={(change) => { setDraft(updateDraft(policy, change)); setEdit(); query.discard(); }} /> : null}
   </section>;
 }

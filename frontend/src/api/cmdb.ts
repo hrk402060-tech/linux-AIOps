@@ -38,10 +38,11 @@ function request<T>(url: string, options?: RequestInit, fallback = '业务服务
   }).then((response) => parseApiResponse<T>(response, fallback));
 }
 
-export function getCmdbTree(lifecycle: CmdbLifecycleStatus | 'all' = 'active', query = ''): Promise<CmdbTreeResponse> {
+export function getCmdbTree(lifecycle: CmdbLifecycleStatus | 'all' = 'active', query = '', signal?: AbortSignal): Promise<CmdbTreeResponse> {
   const params = new URLSearchParams({ lifecycle });
   if (query.trim()) params.set('query', query.trim());
-  return request(`${endpoint}/tree?${params.toString()}`, undefined, '服务目录加载失败');
+  return request(`${endpoint}/tree?${params.toString()}`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined, '服务目录加载失败');
 }
 
 export function getCmdbDiscoveryPreview(): Promise<CmdbDiscoveryResponse> {

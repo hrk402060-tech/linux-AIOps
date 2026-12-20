@@ -12,9 +12,11 @@ from src.models.asset import Asset, AssetEnvironment, AssetLifecycleStatus, Asse
 from src.models.monitoring import (
     MonitoringAlertState, MonitoringEvent, MonitoringPolicy, MonitoringSnapshot,
 )
-from src.schemas.monitoring import MonitoringPolicyUpdate
+from src.schemas.monitoring import MonitoringPolicyResponse, MonitoringPolicyUpdate
 from src.services import monitor_collector
 from src.services import monitoring_alert_bridge
+from src.services.dashboard_queries import get_latest_snapshots
+from src.services.monitoring_fleet import read_policies
 from src.services.platform_settings import connection_policy
 from src.services.crypto import CredentialCryptoError, CredentialVault
 from src.services.scan_engine import ScanCollectionError
@@ -114,7 +116,7 @@ def collect_asset(
     return snapshot
 
 
-def _in_maintenance(policy: MonitoringPolicy, now: datetime) -> bool:
+def _in_maintenance(policy: MonitoringPolicy | MonitoringPolicyResponse, now: datetime) -> bool:
     start, end = _aware(policy.maintenance_start), _aware(policy.maintenance_end)
     return bool(start and end and start <= now <= end)
 
@@ -229,25 +231,34 @@ def list_events(
 def get_overview(
     session: Session, visible_asset_ids: set[str] | None = None
 ) -> dict[str, object]:
-    statement = select(Asset).where(
+    statement = select(Asset.id, Asset.name, Asset.host).where(
         Asset.lifecycle_status != AssetLifecycleStatus.ARCHIVED
     )
     if visible_asset_ids is not None:
         statement = statement.where(Asset.id.in_(visible_asset_ids))
-    assets = list(session.scalars(statement.order_by(Asset.name)))
+    assets = session.execute(statement.order_by(Asset.name, Asset.id)).all()
+    asset_ids = [asset.id for asset in assets]
+    policies = read_policies(session, asset_ids)
+    snapshots = get_latest_snapshots(session, asset_ids, include_details=True)
+    alert_counts = dict(session.execute(
+        select(MonitoringAlertState.asset_id, func.count(MonitoringAlertState.id))
+        .where(
+            MonitoringAlertState.asset_id.in_(asset_ids),
+            MonitoringAlertState.status == "triggered",
+        ).group_by(MonitoringAlertState.asset_id)
+    ).all()) if asset_ids else {}
     rows: list[dict[str, object]] = []
-    maintenance = abnormal = 0
+    maintenance = abnormal = online = offline = 0
     now = _now()
     for asset in assets:
-        policy = ensure_policy(session, asset.id)
-        latest = session.scalar(select(MonitoringSnapshot).where(MonitoringSnapshot.asset_id == asset.id).order_by(MonitoringSnapshot.collected_at.desc()).limit(1))
-        alerts = session.scalar(select(func.count()).select_from(MonitoringAlertState).where(MonitoringAlertState.asset_id == asset.id, MonitoringAlertState.status == "triggered")) or 0
+        policy = policies[asset.id]
+        latest = snapshots.get(asset.id)
+        alerts = alert_counts.get(asset.id, 0)
         abnormal += int(alerts > 0)
         maintenance += int(_in_maintenance(policy, now))
+        online += int(latest is not None and latest.status == "online")
+        offline += int(latest is not None and latest.status == "offline")
         rows.append({"asset_id": asset.id, "asset_name": asset.name, "host": asset.host, "latest_snapshot": latest, "active_alerts": alerts, "policy": policy})
-    session.commit()
-    online = sum(1 for row in rows if row["latest_snapshot"] is not None and row["latest_snapshot"].status == "online")
-    offline = sum(1 for row in rows if row["latest_snapshot"] is not None and row["latest_snapshot"].status == "offline")
     rows.sort(key=lambda row: (int(row["active_alerts"]), row["asset_name"]), reverse=True)
     return {"summary": {"total": len(rows), "online": online, "offline": offline, "abnormal": abnormal, "maintenance": maintenance}, "assets": rows}
 

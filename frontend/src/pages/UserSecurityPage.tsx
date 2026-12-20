@@ -1,31 +1,35 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Form, Input, Modal, QRCode, Space, Spin, Tag, message } from 'antd';
+import { useId, useRef, useState } from 'react';
+import { Alert, Button, Card, Descriptions, Form, Input, Modal, QRCode, Space, Tag, message } from 'antd';
 import { KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
   confirmOwnMfa, getOwnMfa, resetOwnMfa, setupOwnMfa,
   type MfaSelfStatus, type MfaSetup,
 } from '../api/auth';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { useResource } from '../hooks/useResource';
+import { resourceGeneration, updateResource } from '../hooks/resourceStore';
 
 export function UserSecurityPage({ onLogout, embedded = false }: { onLogout: () => void; embedded?: boolean }) {
-  const [status, setStatus] = useState<MfaSelfStatus | null>(null);
+  const key = ['personal-security', useId()];
+  const [scope] = useState(resourceGeneration);
+  const resource = useResource(key, getOwnMfa, { volatile: true });
+  const denied = scope !== resourceGeneration() || (resource.error && 'status' in resource.error
+    && (resource.error.status === 401 || resource.error.status === 403));
+  if (denied) return <ResourceFailure title="个人安全设置" error={resource.error} retained={false} refresh={resource.refresh} />;
+  return <PersonalSecurityView embedded={embedded} onLogout={onLogout} resource={resource} statusKey={key} />;
+}
+
+function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
+  embedded: boolean; onLogout: () => void; resource: ReturnType<typeof useResource<MfaSelfStatus>>; statusKey: string[];
+}) {
   const [setup, setSetup] = useState<MfaSetup | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [loadError, setLoadError] = useState('');
+  const busy = saving || setup !== null || recoveryCodes !== null;
+  const { data: status, refresh, error, loading, refreshing } = resource;
   const savingRef = useRef(false);
   const [messages, holder] = message.useMessage();
-
-  const load = async () => {
-    if (savingRef.current) return;
-    setLoading(true);
-    setStatus(null);
-    setLoadError('');
-    try { setStatus(await getOwnMfa()); }
-    catch (error) { setLoadError(error instanceof Error ? error.message : '个人安全设置加载失败'); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { void load(); }, []);
+  const [modal, modalHolder] = Modal.useModal();
 
   const beginSetup = async () => {
     if (!status || loading || savingRef.current) return;
@@ -43,13 +47,13 @@ export function UserSecurityPage({ onLogout, embedded = false }: { onLogout: () 
       const result = await confirmOwnMfa(code);
       setRecoveryCodes(result.recovery_codes);
       setSetup(null);
-      setStatus((current) => current ? { ...current, enabled: true } : current);
+      updateResource<MfaSelfStatus>(statusKey, (current) => ({ ...current, enabled: true }));
     } catch (error) { messages.error(error instanceof Error ? error.message : 'MFA 验证失败'); }
     finally { savingRef.current = false; setSaving(false); }
   };
   const reset = () => {
     if (!status?.can_disable || loading || savingRef.current) return;
-    Modal.confirm({
+    modal.confirm({
       title: '关闭个人 MFA？',
       content: '关闭后当前会话会失效，需要重新登录；强制策略下无法关闭。',
       okText: '确认关闭', cancelText: '取消',
@@ -64,26 +68,24 @@ export function UserSecurityPage({ onLogout, embedded = false }: { onLogout: () 
     });
   };
 
-  const refresh = <Button aria-label="刷新个人安全设置" icon={<RefreshCw size={17} />} loading={loading}
-    disabled={saving || setup !== null || recoveryCodes !== null} onClick={() => void load()} />;
+  const refreshButton = <Button aria-label="刷新个人安全设置" icon={<RefreshCw size={17} />} loading={loading || refreshing}
+    disabled={busy} onClick={() => void refresh()} />;
   const statusTag = status ? status.enabled ? <Tag color="green">已启用</Tag> : <Tag>未启用</Tag>
     : <Tag>{loading ? '加载中' : '状态未知'}</Tag>;
 
-  return <section className={embedded ? 'user-security-settings' : 'system-page'} aria-label="个人 MFA">{holder}
+  return <section className={embedded ? 'user-security-settings' : 'system-page'} aria-label="个人 MFA">{holder}{modalHolder}
     {!embedded ? <div className="page-heading">
       <div><h1>个人安全</h1></div>
-      {refresh}
+      {refreshButton}
     </div> : null}
-    {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
-    <Spin spinning={loading}>
-      <Card title={<><ShieldCheck size={17} /> MFA 多因素认证</>} extra={<Space size={8}>{statusTag}{embedded ? refresh : null}</Space>}>
+    <ResourceFailure title="个人安全设置" error={error} retained={!!status} refresh={refresh} />
+      <Card title={<><ShieldCheck size={17} /> MFA 多因素认证</>} extra={<Space size={8}>{statusTag}{embedded ? refreshButton : null}</Space>}>
         {status?.required ? <Alert type="warning" showIcon message="当前策略要求保持 MFA 绑定" description="如需重置，请联系管理员调整策略或执行管理员重置。" /> : null}
         <div style={{ marginTop: 16 }}>
-          {status ? !status.enabled ? <Button type="primary" icon={<KeyRound size={16} />} loading={saving} onClick={() => void beginSetup()}>启用 MFA</Button>
-            : status.can_disable ? <Button danger loading={saving} onClick={reset}>关闭 MFA</Button> : <Tag color="orange">由管理员策略强制</Tag> : null}
+          {status ? !status.enabled ? <Button type="primary" icon={<KeyRound size={16} />} disabled={refreshing || !!error} loading={saving} onClick={() => void beginSetup()}>启用 MFA</Button>
+            : status.can_disable ? <Button danger disabled={refreshing || !!error} loading={saving} onClick={reset}>关闭 MFA</Button> : <Tag color="orange">由管理员策略强制</Tag> : null}
         </div>
       </Card>
-    </Spin>
     <Modal title="扫码绑定 MFA" open={setup !== null} footer={null} onCancel={() => { if (!savingRef.current) setSetup(null); }}
       closable={!saving} maskClosable={!saving} keyboard={!saving} destroyOnHidden>
       {setup ? <>

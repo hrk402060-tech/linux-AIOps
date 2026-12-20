@@ -1,34 +1,26 @@
 import { platformDateTimeOptions } from '../utils/platformPreferences';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Alert, Button, Empty, Spin, Tag, Tooltip, message } from 'antd';
+import { memo, type ReactNode } from 'react';
+import { Button, Empty, Skeleton, Tag, Tooltip } from 'antd';
 import {
   Activity, AlertTriangle, ArrowUpRight, Bell, Boxes, ListChecks, Network, RefreshCw, ScanSearch, Server, ShieldAlert,
 } from 'lucide-react';
 
-import { getDashboard } from '../api/dashboard';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { useDashboardSnapshot } from '../hooks/useDashboardSnapshot';
 import type { PageKey } from '../App';
 import type { DashboardAttentionItem, DashboardServiceHealthItem, DashboardSnapshot } from '../types/dashboard';
 import './overview.css';
 
-const emptySnapshot: DashboardSnapshot = {
-  assets: { total: 0, online: 0, offline: 0, unknown: 0, disabled: 0 },
-  vulnerabilities: { total: 0, critical: 0, high: 0, medium: 0, low: 0, confirmed: 0, manual_confirmation: 0, pending: 0 },
-  scans: { total: 0, queued: 0, running: 0, completed: 0, failed: 0, success_rate: 0 },
-  knowledge: {
-    active_version: null, active_advisory_count: 0, last_sync_status: null, last_sync_at: null,
-    freshness: '未同步', stale: true, source_count: 0, healthy_source_count: 0,
-    stale_source_count: 0, failed_source_count: 0, never_synced_source_count: 0,
-  },
-  recent_scans: [], affected_assets: [], resource_alerts: { cpu: 0, memory: 0, disk: 0 },
-  monitoring_assets: [], resource_trends: [], active_alerts: [], catalog: {
-    businesses: 0, applications: 0, services: 0, apis: 0, linked_assets: 0, unlinked_assets: 0,
-  }, service_health: { summary: { total: 0, healthy: 0, degraded: 0, unavailable: 0, unobserved: 0 }, services: [] },
-  operations: {
-    active_alerts: 0, severe_alerts: 0, active_incidents: 0, severe_incidents: 0, running_tasks: 0,
-    failed_tasks: 0, enabled_schedules: 0, active_probes: 0, failing_probes: 0, unobserved_probes: 0,
-    pending_verification: 0,
-  }, attention_items: [], monitoring_mode: 'ssh_agentless_near_realtime',
-};
+function DashboardSkeleton() {
+  return <div aria-label="正在读取总览数据" role="status">
+    <div className="preview-kpi-grid">
+      {[1, 2, 3, 4].map(key => <div key={key} className="preview-panel"><Skeleton active paragraph={{ rows: 1 }} /></div>)}
+    </div>
+    <div className="preview-main-grid">
+      {[1, 2, 3].map(key => <div key={key} className="preview-panel"><Skeleton active paragraph={{ rows: 5 }} /></div>)}
+    </div>
+  </div>;
+}
 
 const severityMap: Record<string, { label: string; color: string }> = {
   critical: { label: '严重', color: '#be3444' }, high: { label: '高危', color: '#db712f' },
@@ -40,48 +32,53 @@ const statusLabels: Record<string, string> = {
   healthy: '正常', success: '成功',
 };
 
-export function DashboardPreviewPage({ onNavigate, canNavigate = () => true }: {
+type Navigation = {
   onNavigate: (page: PageKey) => void;
-  canNavigate?: (page: PageKey, action?: 'read' | 'write') => boolean;
+  canNavigate: (page: PageKey, action?: 'read' | 'write') => boolean;
+};
+const unrestricted = () => true;
+
+export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted }: {
+  onNavigate: Navigation['onNavigate'];
+  canNavigate?: Navigation['canNavigate'];
   onViewFindings?: (assetId: string) => void;
   onOpenTerminal?: (assetId: string) => void;
   preview?: boolean;
 }) {
-  const [snapshot, setSnapshot] = useState(emptySnapshot);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [api, holder] = message.useMessage();
-  const requestId = useRef(0);
-  const load = useCallback(async () => {
-    const current = ++requestId.current;
-    setLoading(true); setLoadError('');
-    try {
-      const next = await getDashboard();
-      if (current === requestId.current) setSnapshot(next);
-    } catch (error) {
-      if (current !== requestId.current) return;
-      const text = error instanceof Error ? error.message : '总览数据加载失败';
-      setLoadError(text); api.error(text);
-    } finally {
-      if (current === requestId.current) setLoading(false);
-    }
-  }, [api]);
-  useEffect(() => {
-    void load();
-    const expire = () => {
-      requestId.current += 1; setSnapshot(emptySnapshot);
-      setLoadError('会话已失效，请重新登录'); setLoading(false);
-    };
-    window.addEventListener('sentinel:session-expired', expire);
-    return () => { requestId.current += 1; window.removeEventListener('sentinel:session-expired', expire); };
-  }, [load]);
+  const { data, loading, refreshing, error, refresh } = useDashboardSnapshot();
+  return <section className="dashboard-preview-page">
+    <div className="preview-heading">
+      <div className="overview-title"><h1>综合总览</h1>
+        {data && !error && <HealthBadge snapshot={data} />}
+      </div>
+      <div className="preview-heading-actions">
+        {canNavigate('kubernetes-clusters') && <Button icon={<Boxes size={16} />}
+          onClick={() => onNavigate('kubernetes-clusters')}>Kubernetes 集群总览</Button>}
+        <Tooltip title="刷新总览"><Button aria-label="刷新总览" icon={<RefreshCw size={17} />}
+          loading={loading || refreshing} onClick={() => void refresh()} /></Tooltip>
+      </div>
+    </div>
+    <ResourceFailure title="总览数据" error={error} retained={Boolean(data)} refresh={refresh} />
+    <div hidden={!data && !!error} className={`dashboard-preview-data${loading ? ' is-loading' : ''}`}>
+      {data ? <DashboardContent snapshot={data} canNavigate={canNavigate} onNavigate={onNavigate} />
+        : loading ? <DashboardSkeleton /> : null}
+    </div>
+  </section>;
+}
 
+function HealthBadge({ snapshot }: { snapshot: DashboardSnapshot }) {
   const { operations, assets, service_health: { summary } } = snapshot;
   const healthNeedsAttention = assets.offline > 0 || operations.active_alerts > 0 || operations.active_incidents > 0
     || operations.failing_probes > 0 || snapshot.knowledge.failed_source_count > 0
     || snapshot.service_health.summary.unavailable > 0 || snapshot.service_health.summary.degraded > 0;
   const healthUnknown = assets.unknown > 0 || !assets.online || !summary.total
     || summary.unobserved > 0 || operations.unobserved_probes > 0 || snapshot.knowledge.stale;
+  return <span className={`preview-health-badge ${healthNeedsAttention ? 'is-warning' : healthUnknown ? 'is-unknown' : 'is-healthy'}`}>
+    <i />{healthNeedsAttention ? '需要关注' : healthUnknown ? '观测数据不足' : '运行正常'}</span>;
+}
+
+const DashboardContent = memo(function DashboardContent({ snapshot, canNavigate, onNavigate }: Navigation & { snapshot: DashboardSnapshot }) {
+  const { operations, assets, service_health: { summary } } = snapshot;
   const shortcut = (page: PageKey) => canNavigate(page) ? () => onNavigate(page) : undefined;
   const link = (page: PageKey, text: string) => canNavigate(page) && <Button type="link" onClick={shortcut(page)}>{text}</Button>;
   const priorities = ['critical', 'high', 'medium', 'low'];
@@ -89,19 +86,7 @@ export function DashboardPreviewPage({ onNavigate, canNavigate = () => true }: {
   const todos = [...snapshot.attention_items].sort((a, b) => priority(a.severity) - priority(b.severity));
   const serviceOrder = ['unavailable', 'degraded', 'unobserved', 'healthy'];
   const services = [...snapshot.service_health.services].sort((a, b) => serviceOrder.indexOf(a.status) - serviceOrder.indexOf(b.status));
-  return <section className="dashboard-preview-page">{holder}
-    <div className="preview-heading">
-      <div className="overview-title"><h1>综合总览</h1>
-        {!loading && !loadError && <span className={`preview-health-badge ${healthNeedsAttention ? 'is-warning' : healthUnknown ? 'is-unknown' : 'is-healthy'}`}><i />{healthNeedsAttention ? '需要关注' : healthUnknown ? '观测数据不足' : '运行正常'}</span>}
-      </div>
-      <div className="preview-heading-actions">
-        {canNavigate('kubernetes-clusters') && <Button icon={<Boxes size={16} />} onClick={shortcut('kubernetes-clusters')}>Kubernetes 集群总览</Button>}
-        <Tooltip title="刷新总览"><Button aria-label="刷新总览" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} /></Tooltip>
-      </div>
-    </div>
-    <Spin spinning={loading}>
-      {loadError ? <Alert type="error" showIcon message="总览数据读取失败" description={loadError} action={<Button onClick={() => void load()}>重试</Button>} /> : null}
-      <div hidden={Boolean(loadError)} className={`dashboard-preview-data${loading ? ' is-loading' : ''}`}>
+  return <>
         <div className="preview-kpi-grid">
           <Kpi icon={<Bell size={19} />} label="活动告警" value={operations.active_alerts}
             detail={`${operations.severe_alerts} 条严重或高危 · ${operations.active_incidents} 个活动故障`}
@@ -171,10 +156,8 @@ export function DashboardPreviewPage({ onNavigate, canNavigate = () => true }: {
             })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无扫描任务" />}
           </PreviewPanel>
         </div>
-      </div>
-    </Spin>
-  </section>;
-}
+  </>;
+});
 
 function PreviewPanel({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
   return <section id={id} tabIndex={id ? -1 : undefined} aria-label={id ? title : undefined} className="preview-panel"><div className="preview-panel-heading"><strong>{title}</strong>{action}</div>{children}</section>;
@@ -220,24 +203,37 @@ function ResourceChart({ data }: { data: DashboardSnapshot['resource_trends'] })
   const x = (index: number) => data.length === 1 ? width / 2 : pad + index * step;
   const y = (value: number) => height - pad - Math.min(Math.max(value, 0), 100) * (height - pad * 2) / 100;
   const last = data[data.length - 1];
+  const reading = (value: number | null) => value == null ? '—' : `${value.toFixed(1)}%`;
+  const lines = ({ key, color }: typeof series[number]) => {
+    const groups: string[][] = [[]];
+    data.forEach((row, index) => {
+      const value = row[key];
+      if (value == null) groups.push([]);
+      else groups[groups.length - 1].push(`${x(index)},${y(value)}`);
+    });
+    return groups.map((points, i) => points.length > 1 && <polyline key={`${key}-${i}`}
+      points={points.join(' ')} style={{ stroke: color }} vectorEffect="non-scaling-stroke" />);
+  };
   return <div className="preview-chart">
     <div className="preview-chart-legend">{series.map((item) => <span key={item.key}>
-      <i style={{ background: item.color }} />{item.label} <b>{last[item.key].toFixed(1)}%</b>
+      <i style={{ background: item.color }} />{item.label} <b>{reading(last[item.key])}</b>
     </span>)}</div>
     <div className="overview-plot">
       <div className="preview-chart-scale"><span>100%</span><span>50%</span><span>0%</span></div>
       <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="CPU 内存 磁盘资源趋势图">
         {[100, 50, 0].map(value => <line key={value} x1={pad} y1={y(value)} x2={width - pad} y2={y(value)} />)}
-        {series.map((item) => <polyline key={item.key} points={data.map((row, index) => `${x(index)},${y(row[item.key])}`).join(' ')}
-          style={{ stroke: item.color }} vectorEffect="non-scaling-stroke" />)}
+        {series.map(lines)}
         {data.map((row, index) => {
           const left = index === 0 ? 0 : x(index) - step / 2;
           const right = index === data.length - 1 ? width : x(index) + step / 2;
           return <g key={`${row.collected_at}-${index}`}>
-            {series.map(item => <circle key={item.key} cx={x(index)} cy={y(row[item.key])}
-              r={data.length === 1 ? 5 : 2.5} fill={item.color} pointerEvents="none" />)}
+            {series.map(item => {
+              const value = row[item.key];
+              return value != null && <circle key={item.key} cx={x(index)} cy={y(value)}
+                r={data.length === 1 ? 5 : 2.5} fill={item.color} pointerEvents="none" />;
+            })}
             <rect x={left} width={right - left} height={height} fill="transparent">
-              <title>{[formatTime(row.collected_at), ...series.map(item => `${item.label} ${row[item.key]}%`)].join(' · ')}</title>
+              <title>{[formatTime(row.collected_at), ...series.map(item => `${item.label} ${reading(row[item.key])}`)].join(' · ')}</title>
             </rect>
           </g>;
         })}

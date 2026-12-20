@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Form, InputNumber, Select, Space, Spin, Switch, Tag, message } from 'antd';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Alert, Button, Form, InputNumber, Select, Space, Switch, Tag, message } from 'antd';
 import { RefreshCw, Save } from 'lucide-react';
 
 import { getAuthPolicy, saveAuthPolicy, type AuthPolicy } from '../api/system';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
+import { ResourceFailure } from './ResourceFailure';
+import { useSettingsDraft } from './settings/useSettingsDraft';
 
 type AuthPolicyForm = Pick<AuthPolicy, 'login_failure_threshold' | 'lock_duration_seconds' | 'session_ttl_seconds' | 'mfa_enforcement' | 'allow_user_mfa_reset' | 'password_min_length' | 'password_require_uppercase' | 'session_idle_timeout_seconds'>;
 
@@ -22,56 +24,28 @@ function policyFields(policy: AuthPolicyForm): AuthPolicyForm {
 
 export function AuthPolicyPanel() {
   const [form] = Form.useForm<AuthPolicyForm>();
-  const [policy, setPolicy] = useState<AuthPolicy | null>(null);
-  const [loading, setLoading] = useState(true);
+  const query = useSettingsDraft(['system', 'auth-policy'], getAuthPolicy);
+  const policy = query.source;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [messages, holder] = message.useMessage();
   const mounted = useRef(true);
-  const loadingRef = useRef(true);
   const savingRef = useRef(false);
-  const loadSequence = useRef(0);
-
-  const load = async () => {
-    if (savingRef.current) return;
-    const sequence = ++loadSequence.current;
-    loadingRef.current = true;
-    setLoading(true);
-    setPolicy(null);
-    setError('');
-    form.resetFields();
-    try {
-      const result = await getAuthPolicy();
-      if (!mounted.current || sequence !== loadSequence.current) return;
-      setPolicy(result);
-      form.setFieldsValue(policyFields(result));
-    } catch (cause) {
-      if (mounted.current && sequence === loadSequence.current) {
-        setError(cause instanceof Error ? cause.message : '登录安全策略加载失败');
-      }
-    } finally {
-      if (mounted.current && sequence === loadSequence.current) {
-        loadingRef.current = false;
-        setLoading(false);
-      }
-    }
-  };
-
-  useEffect(() => {
-    mounted.current = true;
-    void load();
-    return () => { mounted.current = false; loadSequence.current += 1; };
-  }, []);
+  useLayoutEffect(() => {
+    if (policy) form.setFieldsValue(policyFields(policy));
+    else if (query.denied) { form.resetFields(); setError(''); }
+  }, [form, policy, query.denied]);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const save = async (values: AuthPolicyForm) => {
-    if (!policy || loadingRef.current || savingRef.current) return;
+    if (!policy || !query.data || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     setError('');
     try {
       const result = await saveAuthPolicy(policyFields(values));
       if (!mounted.current) return;
-      setPolicy(result);
+      query.saved(result);
       form.setFieldsValue(policyFields(result));
       messages.success('登录安全策略已保存');
     } catch (cause) {
@@ -86,14 +60,15 @@ export function AuthPolicyPanel() {
     {holder}
     <div className="panel-heading">
       <div><strong>登录安全策略</strong></div>
-      <Button aria-label="重新加载登录安全策略" icon={<RefreshCw size={16} />} loading={loading} disabled={saving} onClick={() => void load()} />
+      <Button aria-label="重新加载登录安全策略" icon={<RefreshCw size={16} />} loading={query.loading || query.refreshing} disabled={saving} onClick={() => void query.refresh()} />
     </div>
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <Spin spinning={loading}>
+    <ResourceFailure title="登录安全策略" error={query.error} retained={!!query.data} refresh={query.refresh} />
       <Form<AuthPolicyForm>
         form={form}
         layout="vertical"
-        disabled={loading || saving || !policy}
+        disabled={saving || !policy}
+        onValuesChange={query.edit}
         onFinish={(values) => void save(values)}
         style={{ maxWidth: 760, marginTop: 16 }}
       >
@@ -129,9 +104,8 @@ export function AuthPolicyPanel() {
         </Form.Item>
         <Space wrap style={{ marginTop: 16 }}>
           {policy ? <Tag>{policy.updated_at ? `最后更新：${formatPlatformDateTime(policy.updated_at)}` : '使用环境默认值'}</Tag> : null}
-          <Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={saving} disabled={loading || saving || !policy}>保存登录策略</Button>
+          <Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={saving} disabled={saving || !query.data}>保存登录策略</Button>
         </Space>
       </Form>
-    </Spin>
   </section>;
 }

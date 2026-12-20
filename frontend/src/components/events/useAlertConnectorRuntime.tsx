@@ -1,11 +1,12 @@
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Button, Tag, Typography, type TableColumnsType } from 'antd';
 import { List } from 'lucide-react';
 import {
   getAlertConnectorRuntime, type AlertConnector, type ConnectorRuntime,
 } from '../../api/externalAlerts';
 import { AlertConnectorReceiptsModal, getReceiptFailureMessage } from './AlertConnectorReceiptsModal';
+import { useResource } from '../../hooks/useResource';
 
 const healthLabels: Record<ConnectorRuntime['health'], string> = {
   disabled: '已停用', unverified: '尚无接收记录',
@@ -23,32 +24,11 @@ function validRuntime(items: ConnectorRuntime[]): boolean {
 }
 
 function useRuntimeSummary(enabled: boolean) {
-  const [items, setItems] = useState<ConnectorRuntime[]>([]);
-  const [loading, setLoading] = useState(enabled);
-  const [error, setError] = useState(false);
-  const allowed = useRef(enabled);
-  const sequence = useRef(0);
-  allowed.current = enabled;
-  const refresh = useCallback(async (): Promise<void> => {
-    if (!allowed.current) return;
-    const current = ++sequence.current;
-    setItems([]); setLoading(true); setError(false);
-    try {
-      const result = await getAlertConnectorRuntime();
-      if (!validRuntime(result)) throw new Error('Invalid connector runtime');
-      if (current === sequence.current && allowed.current) setItems(result);
-    } catch {
-      if (current === sequence.current && allowed.current) setError(true);
-    } finally {
-      if (current === sequence.current && allowed.current) setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    if (enabled) void refresh();
-    else { setItems([]); setLoading(false); setError(false); }
-    return () => { sequence.current += 1; };
-  }, [enabled, refresh]);
-  return { items, loading, error, refresh };
+  return useResource(['alert-connectors', 'runtime'], async signal => {
+    const result = await getAlertConnectorRuntime(signal);
+    if (!validRuntime(result)) throw new Error('运行数据格式错误');
+    return result.map(item => ({ ...item, last_error: null }));
+  }, { enabled, volatile: true, maxAgeMs: 60_000 });
 }
 
 export function useAlertConnectorRuntime(enabled: boolean) {
@@ -58,7 +38,7 @@ export function useAlertConnectorRuntime(enabled: boolean) {
   const renderValue = (connector: AlertConnector, render: (item: ConnectorRuntime) => ReactNode): ReactNode => {
     if (summary.loading) return <Typography.Text type="secondary">运行数据加载中</Typography.Text>;
     if (summary.error) return <Typography.Text type="secondary">暂不可用</Typography.Text>;
-    const item = summary.items.find((entry) => entry.connector_id === connector.id);
+    const item = summary.data?.find((entry) => entry.connector_id === connector.id);
     return item ? render(item) : <Typography.Text type="secondary">暂无运行数据</Typography.Text>;
   };
   const columns: TableColumnsType<AlertConnector> = enabled ? [
@@ -84,5 +64,5 @@ export function useAlertConnectorRuntime(enabled: boolean) {
       style={{ marginBottom: 12 }} /> : null}
   </> : null;
   const modal = <AlertConnectorReceiptsModal target={target} enabled={enabled} onClose={() => setTarget(null)} />;
-  return { columns, notice, modal, refresh: summary.refresh };
+  return { columns, notice, modal, refresh: summary.refresh, loading: summary.loading };
 }

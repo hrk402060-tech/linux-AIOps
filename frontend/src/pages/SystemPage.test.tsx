@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, Modal } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SystemPage } from './SystemPage';
@@ -13,6 +13,52 @@ vi.mock('../components/AuthPolicyPanel', () => ({
 
 afterEach(() => { Modal.destroyAll(); vi.unstubAllGlobals(); });
 
+it('reads accounts once and renders external bindings despite a slow or unavailable account list', async () => {
+  let rejectUsers!: (cause: Error) => void;
+  const admin = { ...auditor, id: 'admin-1', role: 'admin' as const };
+  const request = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/auth/users')) return new Promise((_, reject) => { rejectUsers = reject; });
+    return { ok: true, json: async () => url.endsWith('/bindings') ? [{ subject: 'bound-subject', user_id: auditor.id }] : [] };
+  });
+  vi.stubGlobal('fetch', request);
+  render(<SystemPage currentUser={admin} usersOnly />);
+  expect(request.mock.calls.filter(([input]) => String(input).endsWith('/auth/users'))).toHaveLength(1);
+  expect(await screen.findByText('bound-subject')).toBeVisible();
+  const subject = screen.getByLabelText('外部唯一身份');
+  fireEvent.change(subject, { target: { value: 'external-id' } });
+  await act(async () => rejectUsers(new Error('用户暂不可用')));
+  expect(await screen.findByText('用户暂不可用')).toBeVisible();
+  expect(screen.getByText('bound-subject')).toBeVisible();
+  expect(subject).toHaveValue('external-id');
+  expect(screen.getByRole('button', { name: '绑定身份' })).toBeDisabled();
+  request.mockResolvedValueOnce({ ok: true, json: async () => [auditor] });
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '绑定身份' })).toBeEnabled());
+  expect(subject).toHaveValue('external-id');
+  expect(request.mock.calls.filter(([input]) => String(input).endsWith('/bindings'))).toHaveLength(1);
+});
+
+it('renders the user list independently of status and keeps it interactive while reloading', async () => {
+  const admin = { ...auditor, id: 'admin-1', role: 'admin' as const };
+  let usersLoaded = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).endsWith('/assets')) return { ok: true, json: async () => [] };
+    if (String(input).endsWith('/auth/users') && !usersLoaded) {
+      usersLoaded = true;
+      return { ok: true, json: async () => [auditor] };
+    }
+    return new Promise(() => {});
+  }));
+  const view = render(<SystemPage currentUser={admin} />);
+  await screen.findByText('audit-user');
+  expect(screen.queryByText('异常')).not.toBeInTheDocument();
+  expect(screen.queryByText('0 个')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('刷新系统状态'));
+  expect(view.container.querySelector('.ant-spin-blur')).toBeNull();
+  expect(screen.getByLabelText('查看 audit-user 活动会话')).toBeEnabled();
+});
+
 it('shows service status and security boundaries from the read-only endpoint', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({
     database_status: 'ok', database_engine: 'sqlite', schema_revision: '20260915_21',
@@ -24,7 +70,7 @@ it('shows service status and security boundaries from the read-only endpoint', a
   render(<ConfigProvider><SystemPage currentUser={auditor} /></ConfigProvider>);
   await screen.findByText('系统管理');
   expect(screen.queryByText('核心服务运行正常')).not.toBeInTheDocument();
-  expect(screen.getByText('首次连接自动接受，仅内存使用')).toBeInTheDocument();
+  expect(await screen.findByText('严格校验已登记密钥')).toBeInTheDocument();
   expect(screen.getByText('禁止')).toBeInTheDocument();
   expect(screen.getByText('AES-256-GCM')).toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'AI 配置' })).not.toBeInTheDocument();

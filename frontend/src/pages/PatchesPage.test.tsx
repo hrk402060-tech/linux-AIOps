@@ -3,6 +3,7 @@ import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PatchAdvice } from '../api/patches';
 import { PatchesPage } from './PatchesPage';
+import { readResource } from '../hooks/resourceStore';
 
 const advice: PatchAdvice = {
   id: 'finding-1', finding_id: 'finding-1', asset_id: 'asset-1', asset_name: '生产数据库',
@@ -22,6 +23,36 @@ async function showApproval(overrides: Partial<PatchAdvice> = {}) {
   return { fetchMock, dialog: within(await screen.findByRole('dialog', { name: '人工确认补丁建议' })) };
 }
 afterEach(() => vi.unstubAllGlobals());
+it('rechecks approval data if a returning view took over a request from an unmounted view', async () => {
+  let resolve!: (data: ReturnType<typeof response>) => void;
+  const request = vi.fn().mockReturnValueOnce(new Promise(done => { resolve = done; }))
+    .mockResolvedValueOnce(response([advice]));
+  vi.stubGlobal('fetch', request);
+  const first = render(<PatchesPage />);
+  first.unmount();
+  render(<PatchesPage />);
+  await act(async () => resolve(response([advice])));
+  expect(await screen.findByText(advice.asset_name)).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('button', { name: '确认建议' })).toBeEnabled());
+  expect(request).toHaveBeenCalledTimes(2);
+});
+it('only reuses a display summary and waits for current approval authority before enabling actions', async () => {
+  const request = vi.fn().mockResolvedValueOnce(response([{ ...advice, evidence_chain: [{ extra: 'private-evidence' }] }]))
+    .mockReturnValueOnce(new Promise(() => undefined));
+  vi.stubGlobal('fetch', request);
+  const first = render(<PatchesPage />);
+  expect(first.container.querySelector('.metric-band')).not.toHaveTextContent('0');
+  expect(screen.queryByText('暂无补丁建议')).toBeNull();
+  await screen.findByText(advice.asset_name);
+  first.unmount();
+  const cached = JSON.stringify(readResource(['patches']));
+  expect(cached).not.toContain(advice.approval_phrase);
+  expect(cached).not.toContain('private-evidence');
+  render(<PatchesPage />);
+  expect(screen.getByText(advice.asset_name)).toBeVisible();
+  expect(screen.getByRole('button', { name: '确认建议' })).toBeDisabled();
+  expect(request).toHaveBeenCalledTimes(2);
+});
 it.each<{ name: string; overrides: Partial<PatchAdvice>; statusText: string; explanation: string }>([
   { name: '无法可靠比较的发行版版本', statusText: '需人工核对', explanation: '发行版版本无法安全比较，请核对厂商公告',
     overrides: { status: 'manual_confirmation', target_version_relation: 'unknown',

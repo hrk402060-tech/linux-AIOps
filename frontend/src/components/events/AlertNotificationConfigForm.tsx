@@ -21,15 +21,18 @@ const validHost = (value: string) => {
 };
 const addresses = (value: string) => value.split(/[\n,;]/).map((item) => item.trim()).filter(Boolean);
 
-export function AlertNotificationConfigForm({ config, writable, onSaved }: {
-  config: AlertNotificationConfig; writable: boolean; onSaved: (next: AlertNotificationConfig) => void;
-}) {
-  return writable ? <EditableConfigForm config={config} onSaved={onSaved} /> : <ReadOnlyConfig config={config} />;
+interface EditableConfigProps {
+  config: AlertNotificationConfig;
+  onSaved: (next: AlertNotificationConfig) => void;
+  onEdit?: () => void;
+  disabled?: boolean;
 }
 
-function EditableConfigForm({ config, onSaved }: {
-  config: AlertNotificationConfig; onSaved: (next: AlertNotificationConfig) => void;
-}) {
+export function AlertNotificationConfigForm({ writable, ...props }: EditableConfigProps & { writable: boolean }) {
+  return writable ? <EditableConfigForm {...props} /> : <ReadOnlyConfig config={props.config} />;
+}
+
+function EditableConfigForm({ config, onSaved, onEdit, disabled }: EditableConfigProps) {
   const [form] = Form.useForm<ConfigValues>();
   const enabled = Form.useWatch('enabled', form) ?? config.enabled;
   const username = Form.useWatch('username', form) ?? config.username;
@@ -38,7 +41,7 @@ function EditableConfigForm({ config, onSaved }: {
   const [messages, holder] = message.useMessage();
   useEffect(() => { form.setFieldsValue({ ...config, recipients: config.recipients.join('\n'), password: '' }); }, [config, form]);
   const save = async (values: ConfigValues) => {
-    if (inFlight.current) return;
+    if (inFlight.current || disabled) return;
     inFlight.current = true; setSaving(true);
     const payload: AlertNotificationConfigInput = {
       enabled: values.enabled, port: values.port, security: values.security,
@@ -57,7 +60,8 @@ function EditableConfigForm({ config, onSaved }: {
   };
   return <section className="notification-config-section">{holder}
     <h3>管理员通知通道 <ChannelState config={config} /></h3>
-    <Form form={form} layout="vertical" onFinish={(values) => void save(values)} disabled={saving} className="notification-config-form">
+    <Form form={form} layout="vertical" onValuesChange={onEdit} onFinish={(values) => void save(values)}
+      disabled={saving || disabled} className="notification-config-form">
       <Form.Item name="enabled" label="通知通道" valuePropName="checked"><Switch aria-label="通知通道启用状态" checkedChildren="启用" unCheckedChildren="停用" /></Form.Item>
       <div className="notification-config-grid">
         <Form.Item name="host" label="SMTP 服务器" rules={[{ required: enabled, whitespace: true, message: '请输入 SMTP 服务器' }, { validator: (_, value: string) => !value || validHost(value) ? Promise.resolve() : Promise.reject(new Error('SMTP 服务器格式不正确')) }]}><Input aria-label="SMTP 服务器" maxLength={253} /></Form.Item>

@@ -26,6 +26,24 @@ async function select(label: string, option: string) {
 }
 
 describe('server monitoring preview', () => {
+  it('restores the selected host and filters, retaining the fleet during a failed background refresh', async () => {
+    const view = page();
+    await screen.findByText('GitLab');
+    fireEvent.change(screen.getByLabelText('搜索服务器'), { target: { value: 'GitLab' } });
+    fireEvent.click(screen.getByRole('button', { name: '查看 GitLab 监控详情' }));
+    await screen.findByRole('region', { name: 'GitLab 监控详情' });
+    view.unmount();
+    page();
+    expect(screen.getByLabelText('搜索服务器')).toHaveValue('GitLab');
+    expect(screen.getByRole('region', { name: 'GitLab 监控详情' })).toBeInTheDocument();
+    vi.mocked(api.getFleet).mockRejectedValueOnce(new Error('监控服务暂不可用'));
+    fireEvent.click(screen.getByRole('button', { name: '刷新服务器监控' }));
+    expect(screen.queryByRole('status', { name: '正在加载服务器监控' })).toBeNull();
+    await screen.findByText('监控服务暂不可用');
+    expect(screen.getByRole('region', { name: 'GitLab 监控详情' })).toBeInTheDocument();
+    expect(api.getFleet).toHaveBeenCalledTimes(2);
+  });
+
   it('has a genuine loading state and renders real fleet data with honest missing values', async () => {
     page();
     expect(screen.getByRole('status', { name: '正在加载服务器监控' })).toBeInTheDocument();

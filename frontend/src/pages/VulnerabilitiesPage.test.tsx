@@ -39,6 +39,21 @@ beforeEach(() => {
 });
 
 describe('VulnerabilitiesPage', () => {
+  it('restores a submitted query and its rows without showing empty totals or waiting on asset choices', async () => {
+    const first = render(<VulnerabilitiesPage />);
+    expect(screen.queryByText('0 / 0')).toBeNull();
+    await screen.findAllByText(finding.cve_id);
+    const field = screen.getByPlaceholderText('搜索 CVE、公告、资产或软件包');
+    fireEvent.change(field, { target: { value: 'gateway' } });
+    fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await screen.findAllByText(finding.cve_id);
+    first.unmount();
+    vi.mocked(fetch).mockClear();
+    render(<VulnerabilitiesPage />);
+    expect(screen.getByDisplayValue('gateway')).toBeVisible();
+    expect(screen.getAllByText(finding.cve_id).length).toBeGreaterThan(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
   it('locates a global-search CVE on its asset including resolved history', async () => {
     render(<ConfigProvider><VulnerabilitiesPage initialAssetId="asset-1"
       initialQuery="CVE-2026-1001" initialDisposition="all" /></ConfigProvider>);
@@ -127,9 +142,13 @@ describe('VulnerabilitiesPage', () => {
     await updateVulnerabilityDisposition('finding-1', {
       status: 'pending_verification', reason: '补丁已实施',
     });
-    expect(fetchMock).toHaveBeenLastCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/vulnerabilities/finding-1/disposition',
       expect.objectContaining({ method: 'PATCH' }),
+    );
+    expect(fetchMock.mock.calls.filter(([, options]) => options?.method === 'PATCH')).toHaveLength(1);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/v1/vulnerabilities?disposition=active&page=1&page_size=10', expect.any(Object),
     );
     expect(screen.queryByRole('button', { name: '删除漏洞' })).not.toBeInTheDocument();
   });

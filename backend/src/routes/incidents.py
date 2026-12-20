@@ -30,6 +30,7 @@ def read_incidents(
     status: IncidentStatus | None = None,
     severity: str | None = Query(default=None, pattern="^(critical|high|medium|low)$"),
     asset_id: str | None = Query(default=None, max_length=36),
+    query: str | None = Query(default=None, max_length=160),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     principal: AuthPrincipal = Depends(require_admin),
@@ -37,7 +38,7 @@ def read_incidents(
 ) -> dict[str, object]:
     return incidents.list_incidents(
         session, status, severity, asset_id, offset, limit,
-        asset_access.visible_asset_ids(session, principal),
+        asset_access.visible_asset_ids(session, principal), query=query,
     )
 
 

@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+import { useResource } from '../hooks/useResource';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import type { PageKey } from '../App';
 import { getScanSchedules } from '../api/scan-tasks';
@@ -53,24 +55,34 @@ export const moduleEntries = [
 
 const sourceLabels = ['定时扫描', '基线合规', '暴露面检测', '弱口令风险', '补丁与变更', '审批队列', '变更与回滚', '外部告警接入'];
 
-export async function loadWorkbenchData(previous: WorkbenchData | null, available: (page: PageKey) => boolean = () => true): Promise<{ data: WorkbenchData; errors: string[] }> {
-  const read = <T,>(page: PageKey, request: () => Promise<T>): Promise<T | null> => available(page)
-    ? request() : Promise.resolve(null);
-  const results = await Promise.allSettled([
-    read('schedules', getScanSchedules), read('baselines', getBaselineTasks), read('exposures', getExposureTasks),
-    read('credential-risks', getCredentialRiskTasks), read('patches', getPatchAdvice),
-    getAutomationApprovals(), getChangeRecords(), read('alerts', getExternalIntegrations),
-  ] as const);
-  const keep = <T,>(result: PromiseSettledResult<T>, old: T | null | undefined): T | null =>
-    result.status === 'fulfilled' ? result.value : old ?? null;
-  const data: WorkbenchData = {
-    schedules: keep(results[0], previous?.schedules), baselines: keep(results[1], previous?.baselines),
-    exposures: keep(results[2], previous?.exposures), risks: keep(results[3], previous?.risks),
-    patches: keep(results[4], previous?.patches), approvals: keep(results[5], previous?.approvals),
-    changes: keep(results[6], previous?.changes), integrations: keep(results[7], previous?.integrations),
-  };
-  const errors = results.flatMap((result, index) => result.status === 'rejected' ? [sourceLabels[index]] : []);
-  return { data, errors };
+export function useWorkbenchData(available: (page: PageKey) => boolean) {
+  const current = { volatile: true, maxAgeMs: 60_000, pollMs: 30_000 };
+  const scheduleList = useResource(['scan-schedules', 'history'], getScanSchedules,
+    { enabled: available('schedules'), maxAgeMs: 60_000 });
+  const baselineList = useResource(['baselines', 'history'], getBaselineTasks,
+    { ...current, enabled: available('baselines') });
+  const exposureList = useResource(['exposures', 'history'], getExposureTasks,
+    { ...current, enabled: available('exposures') });
+  const riskList = useResource(['credential-risks', 'history'], getCredentialRiskTasks,
+    { ...current, enabled: available('credential-risks') });
+  const patchList = useResource(['patches', 'workbench'], getPatchAdvice,
+    { ...current, enabled: available('patches') });
+  const approvalList = useResource(['operations', 'approvals'], getAutomationApprovals, current);
+  const changeList = useResource(['operations', 'changes'], getChangeRecords, current);
+  const integrationList = useResource(['operations', 'integrations'], getExternalIntegrations,
+    { ...current, enabled: available('alerts') });
+  const resources = [scheduleList, baselineList, exposureList, riskList, patchList,
+    approvalList, changeList, integrationList];
+  const errors = resources.flatMap((resource, index) => resource.error ? [sourceLabels[index]] : []);
+  const data = useMemo<WorkbenchData>(() => ({
+    schedules: scheduleList.data ?? null, baselines: baselineList.data ?? null,
+    exposures: exposureList.data ?? null, risks: riskList.data ?? null, patches: patchList.data ?? null,
+    approvals: approvalList.data ?? null, changes: changeList.data ?? null, integrations: integrationList.data ?? null,
+  }), [scheduleList.data, baselineList.data, exposureList.data, riskList.data, patchList.data,
+    approvalList.data, changeList.data, integrationList.data]);
+  const load = () => resources.forEach(resource => { void resource.refresh(); });
+  return { data, errors, load, loading: resources.some(resource => resource.loading),
+    pending: { approvals: approvalList.loading, changes: changeList.loading, integrations: integrationList.loading } };
 }
 
 export const statusLabels: Record<string, string> = {

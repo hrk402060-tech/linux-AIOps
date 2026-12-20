@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { NotificationSettingsPanel } from './NotificationSettingsPanel';
 import { getWebhookChannel, saveWebhookChannel, testSettingsChannel } from '../../api/settingsNotifications';
+import { getAlertNotificationConfig } from '../../api/alertNotifications';
+
+vi.mock('../../api/alertNotifications', () => ({ getAlertNotificationConfig: vi.fn() }));
 
 vi.mock('../../api/settingsNotifications', () => ({
   getWebhookChannel: vi.fn(), saveWebhookChannel: vi.fn(), testSettingsChannel: vi.fn(),
@@ -13,6 +16,31 @@ beforeEach(() => {
   vi.mocked(saveWebhookChannel).mockResolvedValue(channel);
 });
 const mount = () => render(<ConfigProvider theme={{ token: { motion: false } }}><NotificationSettingsPanel channel="webhook" /></ConfigProvider>);
+it('retries an unavailable channel without leaving settings', async () => {
+  vi.mocked(getWebhookChannel).mockRejectedValueOnce(new Error('渠道暂不可用'));
+  const view = mount();
+  expect(view.container.querySelector('.ant-skeleton')).not.toBeNull();
+  await screen.findByText('渠道暂不可用');
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  expect(await screen.findByText(channel.url_masked)).toBeVisible();
+  expect(getWebhookChannel).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a pending SMTP draft mounted while testing the saved channel', async () => {
+  vi.mocked(getAlertNotificationConfig).mockResolvedValue({
+    enabled: true, configured: true, host: 'smtp.example', port: 465, security: 'ssl',
+    username: '', sender: '', recipients: [], password_configured: true, updated_at: null,
+  });
+  let complete!: (value: Awaited<ReturnType<typeof testSettingsChannel>>) => void;
+  vi.mocked(testSettingsChannel).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  render(<NotificationSettingsPanel channel="email" />);
+  const input = await screen.findByLabelText('SMTP 服务器');
+  fireEvent.change(input, { target: { value: 'unsubmitted.example' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送测试邮件' }));
+  expect(input).toBeInTheDocument();
+  await act(async () => complete({ ok: false, detail: '通道超时', checked_at: '2026-11-17T00:00:00Z' }));
+  expect(screen.getByLabelText('SMTP 服务器')).toHaveValue('unsubmitted.example');
+});
 it('does not expose stored URL/token and preserves failed replacement input', async () => {
   mount();
   const url = await screen.findByLabelText('Webhook 地址');

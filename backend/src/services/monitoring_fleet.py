@@ -33,8 +33,8 @@ def get_fleet(
     stale_after = freshness_threshold_seconds(monitoring_interval_seconds)
     assets = _assets(session, visible_asset_ids)
     asset_ids = [asset.id for asset in assets]
-    latest = get_latest_snapshots(session, asset_ids)
-    policies = _policies(session, asset_ids)
+    latest = get_latest_snapshots(session, asset_ids, include_details=True)
+    policies = read_policies(session, asset_ids)
     duration = max((policy.severity_rules.duration_minutes for policy in policies.values()), default=5)
     history = _history(session, asset_ids, now - timedelta(
         minutes=max(5, duration), seconds=stale_after,
@@ -91,7 +91,9 @@ def _assets(session: Session, asset_ids: set[str] | None) -> list[Asset]:
     return list(session.scalars(statement.order_by(Asset.name, Asset.id)))
 
 
-def _policies(session: Session, asset_ids: list[str]) -> dict[str, MonitoringPolicyResponse]:
+def read_policies(session: Session, asset_ids: list[str]) -> dict[str, MonitoringPolicyResponse]:
+    if not asset_ids:
+        return {}
     stored = {
         policy.asset_id: MonitoringPolicyResponse.model_validate(policy)
         for policy in session.scalars(select(MonitoringPolicy).where(

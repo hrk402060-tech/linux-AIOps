@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { PlatformSettingsPage } from './PlatformSettingsPage';
@@ -40,6 +40,34 @@ beforeEach(() => {
 const renderPage = (onBack = vi.fn()) => render(<ConfigProvider theme={{ token: { motion: false } }}>
   <PlatformSettingsPage currentUser={admin} onBack={onBack} />
 </ConfigProvider>);
+
+it('keeps the editable draft and its original revision when a newer snapshot arrives', async () => {
+  const view = renderPage();
+  const name = await screen.findByDisplayValue('Linux 平台');
+  fireEvent.change(name, { target: { value: '编辑中' } });
+  let finish!: (value: PlatformSettingsResponse) => void;
+  vi.mocked(getPlatformSettings).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  fireEvent.click(screen.getByLabelText('刷新系统设置'));
+  expect(view.container.querySelector('.ant-spin-blur')).toBeNull();
+  await act(async () => finish({
+    ...settings, revisions: { basic: 'revision-new' },
+    settings: { ...settings.settings, basic: { ...settings.settings.basic, platform_name: '远端名称' } },
+  }));
+  expect(name).toHaveValue('编辑中');
+  fireEvent.click(screen.getByRole('button', { name: '保存设置' }));
+  await waitFor(() => expect(savePlatformSettings).toHaveBeenCalledWith('basic',
+    expect.objectContaining({ platform_name: '编辑中' }), 'revision-basic'));
+});
+
+it('removes an active draft immediately when access to settings is lost', async () => {
+  renderPage();
+  const name = await screen.findByDisplayValue('Linux 平台');
+  fireEvent.change(name, { target: { value: '尚未保存' } });
+  vi.mocked(getPlatformSettings).mockRejectedValueOnce(Object.assign(new Error('权限失效'), { status: 403 }));
+  fireEvent.click(screen.getByLabelText('刷新系统设置'));
+  await screen.findByText('权限失效');
+  expect(screen.queryByDisplayValue('尚未保存')).not.toBeInTheDocument();
+});
 
 it('shows eight categories, category tabs and no cancelled SSH defaults', async () => {
   renderPage();

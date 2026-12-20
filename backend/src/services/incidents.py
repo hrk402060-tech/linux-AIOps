@@ -71,7 +71,7 @@ def create_incident(
 def list_incidents(
     session: Session, status: str | None, severity: str | None,
     asset_id: str | None, offset: int, limit: int,
-    visible_asset_ids: set[str] | None = None,
+    visible_asset_ids: set[str] | None = None, *, query: str | None = None,
 ) -> dict[str, object]:
     statement = select(Incident)
     for column, value in (
@@ -81,7 +81,9 @@ def list_incidents(
         if value is not None:
             statement = statement.where(column == value)
     statement = scope_incidents(session, statement, visible_asset_ids)
-    total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    if query and query.strip():
+        statement = statement.where(Incident.title.icontains(query.strip(), autoescape=True))
+    total = session.scalar(statement.with_only_columns(func.count(Incident.id))) or 0
     items = session.scalars(
         statement.order_by(
             Incident.updated_at.desc(), Incident.created_at.desc(), Incident.id.desc()

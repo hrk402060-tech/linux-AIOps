@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { FleetOverview } from '../../types/monitoring';
 
-export function useFleetFreshness(fleet: FleetOverview | null): FleetOverview | null {
+export function useFleetFreshness(fleet: FleetOverview | null, updatedAt?: number): FleetOverview | null {
   const [clock, setClock] = useState(Date.now);
-  const receivedAt = useMemo(() => Date.now(), [fleet]);
+  const receivedAt = useMemo(() => updatedAt ?? Date.now(), [fleet, updatedAt]);
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 5_000);
     return () => window.clearInterval(timer);

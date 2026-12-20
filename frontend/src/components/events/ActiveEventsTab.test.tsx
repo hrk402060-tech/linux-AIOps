@@ -86,14 +86,36 @@ it('keeps per-record history available to auditors without any disposition butto
   expect(request.mock.calls.some(([url]) => String(url).endsWith('knowledge%3A2/audit'))).toBe(true);
 });
 
-it('does not turn request errors into empty data and supports a clean retry', async () => {
+it('retains known events on a temporary failure and supports a clean retry', async () => {
   const request = setup([row]);
   await screen.findByText(row.title);
   request.mockResolvedValueOnce({ ok: false, json: async () => ({}) });
   fireEvent.click(screen.getByRole('button', { name: '刷新事件' }));
   const retry = await screen.findByRole('button', { name: /重\s*试/ });
   expect(screen.queryByText('暂无事件')).toBeNull();
-  expect(screen.queryByText(row.title)).toBeNull();
+  expect(screen.getByText(row.title)).toBeVisible();
   fireEvent.click(retry);
-  expect(await screen.findByText(row.title)).toBeInTheDocument();
+  await waitFor(() => expect(retry).not.toBeInTheDocument());
+  expect(screen.getByText(row.title)).toBeInTheDocument();
+});
+
+it('restores the same list view on return and leaves expanded groups mounted during background refresh', async () => {
+  const request = vi.fn((input: RequestInfo | URL) => String(input).includes('/events?')
+    ? response({ items: events, total: 2 }) : response(String(input).includes('/monitoring/') ? { assets: [] } : []));
+  vi.stubGlobal('fetch', request);
+  const tab = <ActiveEventsTab currentUser={{ role: 'auditor' }} />;
+  const first = render(tab);
+  fireEvent.click(await screen.findByRole('button', { name: '逐条显示' }));
+  first.unmount();
+  render(tab);
+  expect(screen.getAllByText(row.title)).toHaveLength(2);
+  expect(request.mock.calls.filter(([url]) => String(url).includes('/events?'))).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '折叠同类' }));
+  const toggle = screen.getByRole('button', { name: /展开.*知识库同步失败/ });
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole('button', { name: '刷新事件' }));
+  expect(toggle).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('button', { name: '刷新事件' })).not.toHaveClass('ant-btn-loading'));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(request.mock.calls.some(([url]) => String(url).includes('/monitoring/overview'))).toBe(false);
 });

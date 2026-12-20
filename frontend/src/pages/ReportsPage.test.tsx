@@ -32,6 +32,17 @@ describe('ReportsPage', () => {
   });
   afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
 
+  it('does not wait for task choices or show placeholder totals', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json([report]))
+      .mockReturnValue(new Promise(() => undefined)));
+    const view = render(<ReportsPage />);
+    expect(screen.queryByText('报告总数')).not.toBeInTheDocument();
+    await screen.findByText(report.scan_task_name);
+    view.unmount();
+    render(<ReportsPage />);
+    expect(screen.getByText(report.scan_task_name)).toBeVisible();
+  });
+
   it('shows immutable report evidence and preview', async () => {
     render(<ConfigProvider><ReportsPage /></ConfigProvider>);
     expect(await screen.findByText('生产环境漏洞扫描')).toBeInTheDocument();

@@ -44,7 +44,7 @@ def require_authenticated(
             except (AuthPolicyUnavailableError, AccessPolicyUnavailableError) as error:
                 raise HTTPException(status_code=503, detail=str(error)) from error
         if result is not None:
-            _, user = result
+            auth_session, user = result
             if request.method not in {"GET", "HEAD", "OPTIONS"}:
                 validate_request_origin(request)
             principal = AuthPrincipal(
@@ -52,6 +52,7 @@ def require_authenticated(
                 user.must_change_password, permissions,
             )
             request.state.auth_principal = principal
+            request.state.read_scope = (auth_session.id, user.asset_scope, user.access_revision)
             return principal
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

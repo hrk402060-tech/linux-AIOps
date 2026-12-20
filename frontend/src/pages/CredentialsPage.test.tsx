@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,6 +25,28 @@ describe('CredentialsPage', () => {
   });
 
   afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+  it('shows no invented metrics and retains the list during refresh only in the active view', async () => {
+    let finish!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => [credential] })
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }))
+      .mockImplementation(() => new Promise(() => {})));
+    const view = render(<CredentialsPage />);
+    expect(view.container.querySelector('.metric-band')).not.toHaveTextContent(/0|v1/);
+    await screen.findByText(credential.name);
+    fireEvent.click(screen.getByLabelText(`编辑 ${credential.name}`));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByLabelText('刷新'));
+    expect(view.container.querySelector('.ant-spin-blur')).toBeNull();
+    expect(screen.getByText(credential.name)).toBeInTheDocument();
+    const second = render(<CredentialsPage />);
+    expect(within(second.container).queryByText(credential.name)).not.toBeInTheDocument();
+    await act(async () => finish({ ok: false, status: 403, json: async () => ({ detail: '权限失效' }) } as Response));
+    expect(screen.queryByText(credential.name)).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('暂无凭据')).not.toBeInTheDocument();
+  });
 
   it('shows masked credentials returned by the API', async () => {
     render(<ConfigProvider><CredentialsPage /></ConfigProvider>);

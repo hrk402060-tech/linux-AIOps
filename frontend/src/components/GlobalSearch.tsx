@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Empty, Input, List, Modal, Spin, Tag } from 'antd';
 import { Boxes, FileWarning, Search, Server } from 'lucide-react';
 
@@ -9,6 +9,7 @@ import type { PageKey } from '../App';
 import type { Asset } from '../types/asset';
 import type { CmdbServiceTree } from '../types/cmdb';
 import type { VulnerabilityFinding } from '../types/vulnerability';
+import { useResource } from '../hooks/useResource';
 
 export type SearchTarget =
   | { page: 'assets'; assetId: string; query: string }
@@ -70,21 +71,46 @@ function iconFor(kind: SearchResult['kind']) {
   return <FileWarning size={17} />;
 }
 
+function useSearchResults(query: string) {
+  const enabled = query.length >= 2;
+  const assets = useResource(['assets', 'active'], signal => getAssets('active', signal), { enabled });
+  const options = { enabled, volatile: true };
+  const services = useResource(['cmdb', 'search', query], async () => {
+    const tree = await getCmdbTree('active', query);
+    const matches = flattenServices(tree).filter(item =>
+      `${item.name} ${item.code} ${item.description ?? ''}`.toLowerCase().includes(query.toLowerCase()));
+    return serviceResults(matches);
+  }, options);
+  const findings = useResource(['findings', 'search', query], async () => {
+    const result = await getVulnerabilities({ query, disposition: 'all', page: 1, pageSize: 8 });
+    return vulnerabilityResults(result.items);
+  }, options);
+  const matches = useMemo(() => assetResults(assets.data?.filter(item =>
+    `${item.name} ${item.host} ${item.group_name} ${item.labels.join(' ')}`.toLowerCase().includes(query.toLowerCase())) ?? []),
+  [assets.data, query]);
+  const errors = [assets.error, services.error, findings.error].map(error => error?.message).filter(Boolean);
+  const retry = () => {
+    for (const section of [assets, services, findings]) if (section.error) void section.refresh();
+  };
+  return {
+    results: [...matches, ...services.data ?? [], ...findings.data ?? []],
+    loading: assets.loading || services.loading || findings.loading, error: errors.join(' · '), retry,
+  };
+}
+
 export function GlobalSearch({ onNavigate, onSearchNavigate }: {
   onNavigate: (page: PageKey) => void;
   onSearchNavigate?: (target: SearchTarget) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [shortcut, setShortcut] = useState('Ctrl K');
-  const [searched, setSearched] = useState(false);
-  const requestId = useRef(0);
+  const [submitted, setSubmitted] = useState('');
+  const { results, loading, error: networkError, retry } = useSearchResults(submitted);
+  const searched = submitted.length >= 2;
+  const error = submitted && !searched ? '请输入至少 2 个字符' : networkError;
   const close = useCallback(() => {
-    requestId.current += 1;
-    setOpen(false); setQuery(''); setResults([]); setLoading(false); setError(''); setSearched(false);
+    setOpen(false); setQuery(''); setSubmitted('');
   }, []);
 
   useEffect(() => {
@@ -102,7 +128,6 @@ export function GlobalSearch({ onNavigate, onSearchNavigate }: {
     window.addEventListener('blur', invalidate);
     window.addEventListener('sentinel:session-expired', invalidate);
     return () => {
-      requestId.current += 1;
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('blur', invalidate);
       window.removeEventListener('sentinel:session-expired', invalidate);
@@ -110,42 +135,13 @@ export function GlobalSearch({ onNavigate, onSearchNavigate }: {
   }, [close]);
 
   const changeQuery = (value: string) => {
-    requestId.current += 1;
-    setQuery(value); setResults([]); setLoading(false); setError(''); setSearched(false);
+    setQuery(value); setSubmitted('');
   };
 
-  const search = async (value: string) => {
+  const search = (value: string) => {
     const normalized = value.trim();
-    changeQuery(value);
-    if (normalized.length < 2) {
-      if (normalized) setError('请输入至少 2 个字符');
-      return;
-    }
-    const currentRequest = requestId.current;
-    setLoading(true);
-    try {
-      const [assets, tree, vulnerabilities] = await Promise.all([
-        getAssets('active'),
-        getCmdbTree('active', normalized),
-        getVulnerabilities({ query: normalized, disposition: 'all', page: 1, pageSize: 8 }),
-      ]);
-      if (currentRequest !== requestId.current) return;
-      const matches = (value: string) => value.toLowerCase().includes(normalized.toLowerCase());
-      const assetMatches = assets.filter((item) => matches(`${item.name} ${item.host} ${item.group_name} ${item.labels.join(' ')}`));
-      const serviceMatches = flattenServices(tree).filter((item) => matches(`${item.name} ${item.code} ${item.description ?? ''}`));
-      setResults([
-        ...assetResults(assetMatches),
-        ...serviceResults(serviceMatches),
-        ...vulnerabilityResults(vulnerabilities.items),
-      ]);
-      setSearched(true);
-    } catch (value) {
-      if (currentRequest !== requestId.current) return;
-      setResults([]);
-      setError(value instanceof Error ? value.message : '搜索暂时不可用');
-    } finally {
-      if (currentRequest === requestId.current) setLoading(false);
-    }
+    if (normalized === submitted && networkError) retry();
+    else setSubmitted(normalized);
   };
 
   const shortcuts = pageShortcuts.filter((item) => !query.trim()
@@ -179,7 +175,7 @@ export function GlobalSearch({ onNavigate, onSearchNavigate }: {
       <div className="global-search-results">
         {error ? <p className="global-search-error" role="alert">{error}</p> : null}
         {loading ? <div role="status" aria-label="正在搜索"><Spin /></div> : null}
-        {!loading && !error && (!query.trim() || searched) && shortcuts.length ? <List
+        {(!query.trim() || searched) && shortcuts.length ? <List
           header={query.trim() ? '功能入口' : '常用入口'}
           dataSource={shortcuts}
           renderItem={(item) => <List.Item>
@@ -189,7 +185,7 @@ export function GlobalSearch({ onNavigate, onSearchNavigate }: {
             </button>
           </List.Item>}
         /> : null}
-        {!loading && query.trim() && results.length ? <List
+        {searched && results.length ? <List
           header={`搜索结果（${results.length}）`}
           dataSource={results}
           renderItem={(item) => <List.Item>

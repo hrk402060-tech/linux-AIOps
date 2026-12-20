@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +54,22 @@ describe('ScanTasksPage', () => {
       .mockResolvedValueOnce(response([asset])));
   });
   afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+  it('shows available history even when asset options hang, then restores the search on return', async () => {
+    const http = vi.fn().mockResolvedValueOnce(response([task])).mockReturnValue(new Promise(() => undefined));
+    vi.stubGlobal('fetch', http);
+    const page = <ScanTasksPage currentUser={{ role: 'admin' }} />;
+    const first = render(page);
+    expect(screen.queryByText('共 0 项')).not.toBeInTheDocument();
+    expect(await screen.findByText(task.name)).toBeVisible();
+    const field = '搜索任务或目标资产';
+    fireEvent.change(screen.getByPlaceholderText(field), { target: { value: '生产' } });
+    first.unmount();
+    render(page);
+    expect(screen.getByPlaceholderText(field)).toHaveValue('生产');
+    expect(screen.getByText(task.name)).toBeVisible();
+    expect(http).toHaveBeenCalledTimes(2);
+  });
 
   it('shows task lifecycle, target and immutable knowledge version', async () => {
     render(<ConfigProvider><ScanTasksPage currentUser={{ role: 'admin' }} /></ConfigProvider>);

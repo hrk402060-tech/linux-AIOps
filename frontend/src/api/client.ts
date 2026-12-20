@@ -1,3 +1,6 @@
+import { resourceGeneration } from '../hooks/resourceStore';
+import { invalidateWrite, validatedFetch } from './queryPolicy';
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | null;
@@ -11,14 +14,19 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const response = await fetch(input, {
+  const generation = resourceGeneration();
+  const response = await validatedFetch(input, {
     ...init,
     credentials: 'include',
     headers: init.headers,
     signal: init.signal ?? AbortSignal.timeout(10_000),
   });
-  if (response.status === 401 && !init.signal?.aborted && String(input) !== '/api/v1/auth/login') {
+  if (generation !== resourceGeneration() || init.signal?.aborted) return response;
+  if (response.status === 401 && String(input) !== '/api/v1/auth/login') {
     window.dispatchEvent(new Event('sentinel:session-expired'));
+  }
+  if (response.ok && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(init.method?.toUpperCase() ?? 'GET')) {
+    invalidateWrite(String(input));
   }
   return response;
 }

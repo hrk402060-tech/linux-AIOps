@@ -13,6 +13,18 @@ function setup() {
   return fetchMock;
 }
 afterEach(() => vi.unstubAllGlobals());
+it('keeps model configuration readable during refresh, then clears it on revocation', async () => {
+  const http = setup();
+  await screen.findByText('DeepSeek');
+  let finish!: (value: Response) => void;
+  http.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  fireEvent.click(screen.getByRole('button', { name: '刷新漏洞模型配置' }));
+  expect(document.querySelector('.ant-spin-blur')).toBeNull();
+  expect(screen.getByText('DeepSeek')).toBeVisible();
+  finish(response({ detail: '已撤权' }, 403));
+  await screen.findByText('已撤权');
+  expect(screen.queryByText('DeepSeek')).toBeNull();
+});
 it('distinguishes saved credentials from a connected external vulnerability engine', async () => {
   const fetchMock = setup();
   const localRow = within((await screen.findByText('本地研判引擎')).closest('tr')!);

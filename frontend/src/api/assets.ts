@@ -1,4 +1,4 @@
-import { apiFetch } from './client';
+import { ApiError, apiFetch } from './client';
 import { apiErrorMessage } from '../utils/api-error-message';
 import type { Asset, AssetCleanupPreview, AssetCreate, AssetLifecycleStatus, AssetUpdate } from '../types/asset';
 
@@ -14,14 +14,14 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-    throw new Error(apiErrorMessage(body?.detail, '请求失败，请稍后重试'));
+    throw new ApiError(apiErrorMessage(body?.detail, '请求失败，请稍后重试'), response.status);
   }
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T);
 }
 
-export function getAssets(lifecycle = 'active'): Promise<Asset[]> {
+export function getAssets(lifecycle = 'active', signal?: AbortSignal): Promise<Asset[]> {
   const url = lifecycle === 'active' ? endpoint : endpoint + '?lifecycle=' + encodeURIComponent(lifecycle);
-  return request<Asset[]>(url);
+  return request<Asset[]>(url, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined);
 }
 
 export function createAsset(payload: AssetCreate): Promise<Asset> {

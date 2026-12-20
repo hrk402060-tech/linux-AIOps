@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PageKey } from '../App';
@@ -10,7 +10,9 @@ vi.mock('../api/system', () => ({ getPlatformPreferences: vi.fn() }));
 function Harness() {
   const [page, setPage] = useState<PageKey>('dashboard');
   const platform = usePlatformPreferences('preference-user', page, setPage);
-  return <><output aria-label="当前页面">{page}</output><output aria-label="平台名称">{platform.platform_name}</output></>;
+  return <><output aria-label="当前页面">{page}</output><output aria-label="平台名称">{platform.platform_name}</output>
+    <button onClick={() => setPage('assets')}>资产</button>
+    <button onClick={() => setPage('dashboard')}>总览</button></>;
 }
 beforeEach(() => {
   localStorage.clear();
@@ -33,6 +35,28 @@ it.each(['memory', 'link'])('does not replace an existing %s page selection', as
   else window.history.replaceState({}, '', '/?page=assets');
   render(<Harness />);
   await screen.findByText('运维平台');
+  expect(screen.getByLabelText('当前页面')).toHaveTextContent('dashboard');
+});
+it.each(['navigate', 'typing'])('never takes over after user intent while the default page is pending: %s', async (action) => {
+  let finish!: (result: typeof defaultPlatformPreferences) => void;
+  vi.mocked(getPlatformPreferences).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<Harness />);
+  if (action === 'navigate') {
+    fireEvent.click(screen.getByText('资产'));
+    fireEvent.click(screen.getByText('总览'));
+  } else fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  await act(async () => finish({ ...defaultPlatformPreferences, default_page: 'server-monitoring', platform_name: '运维平台' }));
+  expect(document.title).toBe('运维平台');
+  expect(screen.getByLabelText('当前页面')).toHaveTextContent('dashboard');
+});
+it('ignores older preferences that arrive after a settings save', async () => {
+  let finish!: (result: typeof defaultPlatformPreferences) => void;
+  vi.mocked(getPlatformPreferences).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  render(<Harness />);
+  act(() => window.dispatchEvent(new Event('sentinel:preferences-changed')));
+  await screen.findByText('运维平台');
+  await act(async () => finish({ ...defaultPlatformPreferences, platform_name: '旧平台', default_page: 'server-monitoring' }));
+  expect(document.title).toBe('运维平台');
   expect(screen.getByLabelText('当前页面')).toHaveTextContent('dashboard');
 });
 it('refreshes name, density and timezone immediately after a saved settings event', async () => {

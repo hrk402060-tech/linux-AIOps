@@ -1,50 +1,45 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Input, Select, Spin, Tag, Tooltip, message } from 'antd';
+import { Button, Input, Select, Spin, Tag, Tooltip } from 'antd';
 import { Archive, ArchiveRestore, Bot, CheckCircle2, CircleAlert, ClipboardCheck, Info, Send, ShieldCheck } from 'lucide-react';
 
 import { getAssets } from '../api/assets';
-import type { Asset } from '../types/asset';
+import { useResource } from '../hooks/useResource';
 import { TerminalChatMarkdown } from '../components/TerminalChatMarkdown';
 import { OperationsConversationSidebar } from '../components/OperationsConversationSidebar';
 import { useOperationsConversations } from './useOperationsConversations';
 import type { OpsAssistantMessage, OpsAssistantChatResponse } from '../api/ops-assistant';
 import './operations-assistant.css';
 
-interface Props { userId?: string; initialAssetId?: string; initialContext?: string; }
+interface Props { userId?: string; canReadAssets: boolean; initialAssetId?: string; initialContext?: string; }
 
-export function OperationsAssistantPage({ userId = '', initialAssetId, initialContext }: Props) {
-  return <OperationsAssistantWorkspace key={userId} initialAssetId={initialAssetId} initialContext={initialContext} />;
+export function OperationsAssistantPage({ userId = '', ...props }: Props) {
+  return <OperationsAssistantWorkspace key={userId} {...props} />;
 }
 
-function OperationsAssistantWorkspace({ initialAssetId, initialContext }: Pick<Props, 'initialAssetId' | 'initialContext'>) {
-  const [assets, setAssets] = useState<Asset[]>([]);
-  const [assetsLoading, setAssetsLoading] = useState(true);
-  const [messageApi, holder] = message.useMessage();
+function OperationsAssistantWorkspace({ initialAssetId, initialContext, canReadAssets }: Omit<Props, 'userId'>) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const assistant = useOperationsConversations({ restoreLatest: !initialAssetId && !initialContext });
+  const servers = useResource(['assets', 'enabled'], signal => getAssets('enabled', signal), {
+    enabled: canReadAssets && !assistant.locked,
+  });
   const initialApplied = useRef(false);
 
   useEffect(() => {
-    let active = true;
-    setAssetsLoading(true);
-    const expire = () => { active = false; setAssets([]); setEditingId(null); setEditingTitle(''); messageApi.destroy(); };
+    const expire = () => { initialApplied.current = true; setEditingId(null); setEditingTitle(''); };
     window.addEventListener('sentinel:session-expired', expire);
-    getAssets('enabled').then((items) => {
-      if (active) setAssets(items);
-    }).catch((error) => {
-      if (active) messageApi.warning(error instanceof Error ? error.message : '服务器资产加载失败，可继续进行通用问答');
-    }).finally(() => { if (active) setAssetsLoading(false); });
-    return () => { active = false; window.removeEventListener('sentinel:session-expired', expire); };
-  }, [messageApi]);
+    return () => window.removeEventListener('sentinel:session-expired', expire);
+  }, []);
   useEffect(() => {
-    if (initialApplied.current || assetsLoading || (!initialAssetId && !initialContext)) return;
-    initialApplied.current = true;
-    assistant.newDraft();
-    if (initialAssetId && assets.some((asset) => asset.id === initialAssetId)) assistant.setAssetId(initialAssetId);
     if (initialContext) assistant.setContext(initialContext);
-  }, [assetsLoading, assets, initialAssetId, initialContext]);
+  }, []);
+  useEffect(() => {
+    if (initialApplied.current || !initialAssetId || servers.loading) return;
+    initialApplied.current = true;
+    if (!assistant.active && !assistant.sending && !assistant.detailLoading && !assistant.assetId
+      && servers.data?.some((asset) => asset.id === initialAssetId)) assistant.setAssetId(initialAssetId);
+  }, [servers.loading, servers.data, initialAssetId]);
   const saveTitle = async () => {
     const title = editingTitle.trim();
     if (!title) return;
@@ -53,7 +48,7 @@ function OperationsAssistantWorkspace({ initialAssetId, initialContext }: Pick<P
   const activeMessages = assistant.active?.messages ?? [];
   const canSend = !assistant.locked && !assistant.sending && !assistant.detailLoading && !assistant.listLoading && !assistant.archived && !assistant.active?.archived && Boolean(assistant.question.trim());
 
-  return <section className="operations-assistant-page">{holder}
+  return <section className="operations-assistant-page">
     <div className="page-heading">
       <div><h1>AI 运维助手</h1></div>
       {assistant.active ? <Button aria-label={assistant.active.archived ? '恢复会话' : '归档会话'} icon={assistant.active.archived ? <ArchiveRestore size={16} /> : <Archive size={16} />} disabled={assistant.sending || assistant.detailLoading || assistant.locked} onClick={() => void assistant.update({ archived: !assistant.active?.archived })}>{assistant.active.archived ? '恢复会话' : '归档会话'}</Button> : null}
@@ -71,7 +66,15 @@ function OperationsAssistantWorkspace({ initialAssetId, initialContext }: Pick<P
         <div className="operations-assistant-context">
           <div className="operations-assistant-context-field">
             <label htmlFor="operations-assistant-asset">关联服务器（可选）</label>
-            <Select id="operations-assistant-asset" aria-label="关联服务器" allowClear showSearch optionFilterProp="label" loading={assetsLoading} disabled={Boolean(assistant.active) || assistant.locked} placeholder="通用问答，不绑定服务器" value={assistant.assetId} onChange={assistant.setAssetId} options={assets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} />
+            <Select id="operations-assistant-asset" aria-label="关联服务器" allowClear showSearch optionFilterProp="label"
+              loading={servers.loading} disabled={!servers.data || Boolean(assistant.active) || assistant.locked}
+              placeholder={canReadAssets ? '通用问答，不绑定服务器' : '无服务器查看权限'}
+              value={servers.data ? assistant.assetId : undefined} onChange={assistant.setAssetId}
+              options={servers.data?.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} />
+            {servers.error && <div role="alert">
+              {servers.data ? '服务器列表刷新失败，仍显示上次结果' : '服务器列表加载失败，可继续通用问答'}
+              <Button size="small" loading={servers.loading || servers.refreshing} onClick={() => void servers.refresh()}>重试加载服务器</Button>
+            </div>}
           </div>
           <div className="operations-assistant-context-field">
             <label htmlFor="operations-assistant-evidence">补充只读证据（可选）</label>

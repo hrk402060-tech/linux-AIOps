@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +27,19 @@ function response(body: unknown, status = 200) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('CmdbPage', () => {
+  it('shows the catalog before assets resolve and restores the selected service and search on return', async () => {
+    const request = vi.fn().mockResolvedValueOnce(response(tree)).mockImplementation(() => new Promise(() => undefined));
+    vi.stubGlobal('fetch', request);
+    const view = render(<CmdbPage currentUser={admin} />);
+    fireEvent.click(await screen.findByRole('button', { name: '选择服务 支付 API' }));
+    fireEvent.change(screen.getByLabelText('搜索目录'), { target: { value: '支付' } });
+    view.unmount();
+    render(<CmdbPage currentUser={admin} />);
+    expect(screen.getByLabelText('搜索目录')).toHaveValue('支付');
+    expect(screen.getByRole('complementary', { name: '服务详情' })).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it('jumps with the exact service ID and restores the selected service', async () => {
     const catalog = structuredClone(tree);
     const services = catalog.businesses[0].applications[0].services;

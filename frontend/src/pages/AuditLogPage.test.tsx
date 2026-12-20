@@ -4,6 +4,23 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AuditLogPage } from './AuditLogPage';
 
 afterEach(() => vi.unstubAllGlobals());
+it('restores the confirmed audit query and rows without confusing a late response from a different query', async () => {
+  const request = vi.fn().mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValueOnce({
+    ok: true, json: async () => ({ total: 1, items: [{ id: 'audit-1', action: '确认维护', operator: 'alice',
+      source: 'event_disposition', target: 'issue', detail: '已复核', occurred_at: '2026-10-03T01:00:00Z' }] }),
+  });
+  vi.stubGlobal('fetch', request);
+  const first = render(<AuditLogPage />);
+  const operator = screen.getByLabelText('审计操作人');
+  fireEvent.change(operator, { target: { value: 'alice' } });
+  fireEvent.keyDown(operator, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  await screen.findByText('确认维护');
+  first.unmount();
+  render(<AuditLogPage />);
+  expect(screen.getByLabelText('审计操作人')).toHaveValue('alice');
+  expect(screen.getByText('确认维护')).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(2);
+});
 it('filters cluster audits using the Kubernetes source', async () => {
   const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ total: 0, items: [] }) });
   vi.stubGlobal('fetch', fetchMock);

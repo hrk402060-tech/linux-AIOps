@@ -19,8 +19,9 @@ const base = '/api/v1/system/data-jobs';
 export async function getCleanupPreview(): Promise<CleanupPreview> {
   return parseApiResponse<CleanupPreview>(await apiFetch(`${base}/preview`), '清理范围统计失败');
 }
-export async function getSettingsDataJobs(): Promise<{ items: SettingsDataJob[] }> {
-  return parseApiResponse<{ items: SettingsDataJob[] }>(await apiFetch(base), '数据任务加载失败');
+export async function getSettingsDataJobs(signal?: AbortSignal): Promise<{ items: SettingsDataJob[] }> {
+  const init = signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined;
+  return parseApiResponse<{ items: SettingsDataJob[] }>(await apiFetch(base, init), '数据任务加载失败');
 }
 export async function createSettingsDataJob(payload: {
   kind: SettingsDataJob['kind']; confirmation: string; backup_job_id?: string;

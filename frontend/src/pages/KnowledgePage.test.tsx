@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,17 +53,40 @@ function response(body: unknown, status = 200) {
 describe('KnowledgePage', () => {
   beforeEach(() => {
     sessionStorage.setItem('sentinel-session-token', 'test-token');
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce(response(summary))
-      .mockResolvedValueOnce(response([advisory]))
-      .mockResolvedValueOnce(response(sources))
-      .mockResolvedValueOnce(response(releases))
-      .mockResolvedValueOnce(response([]))
-      .mockResolvedValueOnce(response(coverage))
-      .mockResolvedValueOnce(response(backfills)));
+    const bodies: Record<string, unknown> = {
+      summary, coverage, advisories: [advisory], sources, releases, 'sync-runs': [], backfills,
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => response(bodies[url.split('/').at(-1)!])));
   });
 
   afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+  it('shows real summaries while coverage is pending and loads other tabs on demand', async () => {
+    vi.mocked(fetch).mockImplementation(async input => String(input).endsWith('/summary')
+      ? new Response(JSON.stringify(summary)) : new Promise<Response>(() => undefined));
+    render(<KnowledgePage />);
+    expect(screen.queryByText('未发布')).not.toBeInTheDocument();
+    expect(screen.queryAllByText('0')).toHaveLength(0);
+    expect(await screen.findByText('2026.09.03')).toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url).sort()).toEqual([
+      '/api/v1/knowledge/coverage', '/api/v1/knowledge/summary',
+    ]);
+  });
+
+  it('restores the active tab and filters, but hides rows on permission loss', async () => {
+    const view = render(<KnowledgePage />);
+    fireEvent.click(screen.getByRole('tab', { name: '公告库' }));
+    await screen.findByText('CVE-2026-1001');
+    fireEvent.change(screen.getByPlaceholderText('搜索 CVE、公告号、标题或来源'), { target: { value: '1001' } });
+    view.unmount();
+    vi.mocked(fetch).mockImplementation(async () => new Response('{"detail":"未授权"}', { status: 403 }));
+    render(<KnowledgePage />);
+    expect(screen.getByDisplayValue('1001')).toBeInTheDocument();
+    expect(screen.getByText('CVE-2026-1001')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('刷新'));
+    await screen.findByText(/未授权/);
+    expect(screen.queryByText('CVE-2026-1001')).not.toBeInTheDocument();
+  });
 
   it('shows the active vendor advisory evidence', async () => {
     render(<ConfigProvider><KnowledgePage /></ConfigProvider>);

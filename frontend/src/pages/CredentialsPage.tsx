@@ -1,5 +1,5 @@
 import { platformDateTimeOptions } from '../utils/platformPreferences';
-import { useEffect, useMemo, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useState } from 'react';
 import {
   Button,
   Empty,
@@ -16,6 +16,9 @@ import { KeyRound, KeySquare, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lu
 
 import { createCredential, deleteCredential, getCredentials, updateCredential } from '../api/credentials';
 import { CredentialFormDrawer } from '../components/CredentialFormDrawer';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { useResource } from '../hooks/useResource';
+import { resourceGeneration, updateResource } from '../hooks/resourceStore';
 import type { Credential, CredentialCreate, CredentialType, CredentialUpdate } from '../types/credential';
 
 type FilterType = 'all' | CredentialType;
@@ -26,8 +29,10 @@ function formatDate(value: string | null): string {
 }
 
 export function CredentialsPage() {
-  const [items, setItems] = useState<Credential[]>([]);
-  const [loading, setLoading] = useState(true);
+  const key = ['credentials', useId()];
+  const { data: items, error, loading, refreshing, refresh } = useResource(key, getCredentials, { volatile: true });
+  const [scope] = useState(resourceGeneration);
+  const denied = scope !== resourceGeneration() || (!!error && 'status' in error && (error.status === 401 || error.status === 403));
   const [submitting, setSubmitting] = useState(false);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
@@ -35,16 +40,11 @@ export function CredentialsPage() {
   const [editing, setEditing] = useState<Credential | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
 
-  const load = async () => {
-    setLoading(true);
-    try { setItems(await getCredentials()); }
-    catch (error) { messageApi.error(error instanceof Error ? error.message : '加载失败'); }
-    finally { setLoading(false); }
-  };
+  useLayoutEffect(() => {
+    if (denied) { setDrawerOpen(false); setEditing(null); setQuery(''); }
+  }, [denied]);
 
-  useEffect(() => { void load(); }, []);
-
-  const filtered = useMemo(() => items.filter((item) => {
+  const filtered = useMemo(() => items?.filter((item) => {
     const matchesType = filter === 'all' || item.credential_type === filter;
     const keyword = query.trim().toLowerCase();
     const matchesQuery = !keyword || `${item.name} ${item.username}`.toLowerCase().includes(keyword);
@@ -59,7 +59,6 @@ export function CredentialsPage() {
       messageApi.success(editing ? '凭据已更新' : '凭据已创建');
       setDrawerOpen(false);
       setEditing(null);
-      await load();
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '保存失败'); }
     finally { setSubmitting(false); }
   };
@@ -67,7 +66,7 @@ export function CredentialsPage() {
   const remove = async (item: Credential) => {
     try {
       await deleteCredential(item.id);
-      setItems((current) => current.filter((credential) => credential.id !== item.id));
+      updateResource<Credential[]>(key, (current) => current.filter((credential) => credential.id !== item.id));
       messageApi.success('凭据已删除');
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '删除失败'); }
   };
@@ -82,28 +81,28 @@ export function CredentialsPage() {
     { title: '操作', key: 'actions', width: 104, align: 'right', render: (_, item) => <div className="row-actions"><Tooltip title="编辑"><Button type="text" icon={<Pencil size={17} />} aria-label={`编辑 ${item.name}`} onClick={() => { setEditing(item); setDrawerOpen(true); }} /></Tooltip><Popconfirm title="删除凭据" description="删除后无法恢复。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => remove(item)}><Tooltip title="删除"><Button type="text" danger icon={<Trash2 size={17} />} aria-label={`删除 ${item.name}`} /></Tooltip></Popconfirm></div> },
   ];
 
-  const passwordCount = items.filter((item) => item.credential_type === 'password').length;
-  const privateKeyCount = items.length - passwordCount;
+  const passwordCount = items?.filter((item) => item.credential_type === 'password').length;
 
   return (
     <section className="credentials-page">
       {contextHolder}
-      <div className="page-heading"><div><h1>凭据管理</h1></div><Button type="primary" icon={<Plus size={17} />} onClick={() => { setEditing(null); setDrawerOpen(true); }}>新建凭据</Button></div>
+      <div className="page-heading"><div><h1>凭据管理</h1></div><Button type="primary" disabled={denied} icon={<Plus size={17} />} onClick={() => { setEditing(null); setDrawerOpen(true); }}>新建凭据</Button></div>
       <div className="metric-band">
-        <div><span>凭据总数</span><strong>{items.length}</strong></div>
-        <div><span>密码认证</span><strong>{passwordCount}</strong></div>
-        <div><span>私钥认证</span><strong>{privateKeyCount}</strong></div>
-        <div><span>加密版本</span><strong className="metric-text">{items[0]?.key_version ?? 'v1'}</strong></div>
+        <div><span>凭据总数</span><strong>{items?.length ?? '—'}</strong></div>
+        <div><span>密码认证</span><strong>{passwordCount ?? '—'}</strong></div>
+        <div><span>私钥认证</span><strong>{items && passwordCount !== undefined ? items.length - passwordCount : '—'}</strong></div>
+        <div><span>加密版本</span><strong className="metric-text">{items?.[0]?.key_version ?? '—'}</strong></div>
       </div>
+      <ResourceFailure title="凭据列表" error={error} retained={!!items} refresh={refresh} />
       <div className="table-toolbar">
         <Input allowClear prefix={<Search size={16} />} placeholder="搜索名称或用户" value={query} onChange={(event) => setQuery(event.target.value)} />
         <Segmented value={filter} onChange={(value) => setFilter(value as FilterType)} options={[{ label: '全部', value: 'all' }, { label: '密码', value: 'password' }, { label: 'SSH 私钥', value: 'private_key' }]} />
-        <Tooltip title="刷新"><Button icon={<RefreshCw size={17} />} aria-label="刷新" loading={loading} onClick={() => void load()} /></Tooltip>
+        <Tooltip title="刷新"><Button icon={<RefreshCw size={17} />} aria-label="刷新" loading={loading || refreshing} onClick={() => void refresh()} /></Tooltip>
       </div>
       <div className="table-frame">
-        <Table<Credential> rowKey="id" columns={columns} dataSource={filtered} loading={loading} pagination={{ pageSize: 10, showSizeChanger: false }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无凭据"><Button type="primary" icon={<Plus size={16} />} onClick={() => setDrawerOpen(true)}>新建凭据</Button></Empty> }} scroll={{ x: 900 }} />
+        <Table<Credential> rowKey="id" columns={columns} dataSource={filtered} loading={loading} pagination={{ pageSize: 10, showSizeChanger: false }} locale={{ emptyText: !items ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无凭据"><Button type="primary" icon={<Plus size={16} />} onClick={() => setDrawerOpen(true)}>新建凭据</Button></Empty> }} scroll={{ x: 900 }} />
       </div>
-      <CredentialFormDrawer open={drawerOpen} credential={editing} submitting={submitting} onClose={() => { setDrawerOpen(false); setEditing(null); }} onSubmit={save} />
+      {!denied ? <CredentialFormDrawer open={drawerOpen} credential={editing} submitting={submitting} onClose={() => { setDrawerOpen(false); setEditing(null); }} onSubmit={save} /> : null}
     </section>
   );
 }

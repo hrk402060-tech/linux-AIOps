@@ -1,21 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useResource } from '../../hooks/useResource';
 
-interface Result<T> { key: string; data: T | null; error: string; loading: boolean }
-
-export function useMonitoringRequest<T>(key: string, request: (signal: AbortSignal) => Promise<T>) {
-  const [result, setResult] = useState<Result<T>>({ key: '', data: null, error: '', loading: true });
+export function useMonitoringRequest<T>(key: readonly unknown[], request: (signal: AbortSignal) => Promise<T>, revision: number) {
+  const result = useResource(['monitoring', ...key], request, {
+    staleMs: 15_000, pollMs: 60_000, maxAgeMs: 120_000, cancelOnUnmount: true,
+  });
+  const lastRevision = useRef(revision);
+  const { refresh } = result;
   useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    setResult({ key, data: null, error: '', loading: true });
-    void request(controller.signal).then(
-      (data) => { if (current) setResult({ key, data, error: '', loading: false }); },
-      (error: unknown) => {
-        if (current) setResult({ key, data: null, loading: false,
-          error: error instanceof Error ? error.message : '监控请求失败，请重试' });
-      },
-    );
-    return () => { current = false; controller.abort(); };
-  }, [key, request]);
-  return result.key === key ? result : { key, data: null, error: '', loading: true };
+    if (revision === lastRevision.current) return;
+    lastRevision.current = revision;
+    void refresh();
+  }, [revision, refresh]);
+  return result;
 }
