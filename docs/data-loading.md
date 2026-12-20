@@ -40,6 +40,12 @@ const list = useResource(['assets', lifecycle], signal => getAssets(lifecycle, s
 
 查询按键合并在途请求。完整结果按 `id` 和字段复用未改变的记录，顺序和删除以服务端为准。容量超过 64 个键时优先淘汰未订阅项，页面状态最多 160 项。需要离开时取消的查询传 `cancelOnUnmount`，仅限当前视图的数据传 `volatile`，并把取消信号传到请求端。
 
+## 首次传输
+
+HTTP 与 HTTPS 站点在 `/assets/` 下对支持 gzip 的客户端动态压缩至少 1 KiB 的 JS 和 CSS，压缩级别为 5。`Vary: Accept-Encoding` 区分不同编码。未启用 gzip 的客户端仍可取得原文件。登录、API 和终端代理沿用原有配置。
+
+验收时打开浏览器网络面板，禁用缓存后重新加载登录页，检查主脚本、登录脚本和样式表的 `Content-Encoding` 及传输大小。随后使用同一编码的 `ETag` 发起 `If-None-Match` 请求，文件未变时应得到 `304` 和空正文。压缩响应可使用弱 ETag。单文件挂载配置的环境需确认容器内实际配置与候选文件一致，再执行 `nginx -t` 和重载。
+
 ## 验收
 
 在 `frontend` 执行 `pnpm check:reads`、`node --test scripts/check-page-reads.cases.mjs` 和 `pnpm build`。构建按语法检查 `src/pages`、`src/components` 和 `src/hooks` 中的常见直接读取。登录、实时会话、专用详情和审批等存量例外按文件、函数和次数限定。动态导入和自定义请求仍需人工评审。

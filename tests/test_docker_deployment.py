@@ -13,6 +13,7 @@ REQUIRED_DEPLOYMENT_FILES = (
     "backend/entrypoint.sh",
     "frontend/Dockerfile",
     "frontend/nginx.conf",
+    "frontend/nginx.production.conf",
     "deploy/.env.example",
     "docs/deployment.md",
     "scripts/verify_deployment.sh",
@@ -33,6 +34,23 @@ class DockerDeploymentTest(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIn(marker, compose)
         self.assertIn("healthcheck:", compose)
+
+    def test_compression_is_scoped_to_public_assets(self) -> None:
+        for name in ("nginx.conf", "nginx.production.conf"):
+            with self.subTest(config=name):
+                config = (PROJECT_ROOT / "frontend" / name).read_text(encoding="utf-8")
+                before, location, rest = config.partition("location /assets/ {")
+                self.assertTrue(location, "Missing dedicated static asset location")
+                assets, _, after = rest.partition("}")
+                self.assertNotIn("gzip on;", before + after)
+                self.assertIn("gzip on;", assets)
+                self.assertIn("gzip_vary on;", assets)
+                self.assertIn("gzip_min_length 1024;", assets)
+                self.assertIn("gzip_proxied any;", assets)
+                types = assets.partition("gzip_types ")[2].partition(";")[0].split()
+                self.assertTrue({"application/javascript", "text/javascript", "text/css"} <= set(types))
+                self.assertNotIn("add_header ", assets, "Keep inherited security headers")
+                self.assertNotIn("proxy_pass ", assets)
 
     def test_compose_does_not_contain_acceptance_secrets(self) -> None:
         compose = (PROJECT_ROOT / "compose.yaml").read_text(encoding="utf-8")
