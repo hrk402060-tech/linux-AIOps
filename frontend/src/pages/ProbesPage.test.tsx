@@ -93,7 +93,7 @@ describe('ProbesPage', () => {
     render(<ProbesPage currentUser={currentUser} initialServiceId="service-selected"
       initialProbe={{ id: 'probe-page-2', name: '指定健康检查' }} />);
     await waitFor(() => expect(getProbeResults).toHaveBeenCalledWith('probe-page-2', 1));
-    expect(getProbes).toHaveBeenCalledWith('service-selected', 1);
+    expect(getProbes).toHaveBeenCalledWith('service-selected', 1, expect.any(AbortSignal));
     expect(screen.getByText('指定健康检查')).toBeInTheDocument();
     expect(runProbe).not.toHaveBeenCalled();
   });

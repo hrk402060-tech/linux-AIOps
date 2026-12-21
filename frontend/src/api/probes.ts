@@ -75,10 +75,10 @@ function request<T>(url: string, options?: RequestInit): Promise<T> {
   return apiFetch(url, {
     ...options,
     headers: options?.body ? { 'Content-Type': 'application/json' } : undefined,
-    signal: AbortSignal.timeout(20_000),
+    signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
   }).then((response) => parseApiResponse<T>(response, '拨测请求失败'));
 }
-export function getProbes(serviceId?: string, page = 1): Promise<{ items: HttpProbe[]; total: number }> {
+export function getProbes(serviceId?: string, page = 1, signal?: AbortSignal): Promise<{ items: HttpProbe[]; total: number }> {
   const params = new URLSearchParams({ offset: String((page - 1) * 10), limit: '10' });
   if (serviceId) params.set('service_id', serviceId);
   type ListItem = Omit<HttpProbe, 'enabled' | 'latest_result' | 'current_status'> & {
@@ -86,7 +86,7 @@ export function getProbes(serviceId?: string, page = 1): Promise<{ items: HttpPr
     current_status?: ProbeCurrentStatus;
     latest_run: ProbeResult | null;
   };
-  return request<{ total: number; items: ListItem[] }>(`${endpoint}?${params}`).then((data) => ({
+  return request<{ total: number; items: ListItem[] }>(`${endpoint}?${params}`, { signal }).then((data) => ({
     total: data.total,
     items: data.items.map((item) => ({
       ...item,

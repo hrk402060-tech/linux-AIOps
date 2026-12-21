@@ -11,6 +11,7 @@ import { getAssets } from '../api/assets';
 import { CmdbCatalogTree, flattenCmdbTree } from '../components/CmdbCatalogTree';
 import { CmdbDetailPanel } from '../components/CmdbDetailPanel';
 import { CmdbEntityModal } from '../components/CmdbEntityModal';
+import { LastSuccessfulRead, ResourceFailure } from '../components/ResourceFailure';
 import type { CmdbBusinessTree, CmdbEntityPayload, CmdbEntityRow, CmdbEntityType, CmdbLifecycleStatus, CmdbServiceAsset } from '../types/cmdb';
 import './cmdb-catalog.css';
 
@@ -109,8 +110,9 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
     {isAdmin ? row.entity.lifecycle_status === 'archived' ? <Tooltip title="恢复"><Button type="text" icon={<RotateCcw size={16} />} aria-label={`恢复${row.entity.name}`} onClick={() => changeLifecycle(row, 'active')} /></Tooltip> : <Tooltip title="归档"><Button type="text" icon={<Archive size={16} />} aria-label={`归档${row.entity.name}`} onClick={() => changeLifecycle(row, 'archived')} /></Tooltip> : null}
   </Space>;
   return <section className="cmdb-page">{holder}<div className="page-heading"><div><h1>业务服务</h1></div><Space className="cmdb-heading-actions"><Button aria-label="自动发现预览" loading={discoveryLoading} onClick={() => void openDiscovery()}>自动发现预览</Button><Button aria-label="刷新业务服务" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} />{canWrite ? <><Button type="primary" icon={<Plus size={17} />} aria-label="新建业务系统" onClick={() => openCreate('business')}>新建业务</Button><Button onClick={() => openCreate('application')}>新建应用</Button><Button onClick={() => openCreate('service')}>新建服务</Button><Button onClick={() => openCreate('api')}>新建 API</Button></> : <Tag color="blue">审计员只读</Tag>}</Space></div>
-    {loadError ? <Alert type={catalog.data ? 'warning' : 'error'} showIcon message="配置项数据读取失败" description={loadError.message} action={<Button onClick={() => void catalog.refresh()}>重试</Button>} /> : null}
-    {canReadAssets && servers.error ? <Alert type="warning" message="服务器选项读取失败" description={servers.error.message}
+    <ResourceFailure title="配置项数据" {...catalog} retained={!!catalog.data} />
+    {canReadAssets && servers.error ? <Alert type="warning" message="服务器选项读取失败"
+      description={<>{servers.error.message}{servers.data && <LastSuccessfulRead updatedAt={servers.updatedAt} />}</>}
       action={<Button onClick={() => void servers.refresh()}>重新加载服务器</Button>} /> : null}
     {!loading && !loadError && !businesses.length ? <Alert type="info" showIcon message="业务服务还没有编目数据" description="先创建业务系统，再补充应用、服务和 API；服务绑定服务器后，监控、告警和漏洞才能形成影响关系。" action={canWrite ? <Button type="link" onClick={() => openCreate('business')}>开始建模</Button> : null} /> : null}
     <div hidden={Boolean(loadError && !catalog.data)} className={`cmdb-data-shell${loading ? ' is-loading' : ''}`}>

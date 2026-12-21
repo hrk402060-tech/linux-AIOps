@@ -198,6 +198,7 @@ it('retains available sources and marks failed source metrics as unknown', async
   renderPage();
   await loaded();
   expect(screen.getByRole('alert')).toHaveTextContent('定时扫描');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('上次成功读取');
   expect(within(screen.getByTestId('automation-metric-schedules')).getByText('—')).toBeInTheDocument();
   expect(screen.getByLabelText('查看任务：生产基线检查')).toBeInTheDocument();
 });
@@ -210,6 +211,7 @@ it('keeps previous rows when their refresh fails without presenting them as fres
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('基线合规'));
   expect(screen.getByLabelText('查看任务：生产基线检查')).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('保留上次数据');
+  expect(screen.getByRole('alert')).toHaveTextContent('基线合规上次成功读取');
 });
 
 it('includes real approval and change records in search, filters and record navigation', async () => {

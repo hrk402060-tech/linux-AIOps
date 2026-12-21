@@ -1,12 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
-import { getDashboard } from '../api/dashboard';
+import { getDashboardSection as getDashboard } from '../api/dashboard';
 import { dashboardFixture } from '../test/dashboardFixture';
 import { readResource, resetResources } from './resourceStore';
-import { useDashboardSnapshot } from './useDashboardSnapshot';
+import { useDashboardSnapshot as useSection } from './useDashboardSnapshot';
 
-vi.mock('../api/dashboard', () => ({ getDashboard: vi.fn() }));
+vi.mock('../api/dashboard', () => ({ getDashboardSection: vi.fn() }));
+const useDashboardSnapshot = () => useSection('services');
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: Error) => void;
@@ -89,7 +90,7 @@ it.each([401, 403])('clears visible and cached data after a current %s response'
   vi.mocked(getDashboard).mockRejectedValue(new ApiError('权限已失效', status));
   await act(async () => view.result.current.refresh());
   expect(view.result.current.data).toBeUndefined();
-  expect(readResource(['dashboard'])).toBeUndefined();
+  expect(readResource(['dashboard', 'services'])).toBeUndefined();
   expect(view.result.current.loading).toBe(false);
 });
 
@@ -123,14 +124,14 @@ it('aborts the old scope and prevents late success from replacing the new scope'
   const pending = deferred<typeof dashboardFixture>();
   vi.mocked(getDashboard).mockReturnValueOnce(pending.promise);
   const first = renderHook(useDashboardSnapshot);
-  const signal = vi.mocked(getDashboard).mock.calls[0][0];
+  const signal = vi.mocked(getDashboard).mock.calls[0][1];
   first.unmount();
   resetResources();
   expect(signal?.aborted).toBe(true);
   const second = renderHook(useDashboardSnapshot);
   await waitFor(() => expect(second.result.current.loading).toBe(false));
   await act(async () => pending.resolve({ ...dashboardFixture, assets: { ...dashboardFixture.assets, total: 999 } }));
-  expect(readResource<typeof dashboardFixture>(['dashboard'])?.assets.total).toBe(4);
+  expect(readResource<typeof dashboardFixture>(['dashboard', 'services'])?.assets.total).toBe(4);
 });
 
 it('does not let an old scope failure clear a new scope snapshot', async () => {
@@ -142,7 +143,7 @@ it('does not let an old scope failure clear a new scope snapshot', async () => {
   const second = renderHook(useDashboardSnapshot);
   await waitFor(() => expect(second.result.current.loading).toBe(false));
   await act(async () => pending.reject(new ApiError('旧权限已撤销', 403)));
-  expect(readResource<typeof dashboardFixture>(['dashboard'])?.assets.total).toBe(4);
+  expect(readResource<typeof dashboardFixture>(['dashboard', 'services'])?.assets.total).toBe(4);
 });
 
 it('discards pending responses after session expiry', async () => {
@@ -153,5 +154,5 @@ it('discards pending responses after session expiry', async () => {
   await act(async () => pending.resolve(dashboardFixture));
   expect(view.result.current.data).toBeUndefined();
   expect(view.result.current.error?.message).toContain('会话已失效');
-  expect(readResource(['dashboard'])).toBeUndefined();
+  expect(readResource(['dashboard', 'services'])).toBeUndefined();
 });

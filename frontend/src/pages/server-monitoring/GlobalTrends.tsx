@@ -20,7 +20,7 @@ export function GlobalTrends({ assets, hours, revision }: { assets: FleetAsset[]
     <div className="fleet-section-heading"><div><h2>全局资源趋势</h2><p>当前筛选范围 · {assets.length} 台服务器 · 最近 {hours} 小时</p></div>
       <span className="fleet-neutral-badge">CPU {cpuCount} 台有效 / 内存 {memoryCount} 台有效</span></div>
     <p className="fleet-method">CPU、内存分别按有效服务器等权平均；每台服务器每个时间桶取最后有效值，离线、过期及缺失值不补 0。悬浮查看各时间桶实际参与台数。</p>
-    <ResourceFailure title="资源趋势" error={result.error} retained={!!result.data} refresh={result.refresh} />
+    <ResourceFailure title="资源趋势" {...result} retained={!!result.data} />
     {result.loading ? <Skeleton active paragraph={{ rows: 4 }} title={false} /> : null}
     {result.data && <TrendChart title="当前筛选范围 CPU 和内存趋势" unit="%" maximum={100}
         points={(result.data?.buckets ?? []).map((point) => ({ time: point.collected_at,

@@ -15,7 +15,7 @@ const terminal: BaselineStatus[] = ['completed', 'failed', 'cancelled'];
 
 export function BaselinesPage({ embedded = false }: { embedded?: boolean }) {
   const [open, setOpen] = useState(false);
-  const { data, rows: tasks, setRows: setTasks, selected, setSelected, loading, error, refresh: load, pagination } =
+  const { data, rows: tasks, setRows: setTasks, selected, setSelected, loading, error, updatedAt, refresh: load, pagination } =
     useCheckHistory('baselines', getBaselineTasks);
   const assets = useResource(['assets', 'enabled'], signal => getAssets('enabled', signal), { enabled: open });
   const [form] = Form.useForm<{ name: string; asset_ids: string[] }>();
@@ -38,7 +38,7 @@ export function BaselinesPage({ embedded = false }: { embedded?: boolean }) {
   };
   return <section className="scan-tasks-page" aria-label="基线合规">{holder}
     <div className="page-heading">{!embedded ? <div><h1>Linux 基线与合规</h1></div> : null}<Space><Button aria-label="刷新基线任务" icon={<RefreshCw size={17} />} onClick={() => void load()} /><Button type="primary" icon={<Plus size={17} />} onClick={() => setOpen(true)}>新建检查</Button></Space></div>
-    <ResourceFailure title="基线数据" error={error} retained={!!data} refresh={load} />
+    <ResourceFailure title="基线数据" error={error} retained={!!data} updatedAt={updatedAt} refresh={load} />
     <div className="metric-band"><div><span>任务总数</span><strong>{data ? summary.total : '—'}</strong></div><div><span>检查中</span><strong>{data ? summary.running : '—'}</strong></div><div><span>最近一次已完成检查合规率</span><strong>{summary.rate == null ? '—' : `${summary.rate}%`}</strong></div><div><span>失败任务</span><strong>{data ? summary.failed : '—'}</strong></div></div>
     {loading ? <Skeleton active /> : null}
     <div hidden={!!error && !data} className={`baselines-data-shell${loading ? ' is-loading' : ''}`}>
@@ -56,7 +56,7 @@ export function BaselinesPage({ embedded = false }: { embedded?: boolean }) {
       </Space> },
     ]} /></div> : null}</div>
     <Modal title="新建基线检查" open={open} onCancel={() => setOpen(false)} onOk={() => void create()} okText="创建任务">
-      <ResourceFailure title="服务器选项" error={assets.error} retained={!!assets.data} refresh={assets.refresh} />
+      <ResourceFailure title="服务器选项" {...assets} retained={!!assets.data} />
       <Form form={form} layout="vertical"><Form.Item name="name" label="任务名称" rules={[{ required: true }, { min: 2 }]}><Input /></Form.Item><Form.Item name="asset_ids" label="目标服务器" rules={[{ required: true }]}><Select mode="multiple" loading={assets.loading} options={assets.data?.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} /></Form.Item><Tag color="green">仅执行内置 SSH 只读检查，不下发修复命令</Tag></Form></Modal>
     <Drawer title="基线检查证据" width={760} open={selected !== null} onClose={() => setSelected(null)}>{selected?.results.map((asset) => <section key={asset.asset_id}><h3>{asset.asset_name}</h3>{asset.message ? <Tag color="red">{asset.message}</Tag> : <Table<BaselineCheck> rowKey="rule_id" pagination={false} dataSource={asset.checks} columns={[{ title: '检查项', dataIndex: 'title' }, { title: '级别', dataIndex: 'severity', width: 80 }, { title: '结果', dataIndex: 'status', width: 90, render: (value) => <Tag color={value === 'passed' ? 'green' : 'red'}>{value === 'passed' ? '通过' : '不通过'}</Tag> }, { title: '实际值', dataIndex: 'observed' }, { title: '期望值', dataIndex: 'expected' }]} />}</section>)}</Drawer>
   </section>;

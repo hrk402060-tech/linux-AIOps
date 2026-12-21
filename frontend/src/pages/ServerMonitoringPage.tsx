@@ -16,7 +16,7 @@ const statusLabels: Record<string, { label: string; color: string }> = {
 export function ServerMonitoringPage() {
   const [query, setQuery] = usePageState('monitoring:summary:query', '');
   const [status, setStatus] = usePageState<string | undefined>('monitoring:summary:status', undefined);
-  const { data, loading, error, refresh, refreshing } = useResource(
+  const { data, loading, error, updatedAt, refresh, refreshing } = useResource(
     ['monitoring', 'summary'], getMonitoringSummary, { staleMs: 10_000, maxAgeMs: 120_000 },
   );
   const assets = useMemo(() => data?.monitoring_assets.filter((item) => {
@@ -30,7 +30,7 @@ export function ServerMonitoringPage() {
       <div><h1>服务器监控</h1></div>
       <div className="page-heading-actions"><Tooltip title="SSH 无 Agent，数据为准实时采集"><Tag color="blue">准实时</Tag></Tooltip><Button aria-label="刷新服务器监控" icon={<RefreshCw size={16} />} loading={loading || refreshing} onClick={() => void refresh()}>刷新</Button></div>
     </div>
-    <ResourceFailure title="服务器监控" error={error} retained={!!data} refresh={refresh} />
+    <ResourceFailure title="服务器监控" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
       <div className="server-monitoring-content">
         {data ? <div className="server-monitoring-kpis">
           <MonitorKpi label="服务器总数" value={data.assets.total} tone="neutral" icon={<Server size={18} />} />

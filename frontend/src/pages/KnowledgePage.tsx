@@ -9,6 +9,7 @@ import {
   syncKnowledgeSource,
 } from '../api/knowledge';
 import { KnowledgeImportDrawer } from '../components/KnowledgeImportDrawer';
+import { LastSuccessfulRead } from '../components/ResourceFailure';
 import type { KnowledgeBackfill, KnowledgeImportPayload, KnowledgeRelease, KnowledgeSource } from '../types/knowledge';
 import { usePageState, useResource } from '../hooks/useResource';
 import { AdvisoryTable, BackfillTable, CoverageTable, ReleaseTable, SourceTable, SyncRunTable } from '../components/KnowledgeTables';
@@ -27,17 +28,20 @@ function useKnowledgeData(tab: string) {
       pollMs: data => data?.some(item => ['queued', 'running'].includes(item.status)) ? 3000 : 0 });
   const active = backfills.data?.some(item => ['queued', 'running'].includes(item.status));
   const resources = [summary, coverage, advisories, sources, releases, runs, backfills];
+  const labels = ['知识库概况', '覆盖情况', '公告库', '数据源', '发布版本', '同步记录', '历史回填'];
   const errors = [...new Set(resources.flatMap(item => item.error ? [item.error.message] : []))];
+  const retained = resources.flatMap((item, index) => item.error && item.data !== undefined
+    ? [{ source: labels[index], updatedAt: item.updatedAt }] : []);
   const refresh = () => resources.forEach(item => { void item.refresh(); });
   return { summary: summary.data, coverage: coverage.data, advisories: advisories.data,
     sources: sources.data, releases: releases.data, runs: runs.data, backfills: backfills.data,
-    errors, refresh, active, loading: resources.some(item => item.loading) };
+    errors, retained, refresh, active, loading: resources.some(item => item.loading) };
 }
 
 export function KnowledgePage() {
   const [tab, setTab] = usePageState('knowledge:tab', 'coverage');
   const { summary, coverage, advisories, sources, releases, runs, backfills,
-    active, refresh, errors, loading } = useKnowledgeData(tab);
+    active, refresh, errors, retained, loading } = useKnowledgeData(tab);
   const [submitting, setSubmitting] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = usePageState('knowledge:query', '');
@@ -107,6 +111,7 @@ export function KnowledgePage() {
       <Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} onClick={refresh} /></Tooltip>
       <Button type="primary" icon={<FileUp size={17} />} onClick={() => setDrawerOpen(true)}>导入签名包</Button></div></div>
     {errors.length > 0 && <Alert type="warning" showIcon message={errors.join('、')}
+      description={retained.length ? retained.map(item => <LastSuccessfulRead key={item.source} {...item} />) : null}
       action={<Button size="small" onClick={refresh}>重试</Button>} />}
     {coverage && !coverage.is_complete && <Alert className="knowledge-coverage-alert" type="warning" showIcon
       message="知识库覆盖不完整" description={coverage.completeness_note} />}

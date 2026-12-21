@@ -1,6 +1,7 @@
 """Contract checks for the portable Docker Compose deployment."""
 
 from pathlib import Path
+import re
 import unittest
 
 import yaml
@@ -51,6 +52,40 @@ class DockerDeploymentTest(unittest.TestCase):
                 self.assertTrue({"application/javascript", "text/javascript", "text/css"} <= set(types))
                 self.assertNotIn("add_header ", assets, "Keep inherited security headers")
                 self.assertNotIn("proxy_pass ", assets)
+
+    def test_only_versioned_assets_receive_immutable_cache_control(self) -> None:
+        immutable = "public, max-age=31536000, immutable"
+        cases = {
+            "200:/assets/index-E0AQG3sc.js": immutable,
+            "206:/assets/loginPlatformRenderer-B_NSnoU9.js": immutable,
+            "304:/assets/vendor.a-268e2A7a.css": immutable,
+            "200:/index.html": "no-cache",
+            "304:/index.html": "no-cache",
+            "200:/assets/index.js": "",
+            "200:/assets/index-1234567.js": "",
+            "200:/assets/index-123456789.js": "",
+            "200:/assets/icon-12345678.png": "",
+            "200:/assets/index-12345678.js.map": "",
+            "200:/api/v1/assets/index-12345678.js": "",
+            "404:/assets/missing-deadbeef.js": "",
+            "503:/assets/index-E0AQG3sc.js": "",
+        }
+        for name in ("nginx.conf", "nginx.production.conf"):
+            with self.subTest(config=name):
+                config = (PROJECT_ROOT / "frontend" / name).read_text(encoding="utf-8")
+                prefix, marker, rest = config.partition('map "$status:$uri" $frontend_cache_control {')
+                self.assertTrue(marker, "Cache policy must use final URI and status")
+                self.assertNotIn("server {", prefix)
+                rules = rest.partition("\n}")[0]
+                self.assertIn('default "";', rules)
+                patterns = re.findall(r'"~([^"]+)"\s+"([^"]+)";', rules)
+                for key, expected in cases.items():
+                    value = next((v for pattern, v in patterns if re.search(pattern, key)), "")
+                    self.assertEqual(value, expected, key)
+                self.assertIn("add_header Cache-Control $frontend_cache_control;", config)
+                assets = config.partition("location /assets/ {")[2].partition("}")[0]
+                self.assertIn("try_files $uri =404;", assets)
+                self.assertIn("try_files $uri $uri/ /index.html;", config)
 
     def test_compose_does_not_contain_acceptance_secrets(self) -> None:
         compose = (PROJECT_ROOT / "compose.yaml").read_text(encoding="utf-8")

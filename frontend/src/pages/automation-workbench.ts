@@ -73,7 +73,8 @@ export function useWorkbenchData(available: (page: PageKey) => boolean) {
     { ...current, enabled: available('alerts') });
   const resources = [scheduleList, baselineList, exposureList, riskList, patchList,
     approvalList, changeList, integrationList];
-  const errors = resources.flatMap((resource, index) => resource.error ? [sourceLabels[index]] : []);
+  const errors = resources.flatMap((resource, index) => resource.error
+    ? [{ source: sourceLabels[index], updatedAt: resource.data !== undefined ? resource.updatedAt : null }] : []);
   const data = useMemo<WorkbenchData>(() => ({
     schedules: scheduleList.data ?? null, baselines: baselineList.data ?? null,
     exposures: exposureList.data ?? null, risks: riskList.data ?? null, patches: patchList.data ?? null,

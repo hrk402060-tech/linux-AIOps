@@ -14,7 +14,7 @@ export function AuditLogPage() {
   const [page, setPage] = usePageState('audit-log:page', 1);
   const [filters, setFilters] = usePageState<Record<string, string>>('audit-log:filters', {});
   const query = { ...filters, page: String(page), page_size: '20' };
-  const { data, loading, refreshing, refresh, error } = useResource(['audit-log', query],
+  const { data, loading, refreshing, refresh, error, updatedAt } = useResource(['audit-log', query],
     signal => getAuditLog(new URLSearchParams(query), signal), { staleMs: 5_000, maxAgeMs: 30_000, pollMs: 20_000 });
   const filter = (key: string, value?: string) => {
     setPage(1); setFilters((current) => { const next = { ...current }; if (value) next[key] = value; else delete next[key]; return next; });
@@ -29,7 +29,7 @@ export function AuditLogPage() {
       <DatePicker.RangePicker value={filters.since && filters.until ? [dayjs(filters.since), dayjs(filters.until)] : null}
         onChange={(dates) => { filter('since', dates?.[0]?.startOf('day').toISOString()); filter('until', dates?.[1]?.endOf('day').toISOString()); }} />
     </Space>
-    <ResourceFailure title="审计日志" error={error} retained={!!data} refresh={refresh} />
+    <ResourceFailure title="审计日志" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
     <div className="table-frame"><Table<AuditLogEntry> rowKey="id" dataSource={data?.items} scroll={{ x: 1050 }}
       locale={data ? undefined : { emptyText: loading ? <Skeleton active /> : null }}
       pagination={data ? { current: page, pageSize: 20, total: data.total, showSizeChanger: false, onChange: setPage } : false} columns={[

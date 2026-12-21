@@ -16,7 +16,7 @@ const scopeText = { all_interfaces: '所有接口', specific_interface: '指定�
 
 export function ExposuresPage({ embedded = false }: { embedded?: boolean }) {
   const [open, setOpen] = useState(false);
-  const { data, rows: tasks, setRows: setTasks, selected, setSelected, loading, error, refresh: load, pagination } =
+  const { data, rows: tasks, setRows: setTasks, selected, setSelected, loading, error, updatedAt, refresh: load, pagination } =
     useCheckHistory('exposures', getExposureTasks);
   const assets = useResource(['assets', 'enabled'], signal => getAssets('enabled', signal), { enabled: open });
   const [form] = Form.useForm<{ name: string; asset_ids: string[] }>();
@@ -39,7 +39,7 @@ export function ExposuresPage({ embedded = false }: { embedded?: boolean }) {
   };
   return <section className="scan-tasks-page" aria-label="暴露面检测">{holder}
     <div className="page-heading">{!embedded ? <div><h1>服务器暴露面</h1></div> : null}<Space><Button aria-label="刷新暴露面任务" icon={<RefreshCw size={17} />} onClick={() => void load()} /><Button type="primary" icon={<Plus size={17} />} onClick={() => setOpen(true)}>新建检测</Button></Space></div>
-    <ResourceFailure title="历史记录" error={error} retained={!!data} refresh={load} />
+    <ResourceFailure title="历史记录" error={error} retained={!!data} updatedAt={updatedAt} refresh={load} />
     <div className="metric-band"><div><span>任务总数</span><strong>{data ? summary.total : '—'}</strong></div><div><span>检测中</span><strong>{data ? summary.running : '—'}</strong></div><div><span>最近监听项</span><strong>{summary.listeners ?? '—'}</strong></div><div><span>潜在暴露</span><strong>{summary.potential ?? '—'}</strong></div></div>
     {loading ? <Skeleton active /> : null}
     {data ? <div className="table-frame"><Table rowKey="id" pagination={pagination} dataSource={tasks} scroll={{ x: 1050 }} columns={[
@@ -56,7 +56,7 @@ export function ExposuresPage({ embedded = false }: { embedded?: boolean }) {
       </Space> },
     ]} /></div> : null}
     <Modal title="新建暴露面检测" open={open} onCancel={() => setOpen(false)} onOk={() => void create()} okText="创建任务">
-      <ResourceFailure title="服务器选项" error={assets.error} retained={!!assets.data} refresh={assets.refresh} />
+      <ResourceFailure title="服务器选项" {...assets} retained={!!assets.data} />
       <Form form={form} layout="vertical"><Form.Item name="name" label="任务名称" rules={[{ required: true }, { min: 2 }]}><Input /></Form.Item><Form.Item name="asset_ids" label="目标服务器" rules={[{ required: true }]}><Select mode="multiple" loading={assets.loading} options={assets.data?.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} /></Form.Item><Tag color="green">只采集本机监听快照，不执行外部端口扫描</Tag></Form></Modal>
     <Drawer title="监听面证据" width={820} open={selected !== null} onClose={() => setSelected(null)}>{selected?.results.map((asset) => <section key={asset.asset_id}><h3>{asset.asset_name}</h3>{asset.message ? <Tag color="red">{asset.message}</Tag> : <Table<ExposureListener> rowKey={(item) => `${item.protocol}-${item.listen_host}-${item.port}`} pagination={false} dataSource={asset.listeners} scroll={{ x: 760 }} columns={[{ title: '协议', dataIndex: 'protocol', width: 80 }, { title: '监听地址', dataIndex: 'listen_host' }, { title: '端口', dataIndex: 'port', width: 80 }, { title: '进程', dataIndex: 'process' }, { title: '范围', dataIndex: 'scope', width: 100, render: (value: keyof typeof scopeText) => <Tag color={value === 'all_interfaces' ? 'gold' : value === 'loopback' ? 'green' : 'blue'}>{scopeText[value]}</Tag> }, { title: '结论', dataIndex: 'conclusion' }]} />}</section>)}</Drawer>
   </section>;

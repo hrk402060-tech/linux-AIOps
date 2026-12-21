@@ -67,7 +67,7 @@ export function AISettingsPanel() {
   return <section className="ai-settings" aria-label="AI 配置">
     <section className="user-management" aria-label="运维 AI 配置">
       <div className="panel-heading"><div><strong>运维 AI 配置</strong><span>SSH 对话模型</span></div><Button aria-label="重新加载运维配置" icon={<RefreshCw size={16} />} loading={query.loading || query.refreshing} disabled={saving} onClick={() => void query.refresh()} /></div>
-      <ResourceFailure title="运维 AI 配置" error={query.error} retained={!!query.data} refresh={query.refresh} />
+      <ResourceFailure title="运维 AI 配置" {...query} retained={!!query.data} />
       {error ? <Alert type="error" showIcon message={error} /> : null}
       {success ? <Alert type="success" showIcon message="运维配置已保存，下次对话立即生效。" /> : null}
       {testResult ? <Alert type={testResult.ok ? 'success' : 'error'} showIcon message={testResult.detail} /> : null}

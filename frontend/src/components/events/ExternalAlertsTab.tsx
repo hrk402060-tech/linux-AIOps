@@ -81,7 +81,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
   const [messages, holder] = message.useMessage();
   const readOnly = !canAccessPage(currentUser, 'alerts', 'write');
   const {
-    data, detail, loading: cold, refreshing, error, authoritative, detailLoading, detailAuthoritative,
+    data, detail, loading: cold, refreshing, error, updatedAt, authoritative, detailLoading, detailAuthoritative,
     load, refresh, refreshDetail, showDetail, closeDetail,
   }
     = useExternalAlertData(serverFilters, page, (text) => messages.error(text));
@@ -147,7 +147,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     </div>
     {assets.error && <Alert type="warning" showIcon message="资产列表加载失败"
       action={<Button onClick={() => void assets.refresh()}>重试</Button>} />}
-    <ResourceFailure title="外部告警" retained={!!data} error={error} refresh={load} />
+    <ResourceFailure title="外部告警" retained={!!data} error={error} updatedAt={updatedAt} refresh={load} />
     <div className="table-frame"><Table<AlertRow> rowKey="id" dataSource={data?.items}
       pagination={data ? { current: page, pageSize: PAGE_SIZE, total: data.total, showSizeChanger: false, onChange: setPage } : false}
       scroll={{ x: 1220 }} locale={{ emptyText: cold ? <Skeleton active /> : data ? <Empty description="暂无符合条件的告警" /> : null }} columns={[

@@ -23,6 +23,7 @@ const priorityText: Record<string, string> = {
 export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
   const canReview = canAccessPage(currentUser, 'agent', 'write');
   const [workspace, setWorkspace] = useState<AgentWorkspace>();
+  const [updatedAt, setUpdatedAt] = useState(0);
   const [selection, setSelection] = useState<{ findingId: string | null; adviceId: string | null }>({ findingId: null, adviceId: null });
   const refreshSequence = useRef(0);
   const mutationActive = useRef(false);
@@ -41,6 +42,7 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
       const data = await getAgentWorkspace({ queuePage, historyPage });
       if (!mounted.current || sequence !== refreshSequence.current) return;
       setWorkspace(data);
+      setUpdatedAt(Date.now());
       setReadError(null);
       setProviderId((current) => data.providers.some((item) => item.id === current) ? current : data.providers[0]?.id ?? 'local-rules');
       setSelection((current) => {
@@ -53,6 +55,7 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
       if (mounted.current && sequence === refreshSequence.current) {
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           setWorkspace(undefined);
+          setUpdatedAt(0);
           setSelection({ findingId: null, adviceId: null });
         }
         setReadError(error instanceof Error ? error : new Error('AI Agent 数据加载失败'));
@@ -103,7 +106,7 @@ export function AIAgentPage({ currentUser }: { currentUser: AuthUser }) {
       <Tooltip title="刷新"><Button aria-label="刷新" aria-busy={loading} icon={<RefreshCw size={17} />} disabled={working} onClick={() => void load()} /></Tooltip>
     </div>
 
-    <ResourceFailure title="研判数据" error={readError} retained={!!workspace} refresh={load} />
+    <ResourceFailure title="研判数据" error={readError} retained={!!workspace} updatedAt={updatedAt} refresh={load} />
     <div className="metric-band agent-metrics">
       <div><span>待研判漏洞</span><strong>{workspace?.summary.pending_findings ?? '—'}</strong></div>
       <div><span>待人工审核</span><strong>{workspace?.summary.pending_review ?? '—'}</strong></div>

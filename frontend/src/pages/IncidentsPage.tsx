@@ -44,7 +44,7 @@ function useIncidentList() {
   const [draft, setDraft] = usePageState('incidents:query', '');
   const list = useResource(
     ['incidents', filters.query ?? '', filters.severity ?? '', filters.status ?? '', page],
-    () => getIncidents({ ...filters, offset: String((page - 1) * pageSize), limit: String(pageSize) }),
+    signal => getIncidents({ ...filters, offset: String((page - 1) * pageSize), limit: String(pageSize) }, signal),
     { pollMs: 30_000 },
   );
   const lastPage = list.data ? Math.max(1, Math.ceil(list.data.total / pageSize)) : page;
@@ -63,7 +63,7 @@ function useIncidentList() {
 }
 
 export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'role' | 'permissions'> }) {
-  const { data, filters, page, setPage, draft, setDraft, updateFilter, error, loading, refresh } = useIncidentList();
+  const { data, filters, page, setPage, draft, setDraft, updateFilter, error, loading, refresh, updatedAt } = useIncidentList();
   const [submitting, setSubmitting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const servers = useResource(['assets', 'active'], () => getAssets('active'), { enabled: createOpen });
@@ -116,7 +116,7 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
     && (advancingTo !== 'closed' || confirmation.trim() === '确认关闭');
   return <section className="incidents-page">{holder}
     <div className="page-heading"><div><h1>故障与工单</h1></div><Space>{readOnly ? <Tag>审计员只读</Tag> : <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建故障</Button>}<Button aria-label="刷新故障" icon={<RefreshCw size={17} />} onClick={() => void refresh()} /></Space></div>
-    <ResourceFailure title="故障列表" error={error} retained={!!data} refresh={refresh} />
+    <ResourceFailure title="故障列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
     <div className="metric-band"><div><span>本页未关闭</span><strong>{metrics?.active ?? '—'}</strong></div><div><span>本页严重 / 高危</span><strong>{metrics?.urgent ?? '—'}</strong></div><div><span>本页处理中</span><strong>{metrics?.processing ?? '—'}</strong></div><div><span>本页待人工关闭</span><strong>{metrics?.resolved ?? '—'}</strong></div><div><span>本页 SLA 超时</span><strong>{metrics?.breached ?? '—'}</strong></div></div>
     <Space wrap style={{ marginBottom: 14 }}>
       <Input.Search allowClear aria-label="搜索故障" placeholder="搜索标题" style={{ width: 240 }} value={draft} maxLength={160} onChange={(event) => setDraft(event.target.value)} onSearch={(value) => updateFilter('query', value.trim())} />
@@ -134,7 +134,7 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
       { title: '操作', fixed: 'right', width: 150, render: (_, item) => <Space>{!readOnly && nextStatus[item.status] ? <Button aria-label={`推进 ${item.title}`} icon={<StepForward size={16} />} onClick={() => { setTarget(item); setNote(''); setConfirmation(''); }} /> : null}<Button aria-label={`查看 ${item.title} 详情`} icon={<Eye size={16} />} onClick={() => setDetail(item)} /><Button aria-label={`查看 ${item.title} 时间线`} icon={<History size={16} />} onClick={() => void showTimeline(item)} /></Space> },
     ]} /></div>
     <Modal title="新建故障" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => void submitCreate()} okText="创建故障" confirmLoading={submitting} destroyOnHidden>
-      <ResourceFailure title="受影响资产" error={servers.error} retained={!!servers.data} refresh={servers.refresh} />
+      <ResourceFailure title="受影响资产" {...servers} retained={!!servers.data} />
       <Form form={form} layout="vertical" initialValues={{ severity: 'medium' }}>
         <Form.Item name="title" label="故障标题" rules={[{ required: true }, { min: 3 }]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="asset_id" label="受影响资产" rules={[{ required: true }]}><Select showSearch loading={servers.loading} optionFilterProp="label" options={servers.data?.map((item) => ({ value: item.id, label: `${item.name} · ${item.host}` }))} /></Form.Item>

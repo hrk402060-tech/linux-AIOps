@@ -83,7 +83,7 @@ export function StorageSettingsPanel({ tab }: { tab: 'cleanup' | 'backup' }) {
           onClick={() => void enqueue('backup')}>创建备份</Button>}
       <Button aria-label="刷新数据任务" icon={<RefreshCw size={16} />} loading={jobs.loading || jobs.refreshing} disabled={working} onClick={() => void jobs.refresh()} />
     </div>
-    <ResourceFailure title="数据任务" error={jobs.error} retained={!!jobs.data} refresh={jobs.refresh} />
+    <ResourceFailure title="数据任务" {...jobs} retained={!!jobs.data} />
     <Table<SettingsDataJob> rowKey="id" loading={jobs.loading} dataSource={visible} size="small" scroll={{ x: 700 }}
       locale={{ emptyText: jobs.data ? '暂无数据任务' : null }}
       pagination={{ pageSize: 8, showSizeChanger: false }} columns={[

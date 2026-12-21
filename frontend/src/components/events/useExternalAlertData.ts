@@ -46,7 +46,7 @@ export function useDiagnosticPolling(active: boolean, refresh: () => Promise<voi
 
 export function useExternalAlertData(filters: Record<string, string>, page: number, onError: (text: string) => void) {
   const query = { ...filters, offset: String((page - 1) * 20), limit: '20' };
-  const { data, loading, refreshing, error, refresh: load } = useResource(['alerts', query], async () => {
+  const { data, loading, refreshing, error, updatedAt, refresh: load } = useResource(['alerts', query], async () => {
     const result = await getExternalAlerts(query);
     return { items: result.items.map(alertSummary), total: result.total, summary: result.summary };
   }, { staleMs: 10_000, maxAgeMs: 60_000, pollMs: 30_000 });
@@ -128,7 +128,7 @@ export function useExternalAlertData(filters: Record<string, string>, page: numb
   const active = !!data?.items.some((item) => isActiveDiagnosticJob(item.latest_job)) || isActiveDiagnosticJob(detail?.alert.latest_job);
   useDiagnosticPolling(active, refresh);
   return {
-    data, detail, loading, refreshing, error, authoritative, detailLoading, detailAuthoritative,
+    data, detail, loading, refreshing, error, updatedAt, authoritative, detailLoading, detailAuthoritative,
     load, refresh, refreshDetail, showDetail, closeDetail,
   };
 }

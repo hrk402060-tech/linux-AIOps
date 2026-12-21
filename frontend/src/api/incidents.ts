@@ -69,9 +69,10 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return parseApiResponse<T>(response, '故障请求失败，请检查权限或稍后重试');
 }
 
-export function getIncidents(filters: Record<string, string>): Promise<IncidentList> {
+export function getIncidents(filters: Record<string, string>, signal?: AbortSignal): Promise<IncidentList> {
   const query = new URLSearchParams(filters).toString();
-  return request<IncidentList>(`/api/v1/incidents${query ? `?${query}` : ''}`);
+  return request<IncidentList>(`/api/v1/incidents${query ? `?${query}` : ''}`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function getIncident(id: string): Promise<Incident> {

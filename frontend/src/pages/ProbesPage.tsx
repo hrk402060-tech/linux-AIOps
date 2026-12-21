@@ -6,22 +6,11 @@ import type { AuthUser } from '../api/auth';
 import { canAccessPage } from '../utils/pageAccess';
 import { getCmdbTree } from '../api/cmdb';
 import { createProbe, getProbePolicy, getProbeResults, getProbes, runProbe, updateProbe, updateProbePolicy, type HttpProbe, type ProbeCreate, type ProbeResult } from '../api/probes';
+import { probeListSummary, type ProbeRow, type ResultSummary } from '../api/probeList';
 import { usePageState, useResource } from '../hooks/useResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 
-type ResultSummary = Pick<ProbeResult, 'status' | 'checked_at' | 'latency_ms' | 'http_status' | 'error_code'>;
-type ProbeRow = Pick<HttpProbe, 'id' | 'name' | 'service_name' | 'asset_name' | 'url' | 'method' | 'expected_status'
-  | 'current_status' | 'current_reason_code' | 'enabled'> & { latest_result: ResultSummary | null };
 type HistoryTarget = Pick<HttpProbe, 'id' | 'name'>;
-
-function displayRow(row: HttpProbe): ProbeRow {
-  const { id, name, service_name, asset_name, url, method, expected_status, current_status, current_reason_code, enabled } = row;
-  const last = row.latest_result;
-  const latest_result = last && { status: last.status, checked_at: last.checked_at,
-    latency_ms: last.latency_ms, http_status: last.http_status, error_code: last.error_code };
-  return { id, name, service_name, asset_name, url, method, expected_status,
-    current_status, current_reason_code, enabled, latest_result };
-}
 
 const errorLabels: Record<string, string> = { timeout: '超时', tls_error: 'TLS 校验失败', connection_error: '连接失败', http_status_mismatch: 'HTTP 状态不符合预期' };
 const currentLabels = {
@@ -65,10 +54,9 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
   const services = useMemo(() => catalog.data?.businesses.flatMap(business => business.applications
     .filter(app => app.lifecycle_status === 'active').flatMap(app => app.services.filter(item => item.lifecycle_status === 'active'))) ?? [],
     [catalog.data]);
-  const list = useResource(['probes', 'list', filter ?? null, page], async () => {
-    const response = await getProbes(filter, page);
-    return { total: response.total, items: response.items.map(displayRow) };
-  }, { staleMs: 10_000, pollMs: 30_000, maxAgeMs: 60_000 });
+  const list = useResource(['probes', 'list', filter ?? null, page],
+    signal => getProbes(filter, page, signal).then(probeListSummary),
+    { staleMs: 10_000, pollMs: 30_000, maxAgeMs: 60_000 });
   const [cidrs, setCidrs] = useState<string[]>([]);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyText, setPolicyText] = useState('');
@@ -165,8 +153,8 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     {onBackToService ? <Button type="link" onClick={onBackToService}>返回原服务</Button> : null}
     {policyError ? <Alert type="error" showIcon message="批准网段读取失败" description={<>{policyError}<Button type="link" aria-label="重试读取批准网段" onClick={() => void loadPolicy()}>重试</Button></>} /> : null}
     <Space style={{ margin: '16px 0' }}><Select aria-label="筛选服务" style={{ width: 240 }} allowClear placeholder="全部服务" value={filter} onChange={(value) => { setFilter(value); setPage(1); }} options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Space>
-    <ResourceFailure title="服务目录" error={catalog.error} retained={!!catalog.data} refresh={catalog.refresh} />
-    <ResourceFailure title="拨测目标" error={list.error} retained={!!list.data} refresh={list.refresh} />
+    <ResourceFailure title="服务目录" {...catalog} retained={!!catalog.data} />
+    <ResourceFailure title="拨测目标" {...list} retained={!!list.data} />
     {list.loading && <Skeleton active aria-label="正在读取拨测目标" />}
     {list.data ? <Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1210 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
       { title: '目标 / 服务', width: 200, render: (_, item: ProbeRow) => <div><strong>{item.name}</strong><div>{item.service_name} · {item.asset_name}</div></div> },

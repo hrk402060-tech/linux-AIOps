@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Info, RefreshCw, Search } from 'l
 
 import { getServiceObservability, type ObservableService, type ServiceObservabilityResponse } from '../api/observability';
 import { usePageState, useResource } from '../hooks/useResource';
+import { LastSuccessfulRead } from '../components/ResourceFailure';
 import { ServiceMonitoringDetail, formatEvidenceTime, type ServiceMonitoringActions } from '../components/ServiceMonitoringDetail';
 import './service-monitoring.css';
 
@@ -28,7 +29,7 @@ export function ObservabilityPage({
   const [status, setStatus] = usePageState<string | undefined>(stateKey('status'), undefined);
   const [page, setPage] = usePageState(stateKey('page'), 1);
   const [expanded, setExpanded] = usePageState<Key[]>(stateKey('expanded'), catalogService ? [catalogService.id] : []);
-  const { data: result, loading, error, refresh } = useResource(
+  const { data: result, loading, error, updatedAt, refresh } = useResource(
     ['observability', applied, status ?? '', catalogService?.id ?? ''],
     signal => getServiceObservability({ query: applied, status, ...(catalogService ? { serviceId: catalogService.id } : {}) }, signal),
     { staleMs: 10_000, pollMs: 30_000 },
@@ -46,7 +47,9 @@ export function ObservabilityPage({
       <Button aria-label="刷新服务监控" icon={<RefreshCw size={17} />} onClick={() => void refresh()} />
     </div></div>
     {catalogService ? <Tag>{catalogService.name}</Tag> : null}
-    {error ? <Alert role="alert" type={data ? 'warning' : 'error'} message={error.message} action={<button type="button" className="link-button" onClick={() => void refresh()}>重试</button>} /> : null}
+    {error ? <Alert role="alert" type={data ? 'warning' : 'error'} message={error.message}
+      description={data && <LastSuccessfulRead updatedAt={updatedAt} />}
+      action={<button type="button" className="link-button" onClick={() => void refresh()}>重试</button>} /> : null}
     {summary?.total === 0 ? <Alert type="info" showIcon message="暂无可观测服务" /> : null}
     <div className="metric-band observability-metrics">{([['服务总数', summary?.total], ['健康', summary?.healthy], ['降级', summary?.degraded], ['不可用', summary?.unavailable], ['未观测', summary?.unobserved]] as const).map(([label, value]) => <div key={label}><span>{label}</span><strong>{value ?? '—'}</strong></div>)}</div>
     <div className="observability-toolbar"><Input allowClear placeholder="搜索服务、编码、业务或应用" value={query} onChange={(event) => setQuery(event.target.value)} onPressEnter={search} /><Select allowClear aria-label="服务监控状态" placeholder="状态" value={status} onChange={(value) => { setExpanded([]); setPage(1); setStatus(value); }} options={Object.entries(labels).map(([value, item]) => ({ value, label: item.label }))} /><Button aria-label="查询服务监控" icon={<Search size={17} />} onClick={search} /></div>

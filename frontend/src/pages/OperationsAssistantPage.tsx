@@ -6,6 +6,7 @@ import { Archive, ArchiveRestore, Bot, CheckCircle2, CircleAlert, ClipboardCheck
 import { getAssets } from '../api/assets';
 import { useResource } from '../hooks/useResource';
 import { TerminalChatMarkdown } from '../components/TerminalChatMarkdown';
+import { LastSuccessfulRead } from '../components/ResourceFailure';
 import { OperationsConversationSidebar } from '../components/OperationsConversationSidebar';
 import { useOperationsConversations } from './useOperationsConversations';
 import type { OpsAssistantMessage, OpsAssistantChatResponse } from '../api/ops-assistant';
@@ -73,6 +74,7 @@ function OperationsAssistantWorkspace({ initialAssetId, initialContext, canReadA
               options={servers.data?.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} />
             {servers.error && <div role="alert">
               {servers.data ? '服务器列表刷新失败，仍显示上次结果' : '服务器列表加载失败，可继续通用问答'}
+              {servers.data && <LastSuccessfulRead updatedAt={servers.updatedAt} />}
               <Button size="small" loading={servers.loading || servers.refreshing} onClick={() => void servers.refresh()}>重试加载服务器</Button>
             </div>}
           </div>

@@ -63,7 +63,7 @@ export function AuthPolicyPanel() {
       <Button aria-label="重新加载登录安全策略" icon={<RefreshCw size={16} />} loading={query.loading || query.refreshing} disabled={saving} onClick={() => void query.refresh()} />
     </div>
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <ResourceFailure title="登录安全策略" error={query.error} retained={!!query.data} refresh={query.refresh} />
+    <ResourceFailure title="登录安全策略" {...query} retained={!!query.data} />
       <Form<AuthPolicyForm>
         form={form}
         layout="vertical"

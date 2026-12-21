@@ -77,6 +77,17 @@ export function resetResources(reason = '会话已失效'): void {
 
 window.addEventListener('sentinel:session-expired', () => resetResources());
 
+function waitForNetwork(entry: Entry): void {
+  cancel(entry);
+  fail(entry, new Error('当前网络离线，连接恢复后将自动重试'));
+}
+
+window.addEventListener('offline', () => {
+  for (const entry of [...entries.values()]) {
+    if (entry.flight) waitForNetwork(entry);
+  }
+});
+
 export function expired(entry: Entry): boolean {
   return entry.snapshot.data !== undefined && Date.now() - entry.snapshot.updatedAt >= entry.maxAgeMs;
 }
@@ -92,8 +103,9 @@ function scheduleExpiry(entry: Entry): void {
   }, Math.max(0, remaining - lead));
   entry.expiry = window.setTimeout(() => {
     if (!entry.listeners.size) return remove(entry);
+    if (!navigator.onLine) return waitForNetwork(entry);
     publish(entry, { ...initial, fetching: !!entry.flight, error: entry.snapshot.error });
-    if (!document.hidden && navigator.onLine) entry.observers.values().next().value?.();
+    if (!document.hidden) entry.observers.values().next().value?.();
   }, Math.max(0, remaining));
 }
 
@@ -154,7 +166,7 @@ export function fetchResource<T>(entry: Entry, load: Loader<T>, staleMs = 0): Pr
     return Promise.resolve();
   }
   if (!navigator.onLine) {
-    fail(entry, new Error('当前网络离线，连接恢复后将自动重试'));
+    waitForNetwork(entry);
     return Promise.resolve();
   }
   const controller = new AbortController();

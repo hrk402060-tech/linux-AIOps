@@ -51,7 +51,7 @@ export function SystemPage(props: SystemPageProps) {
       <Button aria-label={usersOnly ? '刷新用户与授权' : '刷新系统状态'} icon={<RefreshCw size={17} />}
         onClick={() => { void health.refresh(); void accounts.refresh(); }} />
     </div>
-    <ResourceFailure title="系统状态" error={health.error} retained={!!status} refresh={health.refresh} />
+    <ResourceFailure title="系统状态" {...health} retained={!!status} />
     {health.loading ? <Skeleton active /> : null}
     {status ? <>
       {!databaseOk ? <Alert type="error" message="平台服务不可用" showIcon /> : null}
@@ -61,8 +61,8 @@ export function SystemPage(props: SystemPageProps) {
         <section className="ops-panel"><div className="panel-heading"><div><strong>安全边界</strong><span>只读与凭据保护策略</span></div><ShieldCheck size={20} /></div><Descriptions column={1} size="small" items={[{ key: 'scan', label: '扫描默认模式', children: status.security.scan_read_only_default ? <Tag color="green">只读</Tag> : <Tag color="red">需检查</Tag> }, { key: 'ai', label: 'AI 直接执行', children: status.security.ai_direct_execution ? <Tag color="red">允许</Tag> : <Tag color="green">禁止</Tag> }, { key: 'encryption', label: '凭据加密', children: status.security.credential_encryption }, { key: 'auth', label: '认证方式', children: status.security.authentication }]} /></section>
       </div>
     </> : null}
-    <ResourceFailure title="用户列表" error={accounts.error} retained={!!accounts.data} refresh={accounts.refresh} />
-    <ResourceFailure title="资产列表" error={assetList.error} retained={!!assetList.data} refresh={assetList.refresh} />
+    <ResourceFailure title="用户列表" {...accounts} retained={!!accounts.data} />
+    <ResourceFailure title="资产列表" {...assetList} retained={!!assetList.data} />
     {admin && !denied ? <UserManagement key={scope} {...props}
       users={accounts.data ?? []} userLoading={accounts.loading} userError={accounts.error} loadUsers={accounts.refresh}
       assets={assetList.data ?? []} assetsLoading={assetList.loading} assetsError={assetList.error} /> : null}

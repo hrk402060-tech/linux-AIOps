@@ -13,7 +13,7 @@ const types = { host_vulnerability: '主机漏洞', service_vulnerability: '服�
 const format = (value: string | null) => value ? formatPlatformDateTime(value) : '尚未执行';
 
 export function ScanSchedulesPage({ embedded = false }: { embedded?: boolean }) {
-  const { data: items, setRows: setItems, loading: reading, error, refresh: load, pagination, selected, setSelected } =
+  const { data: items, setRows: setItems, loading: reading, error, updatedAt, refresh: load, pagination, selected, setSelected } =
     useCheckHistory('scan-schedules', getScanSchedules);
   const [open, setOpen] = useState(false);
   const assets = useResource(['assets', 'enabled'], signal => getAssets('enabled', signal), { enabled: open });
@@ -44,7 +44,7 @@ export function ScanSchedulesPage({ embedded = false }: { embedded?: boolean }) 
   };
   return <section className="scan-tasks-page" aria-label="定时扫描">{holder}
     <div className="page-heading">{!embedded ? <div><h1>定时扫描</h1></div> : null}<Space><Button aria-label="刷新计划" icon={<RefreshCw size={17} />} onClick={() => void load()} /><Button type="primary" icon={<Plus size={17} />} onClick={() => setOpen(true)}>新建计划</Button></Space></div>
-    <ResourceFailure title="计划" error={error} retained={!!items} refresh={load} />
+    <ResourceFailure title="计划" error={error} retained={!!items} updatedAt={updatedAt} refresh={load} />
     {reading ? <Skeleton active /> : null}
     {items ? <div className="table-frame"><Table rowKey="id" dataSource={items} pagination={pagination} columns={[
       { title: '计划', dataIndex: 'name' }, { title: '扫描类型', dataIndex: 'scan_type', render: (value: keyof typeof types) => types[value] },
@@ -55,7 +55,7 @@ export function ScanSchedulesPage({ embedded = false }: { embedded?: boolean }) 
       { title: '操作', render: (_, item: ScanSchedule) => <Button icon={<History size={16} />} aria-label={`查看 ${item.name} 执行历史`} onClick={() => setSelected(item)}>执行历史</Button> },
     ]} /></div> : null}
     <Modal title="新建扫描计划" open={open} onCancel={() => setOpen(false)} onOk={() => void create()} confirmLoading={loading} okText="创建计划">
-      <ResourceFailure title="服务器选项" error={assets.error} retained={!!assets.data} refresh={assets.refresh} />
+      <ResourceFailure title="服务器选项" {...assets} retained={!!assets.data} />
       <Form form={form} layout="vertical">
       <Form.Item name="name" label="计划名称" rules={[{ required: true }, { min: 2 }]}><Input /></Form.Item>
       <Form.Item name="scan_type" label="扫描类型" rules={[{ required: true }]}><Select options={Object.entries(types).map(([value, label]) => ({ value, label }))} /></Form.Item>
@@ -65,7 +65,7 @@ export function ScanSchedulesPage({ embedded = false }: { embedded?: boolean }) 
       <Tag color="green">所有计划仅创建只读扫描任务</Tag>
     </Form></Modal>
     <Drawer title="计划执行历史" open={!!selected} onClose={() => setSelected(null)} width={720}>
-      <ResourceFailure title="计划历史" error={history.error} retained={!!history.data} refresh={history.refresh} />
+      <ResourceFailure title="计划历史" {...history} retained={!!history.data} />
       {history.loading ? <Skeleton active /> : null}
       {history.data ? <Table rowKey="id" dataSource={history.data} pagination={false} columns={[{ title: '任务', dataIndex: 'name' }, { title: '状态', dataIndex: 'status' }, { title: '知识版本', dataIndex: 'knowledge_version' }, { title: '创建时间', dataIndex: 'created_at', render: format }]} /> : null}</Drawer>
   </section>;

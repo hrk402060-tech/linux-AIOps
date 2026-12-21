@@ -102,7 +102,7 @@ export function FeatureAccessPanel({ users }: { users: AuthUser[] }) {
       <Button type="primary" loading={busy} disabled={!dirty || conflict || !query.data || !!query.error} onClick={() => void save()}>保存授权策略</Button>
     </Space></div>
     {error ? <Alert type="error" showIcon message={error} /> : null}
-    <ResourceFailure title="功能授权" error={query.error} retained={!!policy} refresh={query.refresh} />
+    <ResourceFailure title="功能授权" {...query} retained={!!policy} />
     {!policy && query.loading && <Skeleton active />}
       {policy ? <fieldset className="feature-access-tabs" disabled={busy}><Tabs items={[
         { key: 'roles', label: '自定义角色', children: <>

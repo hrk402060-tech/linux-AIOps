@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -47,9 +47,38 @@ beforeEach(() => {
 });
 
 describe('DashboardPreviewPage', () => {
+  it('shows independent sections, retries only the failed one and withholds incomplete health', async () => {
+    let finish!: (value: Response) => void;
+    const services = new Promise<Response>(resolve => { finish = resolve; });
+    const reads: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const part = new URL(url, 'http://localhost').searchParams.get('section')!;
+      reads.push(part);
+      if (part === 'operations') return Response.json({
+        operations: snapshot.operations, attention_items: snapshot.attention_items, active_alerts: snapshot.active_alerts,
+      });
+      if (part === 'services') return services;
+      if (reads.filter(key => key === 'history').length === 1) return Response.json({}, { status: 503 });
+      return Response.json({ knowledge: snapshot.knowledge, recent_scans: snapshot.recent_scans });
+    }));
+    render(<DashboardPreviewPage onNavigate={vi.fn()} />);
+    expect(await screen.findByText('数据库连接耗尽')).toBeVisible();
+    expect(await screen.findByText('知识库与扫描任务读取失败')).toBeVisible();
+    expect(screen.queryByText('需要关注')).toBeNull();
+    expect(screen.queryByText('暂无趋势样本')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    expect(await screen.findByText('生产环境巡检')).toBeVisible();
+    expect(screen.queryByText('需要关注')).toBeNull();
+    await act(async () => finish(Response.json({
+      assets: snapshot.assets, service_health: snapshot.service_health, catalog: snapshot.catalog,
+      vulnerabilities: snapshot.vulnerabilities, resource_trends: snapshot.resource_trends,
+    })));
+    expect(await screen.findByText('需要关注')).toBeVisible();
+    expect(reads.sort()).toEqual(['history', 'history', 'operations', 'services']);
+  });
   it('preserves real zeros and breaks the trend at missing measurements', async () => {
     const sample = snapshot.resource_trends[0];
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...snapshot, resource_trends: [
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...snapshot, resource_trends: [
       sample, { ...sample, cpu_percent: null }, { ...sample, cpu_percent: 0, memory_percent: null },
     ] })));
     const { container } = render(<DashboardPreviewPage onNavigate={vi.fn()} />);

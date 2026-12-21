@@ -91,6 +91,34 @@ it('shows an actionable offline state on first visit and automatically recovers 
   expect(view.result.current).toMatchObject({ data: 0, error: null });
 });
 
+it.each([false, true])('expires offline without a phantom loader or late result (in flight: %s)', async inFlight => {
+  vi.useFakeTimers();
+  const network = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  let finish!: (value: number) => void;
+  const late = new Promise<number>(resolve => { finish = resolve; });
+  const load = vi.fn().mockResolvedValueOnce(42);
+  if (inFlight) load.mockReturnValueOnce(late);
+  load.mockResolvedValue(0);
+  const view = renderHook(() => useResource(['dashboard', 'services'], load, { maxAgeMs: 60_000, pollMs: 30_000 }));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  if (inFlight) act(() => { void view.result.current.refresh(); });
+  network.mockReturnValue(false);
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(59_999);
+  });
+  expect(view.result.current.data).toBe(42);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(view.result.current).toMatchObject({ data: undefined, loading: false, refreshing: false });
+  expect(view.result.current.error?.message).toMatch(/离线/);
+  await act(async () => finish(99));
+  expect(view.result.current.data).toBeUndefined();
+  expect(load).toHaveBeenCalledTimes(inFlight ? 2 : 1);
+  network.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event('online')));
+  expect(view.result.current).toMatchObject({ data: 0, error: null });
+});
+
 it('revalidates account, audit, and service dependencies only after the corresponding writes', async () => {
   const users = vi.fn().mockResolvedValue([]), audit = vi.fn().mockResolvedValue([]), services = vi.fn().mockResolvedValue([]);
   renderHook(() => useResource(['users'], users));

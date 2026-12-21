@@ -7,6 +7,11 @@
 .dashboard-preview-page .preview-heading {
   gap: 10px;
 }
+.dashboard-preview-page .overview-unavailable {
+  margin-top: 12px;
+  color: var(--overview-subtle);
+}
+.dashboard-preview-page > .ant-alert { margin-bottom: 12px; }
 .overview-title, .overview-scan-actions, .overview-sync {
   display: flex;
   align-items: center;

@@ -15,7 +15,7 @@ export function UserSecurityPage({ onLogout, embedded = false }: { onLogout: () 
   const resource = useResource(key, getOwnMfa, { volatile: true });
   const denied = scope !== resourceGeneration() || (resource.error && 'status' in resource.error
     && (resource.error.status === 401 || resource.error.status === 403));
-  if (denied) return <ResourceFailure title="个人安全设置" error={resource.error} retained={false} refresh={resource.refresh} />;
+  if (denied) return <ResourceFailure title="个人安全设置" {...resource} retained={false} />;
   return <PersonalSecurityView embedded={embedded} onLogout={onLogout} resource={resource} statusKey={key} />;
 }
 
@@ -78,7 +78,7 @@ function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
       <div><h1>个人安全</h1></div>
       {refreshButton}
     </div> : null}
-    <ResourceFailure title="个人安全设置" error={error} retained={!!status} refresh={refresh} />
+    <ResourceFailure title="个人安全设置" {...resource} retained={!!status} />
       <Card title={<><ShieldCheck size={17} /> MFA 多因素认证</>} extra={<Space size={8}>{statusTag}{embedded ? refreshButton : null}</Space>}>
         {status?.required ? <Alert type="warning" showIcon message="当前策略要求保持 MFA 绑定" description="如需重置，请联系管理员调整策略或执行管理员重置。" /> : null}
         <div style={{ marginTop: 16 }}>

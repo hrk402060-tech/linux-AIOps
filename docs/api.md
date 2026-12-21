@@ -12,6 +12,16 @@
 
 总览在同一次请求中复用授权范围内的资产、最新监控快照和统计结果。明细最多展示 100 台，汇总仍覆盖全部符合条件的资产。`/dashboard` 和 `/monitoring/summary` 的 `resource_trends` 中，`cpu_percent`、`memory_percent`、`disk_percent` 允许为 `null`。缺失或无效的指标保持缺口，实际采集的零值保留为 `0`。
 
+`GET /api/v1/dashboard` 不传参数时保留完整响应。首页并行请求下列分区，分别鉴权、判断可见资产和校验 ETag。无效的 `section` 返回 422。不同分区可能在不同时刻完成读取，需要一次读取完整结果的调用方继续使用无参数接口。
+
+| 查询参数 | 响应字段 |
+| --- | --- |
+| `section=operations` | `operations`、`attention_items`、`active_alerts` |
+| `section=services` | `assets`、`service_health`、`catalog`、`vulnerabilities`、`resource_trends` |
+| `section=history` | `knowledge`、`recent_scans` |
+
+`backend/tests/test_dashboard_sections.py` 的独立 SQLite 样本含 103 台资产、一个失败任务、一条漏洞、一次采样和一条资源告警。完整响应为 31 次 SELECT、33,765 字节。三次分区响应依次为 17、6、4 次 SELECT，939、539、431 字节。总计 27 次 SELECT、1,909 字节，不含请求和响应头。分区减少了未展示的监控明细，增加了两次 HTTP 请求。这组数据仅用于同一测试夹具的对照，不代表生产时延或并发容量。
+
 `GET /api/v1/monitoring/overview` 批量读取可见资产、监控策略、最新快照和已触发的告警计数。缺少策略时与 `/monitoring/fleet` 共用默认值，`updated_at` 为 `null`，读取不会创建策略或提交事务。资产列表只关联凭据摘要，查询不取密文和随机数。
 
 ## 本地回归

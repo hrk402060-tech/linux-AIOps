@@ -163,6 +163,25 @@ class MonitoringSummaryResponse(BaseModel):
     monitoring_mode: str
 
 
+class DashboardOperationsResponse(BaseModel):
+    operations: DashboardOperations
+    attention_items: list[DashboardAttentionItem]
+    active_alerts: list[DashboardActiveAlert]
+
+
+class DashboardServicesResponse(BaseModel):
+    assets: DashboardAssets
+    service_health: DashboardServiceHealth
+    catalog: DashboardCatalog
+    vulnerabilities: DashboardVulnerabilities
+    resource_trends: list[DashboardTrendPoint]
+
+
+class DashboardHistoryResponse(BaseModel):
+    knowledge: DashboardKnowledge
+    recent_scans: list[RecentScan]
+
+
 class DashboardResponse(MonitoringSummaryResponse):
     vulnerabilities: DashboardVulnerabilities
     scans: DashboardScans

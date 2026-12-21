@@ -53,7 +53,7 @@ function useEventList(initialAssetId?: string) {
 }
 
 export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: Pick<AuthUser, 'role' | 'permissions'>; initialAssetId?: string }) {
-  const { data, filters, filter, page, setPage, grouped, setGrouped, loading, refreshing, refresh, error } = useEventList(initialAssetId);
+  const { data, filters, filter, page, setPage, grouped, setGrouped, loading, refreshing, refresh, error, updatedAt } = useEventList(initialAssetId);
   const canReadAssets = canAccessPage(currentUser, 'assets');
   const assets = useResource(['assets', 'active'], signal => getAssets('active', signal), { enabled: canReadAssets });
   const [saving, setSaving] = useState(false);
@@ -125,8 +125,8 @@ export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: 
         <Tooltip title="刷新事件"><Button aria-label="刷新事件" loading={loading || refreshing} icon={<RefreshCw size={16} />} onClick={() => void refresh()} /></Tooltip>
       </div>
     </div>
-    <ResourceFailure title="资产选项" error={assets.error} retained={!!assets.data} refresh={assets.refresh} />
-    <ResourceFailure title="事件列表" error={error} retained={!!data} refresh={refresh} />
+    <ResourceFailure title="资产选项" {...assets} retained={!!assets.data} />
+    <ResourceFailure title="事件列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
     {loading && <Skeleton active paragraph={{ rows: 6 }} />}
     {data && <ActivityList {...data} page={page} onPage={setPage} grouped={grouped} onGroup={setGrouped} onHistory={history}
         onHandle={canHandle ? (item) => { setTarget(item); setReason(''); setStatus('acknowledged'); } : undefined} />}
@@ -147,7 +147,7 @@ export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: 
     </Drawer>
     <Modal title="服务器告警策略" open={policyOpen} onCancel={() => setPolicyOpen(false)} onOk={() => void savePolicy()}
       confirmLoading={saving} okButtonProps={{ disabled: !policy || !overview.data || !!overview.error }}>
-      <ResourceFailure title="告警策略" error={overview.error} retained={!!overview.data} refresh={overview.refresh} />
+      <ResourceFailure title="告警策略" {...overview} retained={!!overview.data} />
       <div className="event-policy-form">
         <Select aria-label="策略服务器" placeholder="选择服务器" value={policyAsset || undefined} loading={overview.loading} onChange={choosePolicy}
           options={policies.map((item) => ({ value: item.asset_id, label: item.asset_name }))} />

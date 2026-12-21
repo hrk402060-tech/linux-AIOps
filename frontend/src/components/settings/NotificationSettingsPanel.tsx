@@ -58,7 +58,7 @@ function NotificationChannel({ channel }: { channel: 'email' | 'webhook' }) {
     } finally { mutation.current = false; if (request === generation.current) setWorking(false); }
   };
   return <section aria-label={channel === 'email' ? '邮件配置' : 'Webhook 配置'}>
-    <ResourceFailure title="通知渠道" error={settings.error} retained={!!settings.data} refresh={settings.refresh} />
+    <ResourceFailure title="通知渠道" {...settings} retained={!!settings.data} />
     {settings.loading && !settings.source ? <Skeleton active /> : null}
     {settings.source ? <>
     {error ? <Alert showIcon type="error" message={error} /> : null}

@@ -52,7 +52,7 @@ export function IdentityBindingsPanel({ users, usersUnavailable }: { users: Auth
   };
   return <section className="settings-section" aria-label="外部身份授权">
     <h2>外部身份授权</h2>
-    <ResourceFailure title="外部身份绑定" error={bindings.error} retained={!!bindings.data} refresh={bindings.refresh} />
+    <ResourceFailure title="外部身份绑定" {...bindings} retained={!!bindings.data} />
     {error ? <Alert showIcon type="error" message={error} /> : null}
     <Select aria-label="身份源类型" value={provider} disabled={working} style={{ width: 180, marginBottom: 16 }}
       onChange={(next) => { setError(''); setProvider(next); form.resetFields(); }} options={[{ value: 'ldap', label: 'LDAP / AD' }, { value: 'oidc', label: 'OIDC' }]} />

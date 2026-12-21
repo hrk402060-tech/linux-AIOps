@@ -10,6 +10,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const rows = Array.from({ length: 10 }, (_, i) => ({
   id: `host-${i}`, name: `测试入口 ${i}`, host: `192.0.2.${i + 1}`, labels: [],
   status: 'online', environment: 'production', os_family: 'ubuntu', lifecycle_status: 'enabled',
+  group_name: '本地测试', ssh_port: 22,
 }));
 const errors = [];
 const pending = [];
@@ -20,11 +21,22 @@ const settingsReady = Promise.withResolvers();
 const codeReady = Promise.withResolvers();
 let settingsCode;
 let restricted = false;
-let overviewReads = 0;
+const overviewReads = [];
+let assetWrites = 0;
+const dashboardKeys = {
+  operations: ['operations', 'attention_items', 'active_alerts'],
+  services: ['assets', 'catalog', 'service_health', 'resource_trends', 'vulnerabilities'],
+  history: ['knowledge', 'recent_scans'],
+};
 
 /** @param {import('playwright').Route} route */
 async function offline(route) {
-  const { pathname } = new URL(route.request().url());
+  const { pathname, searchParams } = new URL(route.request().url());
+  if (pathname === '/api/v1/assets/host-0' && route.request().method() === 'PATCH') {
+    assetWrites++;
+    assert.equal(route.request().postDataJSON().name, '保存失败草稿');
+    return route.fulfill({ status: 503, json: { detail: '模拟保存失败' } });
+  }
   if (route.request().method() !== 'GET') {
     errors.push(`unexpected write ${pathname}`);
     return route.abort();
@@ -37,8 +49,9 @@ async function offline(route) {
     platform_name: '本地验收', display_density: 'comfortable', timezone: 'Asia/Shanghai', default_page: 'dashboard',
   } });
   if (pathname === '/api/v1/dashboard') {
-    overviewReads++;
-    return route.fulfill({ json: dashboardFixture });
+    const section = searchParams.get('section');
+    overviewReads.push(section);
+    return route.fulfill({ json: Object.fromEntries(dashboardKeys[section].map(key => [key, dashboardFixture[key]])) });
   }
   if (pathname === '/api/v1/assets') {
     pending.push(route);
@@ -63,6 +76,7 @@ async function offline(route) {
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 740 }, reducedMotion: 'reduce' });
   page.setDefaultTimeout(8000);
+  await page.clock.install();
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', offline);
   await page.goto('http://workspace.test/');
@@ -70,7 +84,7 @@ try {
   const assets = menu.getByText('服务器资产', { exact: true });
   const overview = menu.getByText('综合总览', { exact: true });
   const search = page.getByPlaceholder('搜索名称、地址、分组或标签');
-  await page.getByText('服务器状态', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: /服务器状态/ }).waitFor();
   const initialScripts = scripts.slice();
   assert.ok(!initialScripts.some(name => /TerminalPage|PlatformSettingsPage|KubernetesManagementPage|OperationsAssistantPage|UserDocsPage|SystemPage/.test(name)));
   const initial = page.waitForRequest('**/api/v1/assets');
@@ -108,6 +122,7 @@ try {
   assert.equal(pending.length, 2);
   await pending[1].fulfill({ status: 503, json: { detail: '服务暂不可用' } });
   await page.getByText(/保留上次数据/).waitFor();
+  await page.getByText(/上次成功读取/).waitFor();
   assert.equal(await page.getByText(rows[0].name, { exact: true }).isVisible(), true);
   const retry = page.waitForRequest('**/api/v1/assets');
   await page.getByRole('button', { name: /重\s*试/ }).click();
@@ -117,7 +132,17 @@ try {
   await page.getByText('更新入口', { exact: true }).waitFor();
   assert.equal(await search.inputValue(), '入口');
   assert.equal(pending.length, 3);
-  assert.equal(overviewReads, 1);
+  assert.deepEqual(overviewReads.slice().sort(), Object.keys(dashboardKeys).sort());
+  await page.getByRole('button', { name: '编辑 更新入口' }).click();
+  const drawer = page.getByRole('dialog');
+  const field = drawer.getByLabel('资产名称');
+  await field.fill('保存失败草稿');
+  await drawer.getByRole('button', { name: /保\s*存/ }).click();
+  await page.getByText('模拟保存失败').waitFor();
+  assert.equal(await field.inputValue(), '保存失败草稿');
+  assert.equal(assetWrites, 1);
+  await drawer.getByRole('button', { name: /取\s*消/ }).click();
+  await drawer.waitFor({ state: 'hidden' });
 
   const gear = page.getByRole('button', { name: '打开系统设置' });
   const back = page.getByRole('button', { name: '返回工作台' });
@@ -163,15 +188,30 @@ try {
   await page.getByText(rows[0].name, { exact: true }).waitFor();
   restricted = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByText('服务器状态', { exact: true }).first().waitFor();
+  await page.getByText('需要关注', { exact: true }).waitFor();
   assert.equal(await assets.count(), 0);
   assert.equal(await page.getByText(rows[0].name, { exact: true }).count(), 0);
   assert.equal(await gear.count(), 0);
   assert.equal(pending.length, 5);
-  assert.equal(overviewReads, 2);
+  assert.deepEqual(overviewReads.slice(3).sort(), Object.keys(dashboardKeys).sort());
+
+  // Keep the login valid across the dashboard deadline without extending the data lifetime.
+  await page.clock.fastForward(8_000);
+  const identity = page.waitForResponse('**/api/v1/auth/me');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await (await identity).finished();
+  await page.context().setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await page.clock.fastForward(53_000);
+  await page.getByText(/当前网络离线/).waitFor();
+  assert.equal(await page.locator('.dashboard-preview-page .ant-skeleton, .preview-kpi').count(), 0);
+  assert.equal(overviewReads.length, 6);
+  await page.context().setOffline(false);
+  await page.getByText('需要关注', { exact: true }).waitFor();
+  assert.deepEqual(overviewReads.slice(6).sort(), Object.keys(dashboardKeys).sort());
   assert.deepEqual(errors, []);
   console.log({ initialScripts, overviewReads, assetReads: pending.length, restoredScroll: offset,
-    retainedOnFailure: true, settingsBack: true, offlineRecovery: true, revocation: true });
+    retainedOnFailure: true, assetWrites, settingsBack: true, offlineExpiry: true, offlineRecovery: true, revocation: true });
 } finally {
   await browser.close();
 }

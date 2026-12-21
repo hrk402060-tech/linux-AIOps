@@ -53,7 +53,7 @@ export function ServerDetails({ asset, hours, revision, gapSeconds, canManage, o
     </div>
     <p className="fleet-method">资源状态按连续 {rule.duration_minutes} 分钟有效采样确认；数据缺失或采集间断会中断计时。
       {cores === null ? ' 核数未知，负载不判定正常或异常。' : ` 负载关注 ≥ ${cores} × ${rule.load.warning} = ${(cores * rule.load.warning).toFixed(1)}，超限 ≥ ${cores} × ${rule.load.critical} = ${(cores * rule.load.critical).toFixed(1)}。`}</p>
-    <ResourceFailure title="服务器历史" error={result.error} retained={!!result.data} refresh={result.refresh} />
+    <ResourceFailure title="服务器历史" {...result} retained={!!result.data} />
     {result.loading ? <Skeleton active paragraph={{ rows: 6 }} title={false} /> : null}
     {result.data && <>
         {history.length >= 500 ? <Alert type="info" showIcon message="当前仅展示最近 500 条真实样本，可缩短时间范围查看更多细节。" /> : null}

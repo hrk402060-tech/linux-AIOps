@@ -55,7 +55,7 @@ export function ServerMonitoringPreviewPage({ canManage = false }: { canManage?:
         options={[1, 6, 24].map((value) => ({ value, label: `最近 ${value} 小时` }))} />
       <span className="fleet-updated">更新 {result.loading ? '读取中' : timestamp(result.data?.generated_at)}</span>
     </div>
-    <ResourceFailure title="服务器监控" error={result.error} retained={!!fleet} refresh={result.refresh} />
+    <ResourceFailure title="服务器监控" {...result} retained={!!fleet} />
     {result.loading ? <div className="fleet-initial-loading" role="status" aria-label="正在加载服务器监控"><Skeleton active paragraph={{ rows: 8 }} /></div> : null}
     {fleet && <><FleetSummary assets={assets} />
           <div className="fleet-list-heading"><h2>服务器 <span>{assets.length}</span></h2><small>异常优先 · 点击卡片展开详情</small></div>

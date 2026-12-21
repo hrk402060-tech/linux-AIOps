@@ -71,7 +71,7 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
           <Button aria-label="刷新系统设置" icon={<RefreshCw size={16} />} loading={settings.loading || settings.refreshing} onClick={() => void settings.refresh()} />
         </div>
       </div>
-      <ResourceFailure title="系统设置" error={settings.error} retained={!!source} refresh={settings.refresh} />
+      <ResourceFailure title="系统设置" {...settings} retained={!!source} />
       <div className="platform-settings-layout">
         <nav className="platform-settings-categories" aria-label="设置分类">
           {settingsCategories.map((entry) => {

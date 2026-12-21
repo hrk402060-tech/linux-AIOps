@@ -58,7 +58,7 @@ function IdentitySourceForm({ provider }: { provider: IdentityProvider }) {
   };
   const required = [{ required: true, whitespace: true, message: '此项必填' }];
   return <section aria-label={`${provider === 'ldap' ? 'LDAP / AD' : 'OIDC'} 身份源`}>
-    <ResourceFailure title="身份源配置" error={settings.error} retained={!!settings.data} refresh={settings.refresh} />
+    <ResourceFailure title="身份源配置" {...settings} retained={!!settings.data} />
     {settings.loading && !source ? <Skeleton active /> : null}
     {source ? <>
     {error ? <Alert showIcon type="error" message={error} /> : null}

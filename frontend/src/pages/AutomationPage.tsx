@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Dropdown, Empty, Input, Pagination, Progress, Segmented, Skeleton, Switch, Tooltip } from 'antd';
 import { usePageState } from '../hooks/useResource';
+import { LastSuccessfulRead } from '../components/ResourceFailure';
 import { ArrowRight, CalendarCheck, ChevronRight, Clock3, ListChecks, LoaderCircle, PanelRightClose, Plus, RadioTower, RefreshCw, Search } from 'lucide-react';
 import type { PageKey } from '../App';
 import type { AuthUser } from '../api/auth';
@@ -102,8 +103,10 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
       </div>
     </div>
     {errors.length ? <Alert role="alert" type="warning" showIcon
-      message={`部分数据加载失败：${errors.join('、')}`}
-      description={data && tasks.length ? '失败来源保留上次数据或显示“—”。' : '失败来源显示“—”。'}
+      message={`部分数据加载失败：${errors.map(item => item.source).join('、')}`}
+      description={errors.map(({ source, updatedAt }) => updatedAt === null
+        ? <div key={source}>{source}：暂无可用数据</div>
+        : <div key={source}>已保留上次数据<LastSuccessfulRead source={source} updatedAt={updatedAt} /></div>)}
       action={<Button size="small" onClick={load}>重试</Button>} /> : null}
     <div className="automation-metrics">
       {metrics.filter(({ key }) => showIntegrations || key !== 'integrations').map(({ key, label, count, icon: Icon }) => <div key={key} data-testid={`automation-metric-${key}`}>

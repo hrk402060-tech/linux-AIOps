@@ -30,7 +30,7 @@ function formatDate(value: string | null): string {
 
 export function CredentialsPage() {
   const key = ['credentials', useId()];
-  const { data: items, error, loading, refreshing, refresh } = useResource(key, getCredentials, { volatile: true });
+  const { data: items, error, loading, refreshing, refresh, updatedAt } = useResource(key, getCredentials, { volatile: true });
   const [scope] = useState(resourceGeneration);
   const denied = scope !== resourceGeneration() || (!!error && 'status' in error && (error.status === 401 || error.status === 403));
   const [submitting, setSubmitting] = useState(false);
@@ -93,7 +93,7 @@ export function CredentialsPage() {
         <div><span>私钥认证</span><strong>{items && passwordCount !== undefined ? items.length - passwordCount : '—'}</strong></div>
         <div><span>加密版本</span><strong className="metric-text">{items?.[0]?.key_version ?? '—'}</strong></div>
       </div>
-      <ResourceFailure title="凭据列表" error={error} retained={!!items} refresh={refresh} />
+      <ResourceFailure title="凭据列表" error={error} retained={!!items} updatedAt={updatedAt} refresh={refresh} />
       <div className="table-toolbar">
         <Input allowClear prefix={<Search size={16} />} placeholder="搜索名称或用户" value={query} onChange={(event) => setQuery(event.target.value)} />
         <Segmented value={filter} onChange={(value) => setFilter(value as FilterType)} options={[{ label: '全部', value: 'all' }, { label: '密码', value: 'password' }, { label: 'SSH 私钥', value: 'private_key' }]} />

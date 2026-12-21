@@ -29,7 +29,7 @@ it('慢网下通过主导航反复切换，复用预加载和在途刷新，故�
   vi.spyOn(Date, 'now').mockReturnValue(Date.now());
   const pending: Array<(response: Response) => void> = [];
   const unexpected: string[] = [];
-  let dashboardReads = 0;
+  const dashboardReads: string[] = [];
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = `${init?.method ?? 'GET'} ${input}`;
     switch (request) {
@@ -37,8 +37,10 @@ it('慢网下通过主导航反复切换，复用预加载和在途刷新，故�
       case 'GET /api/v1/system/preferences': return Response.json({
         platform_name: '离线测试', timezone: 'Asia/Shanghai', display_density: 'comfortable', default_page: 'dashboard',
       });
-      case 'GET /api/v1/dashboard':
-        dashboardReads++;
+      case 'GET /api/v1/dashboard?section=operations':
+      case 'GET /api/v1/dashboard?section=services':
+      case 'GET /api/v1/dashboard?section=history':
+        dashboardReads.push(request.split('=')[1]);
         return Response.json(dashboardFixture);
       case 'GET /api/v1/assets': return new Promise(resolve => pending.push(resolve));
       case 'GET /api/v1/credentials': return Response.json([]);
@@ -57,7 +59,7 @@ it('慢网下通过主导航反复切换，复用预加载和在途刷新，故�
     expect(container.querySelector('.ant-spin-blur, .is-loading, .auth-loading')).toBeNull();
   };
 
-  await screen.findByText('服务器状态');
+  await screen.findByRole('button', { name: /服务器状态/ });
   fireEvent.mouseEnter(menuItem('服务器资产'));
   await waitFor(() => expect(pending).toHaveLength(1));
   fireEvent.click(menuItem('服务器资产'));
@@ -81,6 +83,7 @@ it('慢网下通过主导航反复切换，复用预加载和在途刷新，故�
   expect(pending).toHaveLength(2);
   await act(async () => pending[1](Response.json({ detail: '暂时不可用' }, { status: 503 })));
   expect(await screen.findByText(/保留上次数据/)).toBeVisible();
+  expect(screen.getByText(/上次成功读取/)).toBeVisible();
   expect(screen.getByText(asset.name)).toBeVisible();
   expect(field).toHaveValue('正在编辑');
   fireEvent.click(screen.getByText(/^重\s*试$/));
@@ -92,6 +95,6 @@ it('慢网下通过主导航反复切换，复用预加载和在途刷新，故�
   expect(field).toBeInTheDocument();
   expect(field).toHaveValue('正在编辑');
   expect(pending).toHaveLength(3);
-  expect(dashboardReads).toBe(1);
+  expect(dashboardReads.sort()).toEqual(['history', 'operations', 'services']);
   expect(unexpected).toEqual([]);
 }, 60_000);

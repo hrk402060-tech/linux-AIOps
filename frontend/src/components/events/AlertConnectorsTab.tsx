@@ -206,7 +206,7 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
   }, [writable]);
   return <div>{holder}
     <div className="tab-toolbar"><Space>{writable ? <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建连接器</Button> : <Tag>只读</Tag>}<Button aria-label="刷新连接器" icon={<RefreshCw size={16} />} loading={list.refreshing} onClick={load} /></Space></div>
-    <ResourceFailure title="连接器" error={list.error && new Error('无法读取连接器列表')} retained={!!list.data} refresh={list.refresh} />
+    <ResourceFailure title="连接器" {...list} error={list.error && new Error('无法读取连接器列表')} retained={!!list.data} />
     {runtime.notice}
     <div className="table-frame"><Table<AlertConnector> rowKey="id" dataSource={list.data} pagination={false}
       locale={{ emptyText: list.loading ? <Skeleton active /> : list.error ? null : '暂无连接器' }}

@@ -4,6 +4,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { Activity, Archive, FileWarning, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search, Server, SquareTerminal, Trash2 } from 'lucide-react';
 
 import { cleanupAsset, checkAsset, createAsset, getAssetCleanupPreview, updateAsset, updateAssetLifecycle } from '../api/assets';
+import { ApiError } from '../api/client';
 import { AssetFormDrawer } from '../components/AssetFormDrawer';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { useAssetList } from '../hooks/useAssetList';
@@ -39,7 +40,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
   initialAssetId?: string | null;
   initialQuery?: string;
 }) {
-  const { data, loading, refreshing, error, refresh, filters, change, filtered, pagination, syncAsset } =
+  const { data, loading, refreshing, error, refresh, updatedAt, filters, change, filtered, pagination, syncAsset } =
     useAssetList(initialAssetId, initialQuery);
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -77,7 +78,12 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
       else messageApi.warning(saved.check_message ?? '资产已创建，但 SSH 连接检查失败');
       syncAsset(saved.id, saved);
       setDrawerOpen(false); setEditing(null);
-    } catch (error) { messageApi.error(error instanceof Error ? error.message : '保存失败'); }
+    } catch (error) {
+      if (error instanceof ApiError && [401, 403].includes(error.status)) {
+        setDrawerOpen(false); setEditing(null);
+      }
+      messageApi.error(error instanceof Error ? error.message : '保存失败');
+    }
     finally { setSubmitting(false); }
   };
 
@@ -161,7 +167,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
         <Tooltip title="刷新"><Button icon={<RefreshCw size={17} />} aria-label="刷新"
           loading={loading || refreshing} onClick={() => void refresh()} /></Tooltip>
       </div>
-      <ResourceFailure title="资产列表" error={error} retained={!!data} refresh={refresh} />
+      <ResourceFailure title="资产列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
       <div className="table-frame assets-table-frame"><Table<Asset> rowKey="id" columns={columns}
         dataSource={filtered} pagination={pagination} scroll={{ x: 820 }} locale={{ emptyText: loading
           ? <Skeleton active paragraph={{ rows: 4 }} /> : !data ? null

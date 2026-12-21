@@ -6,19 +6,17 @@ import {
 } from 'lucide-react';
 
 import { ResourceFailure } from '../components/ResourceFailure';
+import type { DashboardSections } from '../api/dashboard';
 import { useDashboardSnapshot } from '../hooks/useDashboardSnapshot';
 import type { PageKey } from '../App';
 import type { DashboardAttentionItem, DashboardServiceHealthItem, DashboardSnapshot } from '../types/dashboard';
 import './overview.css';
 
-function DashboardSkeleton() {
-  return <div aria-label="正在读取总览数据" role="status">
-    <div className="preview-kpi-grid">
-      {[1, 2, 3, 4].map(key => <div key={key} className="preview-panel"><Skeleton active paragraph={{ rows: 1 }} /></div>)}
-    </div>
-    <div className="preview-main-grid">
-      {[1, 2, 3].map(key => <div key={key} className="preview-panel"><Skeleton active paragraph={{ rows: 5 }} /></div>)}
-    </div>
+function SectionPlaceholder({ title, loading, compact }: { title: string; loading: boolean; compact?: boolean }) {
+  return <div className="preview-panel" aria-busy={loading}>
+    <strong>{title}</strong>
+    {loading ? <Skeleton active title={false} paragraph={{ rows: compact ? 1 : 4 }} />
+      : <div className="overview-unavailable">数据暂不可用</div>}
   </div>;
 }
 
@@ -45,28 +43,41 @@ export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted }:
   onOpenTerminal?: (assetId: string) => void;
   preview?: boolean;
 }) {
-  const { data, loading, refreshing, error, refresh } = useDashboardSnapshot();
+  const activity = useDashboardSnapshot('operations');
+  const resources = useDashboardSnapshot('services');
+  const history = useDashboardSnapshot('history');
+  const sections = [activity, resources, history];
+  const refresh = async () => { await Promise.all(sections.map(section => section.refresh())); };
+  const pending = sections.some(section => section.loading || section.refreshing);
+  const unavailable = sections.every(section => !section.data && section.error);
+  const initial = sections.every(section => !section.data && section.loading);
+  const titles = ['告警与待办', '服务器与业务服务', '知识库与扫描任务'];
   return <section className="dashboard-preview-page">
     <div className="preview-heading">
       <div className="overview-title"><h1>综合总览</h1>
-        {data && !error && <HealthBadge snapshot={data} />}
+        {activity.data && resources.data && history.data && !sections.some(section => section.error) &&
+          <HealthBadge operations={activity.data.operations} assets={resources.data.assets}
+            service_health={resources.data.service_health} knowledge={history.data.knowledge} />}
       </div>
       <div className="preview-heading-actions">
         {canNavigate('kubernetes-clusters') && <Button icon={<Boxes size={16} />}
           onClick={() => onNavigate('kubernetes-clusters')}>Kubernetes 集群总览</Button>}
         <Tooltip title="刷新总览"><Button aria-label="刷新总览" icon={<RefreshCw size={17} />}
-          loading={loading || refreshing} onClick={() => void refresh()} /></Tooltip>
+          loading={pending} onClick={() => void refresh()} /></Tooltip>
       </div>
     </div>
-    <ResourceFailure title="总览数据" error={error} retained={Boolean(data)} refresh={refresh} />
-    <div hidden={!data && !!error} className={`dashboard-preview-data${loading ? ' is-loading' : ''}`}>
-      {data ? <DashboardContent snapshot={data} canNavigate={canNavigate} onNavigate={onNavigate} />
-        : loading ? <DashboardSkeleton /> : null}
+    {unavailable
+      ? <ResourceFailure title="总览数据" error={activity.error} retained={false} updatedAt={activity.updatedAt} refresh={refresh} />
+      : sections.map((section, i) => <ResourceFailure key={titles[i]} title={titles[i]} {...section} retained={!!section.data} />)}
+    <div hidden={unavailable} className={`dashboard-preview-data${initial ? ' is-loading' : ''}`}>
+      {!unavailable && <DashboardContent activity={activity.data} resources={resources.data} history={history.data}
+        loadingActivity={activity.loading} loadingResources={resources.loading} loadingHistory={history.loading}
+        canNavigate={canNavigate} onNavigate={onNavigate} />}
     </div>
   </section>;
 }
 
-function HealthBadge({ snapshot }: { snapshot: DashboardSnapshot }) {
+function HealthBadge(snapshot: Pick<DashboardSnapshot, 'operations' | 'assets' | 'service_health' | 'knowledge'>) {
   const { operations, assets, service_health: { summary } } = snapshot;
   const healthNeedsAttention = assets.offline > 0 || operations.active_alerts > 0 || operations.active_incidents > 0
     || operations.failing_probes > 0 || snapshot.knowledge.failed_source_count > 0
@@ -77,76 +88,96 @@ function HealthBadge({ snapshot }: { snapshot: DashboardSnapshot }) {
     <i />{healthNeedsAttention ? '需要关注' : healthUnknown ? '观测数据不足' : '运行正常'}</span>;
 }
 
-const DashboardContent = memo(function DashboardContent({ snapshot, canNavigate, onNavigate }: Navigation & { snapshot: DashboardSnapshot }) {
-  const { operations, assets, service_health: { summary } } = snapshot;
+type ContentProps = Navigation & {
+  activity?: DashboardSections['operations'];
+  resources?: DashboardSections['services'];
+  history?: DashboardSections['history'];
+  loadingActivity: boolean;
+  loadingResources: boolean;
+  loadingHistory: boolean;
+};
+
+const DashboardContent = memo(function DashboardContent({
+  activity, resources, history, loadingActivity, loadingResources, loadingHistory, canNavigate, onNavigate,
+}: ContentProps) {
+  const operations = activity?.operations;
+  const assets = resources?.assets;
+  const summary = resources?.service_health.summary;
   const shortcut = (page: PageKey) => canNavigate(page) ? () => onNavigate(page) : undefined;
   const link = (page: PageKey, text: string) => canNavigate(page) && <Button type="link" onClick={shortcut(page)}>{text}</Button>;
   const priorities = ['critical', 'high', 'medium', 'low'];
   const priority = (severity: string) => priorities.indexOf(severity) < 0 ? priorities.length : priorities.indexOf(severity);
-  const todos = [...snapshot.attention_items].sort((a, b) => priority(a.severity) - priority(b.severity));
+  const todos = activity?.attention_items.slice().sort((a, b) => priority(a.severity) - priority(b.severity));
   const serviceOrder = ['unavailable', 'degraded', 'unobserved', 'healthy'];
-  const services = [...snapshot.service_health.services].sort((a, b) => serviceOrder.indexOf(a.status) - serviceOrder.indexOf(b.status));
+  const services = resources?.service_health.services.slice().sort((a, b) => serviceOrder.indexOf(a.status) - serviceOrder.indexOf(b.status));
   return <>
         <div className="preview-kpi-grid">
-          <Kpi icon={<Bell size={19} />} label="活动告警" value={operations.active_alerts}
+          {operations && todos ? <><Kpi icon={<Bell size={19} />} label="活动告警" value={operations.active_alerts}
             detail={`${operations.severe_alerts} 条严重或高危 · ${operations.active_incidents} 个活动故障`}
             tone={operations.severe_alerts ? 'danger' : operations.active_alerts ? 'warning' : 'safe'} onClick={shortcut('alerts')} />
           <Kpi icon={<ListChecks size={19} />} label="当前待办" value={todos.length}
             detail={`${todos.length >= 12 ? '最近 12 条 · ' : ''}${operations.pending_verification} 个漏洞待验证`}
             tone={todos.length ? 'warning' : 'neutral'} onClick={() => document.getElementById('overview-todos')?.focus()} />
-          <Kpi icon={<Server size={19} />} label="服务器状态" value={assets.total}
+          </> : <><SectionPlaceholder title="活动告警" loading={loadingActivity} compact />
+            <SectionPlaceholder title="当前待办" loading={loadingActivity} compact /></>}
+          {resources && assets && summary ? <><Kpi icon={<Server size={19} />} label="服务器状态" value={assets.total}
             detail={`${assets.online} 在线 · ${assets.offline} 离线 · ${assets.unknown} 未采集 · ${assets.disabled} 停用`}
             tone={assets.offline ? 'danger' : assets.unknown || !assets.online ? 'neutral' : 'safe'} onClick={shortcut('server-monitoring')} />
-          <Kpi icon={<Network size={19} />} label="业务服务健康" value={snapshot.catalog.services}
+          <Kpi icon={<Network size={19} />} label="业务服务健康" value={resources.catalog.services}
             detail={`${summary.healthy} 健康 · ${summary.degraded} 降级 · ${summary.unavailable} 不可用 · ${summary.unobserved} 未观测`}
             tone={summary.unavailable ? 'danger' : summary.degraded ? 'warning' : summary.unobserved || !summary.total ? 'neutral' : 'safe'} onClick={shortcut('observability')} />
+          </> : <><SectionPlaceholder title="服务器状态" loading={loadingResources} compact />
+            <SectionPlaceholder title="业务服务健康" loading={loadingResources} compact /></>}
         </div>
         <div className="preview-main-grid">
-          <PreviewPanel id="overview-todos" title="统一待办" action={link('alerts', '查看全部')}>
+          {activity && todos ? <><PreviewPanel id="overview-todos" title="统一待办" action={link('alerts', '查看全部')}>
             {todos.length ? <div className="preview-todo-list">{todos.map((item) =>
               <TodoRow item={item} shortcut={shortcut} key={`${item.kind}-${item.id}`} />)}</div>
               : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办事项" />}
           </PreviewPanel>
           <PreviewPanel title="服务器资源告警" action={link('alerts', '告警中心')}>
-            {snapshot.active_alerts.length ? <div className="preview-alert-list">{snapshot.active_alerts.map((item) =>
+            {activity.active_alerts.length ? <div className="preview-alert-list">{activity.active_alerts.map((item) =>
               <div key={`${item.asset_id}-${item.metric}`}><span className="preview-alert-icon"><AlertTriangle size={15} /></span>
                 <span><strong title={item.asset_name}>{item.asset_name}</strong><small>{item.triggered_at ? `${formatTime(item.triggered_at)} 触发` : '触发时间未知'}</small></span>
                 <span className="overview-reading">{metricReading(item)}</span>
               </div>)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无服务器资源告警" />}
-          </PreviewPanel>
-          <PreviewPanel title="服务运行态势" action={link('observability', '进入服务监控')}>
-            <div className="preview-health-summary"><HealthStat label="健康" value={snapshot.service_health.summary.healthy} tone="safe" /><HealthStat label="降级" value={snapshot.service_health.summary.degraded} tone="warning" /><HealthStat label="不可用" value={snapshot.service_health.summary.unavailable} tone="danger" /><HealthStat label="未观测" value={snapshot.service_health.summary.unobserved} tone="muted" /></div>
+          </PreviewPanel></> : <><SectionPlaceholder title="统一待办" loading={loadingActivity} />
+            <SectionPlaceholder title="服务器资源告警" loading={loadingActivity} /></>}
+          {summary && services ? <PreviewPanel title="服务运行态势" action={link('observability', '进入服务监控')}>
+            <div className="preview-health-summary"><HealthStat label="健康" value={summary.healthy} tone="safe" /><HealthStat label="降级" value={summary.degraded} tone="warning" /><HealthStat label="不可用" value={summary.unavailable} tone="danger" /><HealthStat label="未观测" value={summary.unobserved} tone="muted" /></div>
             {services.length ? <div className="preview-service-list">{services.map((item) => <ServiceRow item={item} key={item.service_id} />)}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无服务目录数据" />}
-          </PreviewPanel>
+          </PreviewPanel> : <SectionPlaceholder title="服务运行态势" loading={loadingResources} />}
         </div>
         <div className="preview-chart-grid">
-          <PreviewPanel title="资源使用趋势" action={snapshot.resource_trends.length > 0 &&
-            <span className="overview-samples">最近 {snapshot.resource_trends.length} 条在线采样</span>}>
-            <ResourceChart data={snapshot.resource_trends} />
+          {resources ? <><PreviewPanel title="资源使用趋势" action={resources.resource_trends.length > 0 &&
+            <span className="overview-samples">最近 {resources.resource_trends.length} 条在线采样</span>}>
+            <ResourceChart data={resources.resource_trends} />
           </PreviewPanel>
-          <PreviewPanel title="漏洞风险"><RiskChart data={snapshot.vulnerabilities} onOpen={shortcut('findings')} /></PreviewPanel>
+          <PreviewPanel title="漏洞风险"><RiskChart data={resources.vulnerabilities} onOpen={shortcut('findings')} /></PreviewPanel>
+          </> : <><SectionPlaceholder title="资源使用趋势" loading={loadingResources} />
+            <SectionPlaceholder title="漏洞风险" loading={loadingResources} /></>}
         </div>
         <div className="preview-signal-grid">
-          <PreviewPanel title="业务服务" action={link('cmdb', '查看业务服务')}>
-            <div className="preview-catalog-stats"><CatalogStat label="业务" value={snapshot.catalog.businesses} /><CatalogStat label="应用" value={snapshot.catalog.applications} /><CatalogStat label="服务" value={snapshot.catalog.services} /><CatalogStat label="API" value={snapshot.catalog.apis} /></div>
-            <div className="preview-catalog-link"><strong>{snapshot.catalog.linked_assets}</strong><span>台资产已关联</span><small>{snapshot.catalog.unlinked_assets} 台待编目</small></div>
-          </PreviewPanel>
-          <PreviewPanel title="知识库" action={link('knowledge', '查看知识库')}>
+          {resources ? <PreviewPanel title="业务服务" action={link('cmdb', '查看业务服务')}>
+            <div className="preview-catalog-stats"><CatalogStat label="业务" value={resources.catalog.businesses} /><CatalogStat label="应用" value={resources.catalog.applications} /><CatalogStat label="服务" value={resources.catalog.services} /><CatalogStat label="API" value={resources.catalog.apis} /></div>
+            <div className="preview-catalog-link"><strong>{resources.catalog.linked_assets}</strong><span>台资产已关联</span><small>{resources.catalog.unlinked_assets} 台待编目</small></div>
+          </PreviewPanel> : <SectionPlaceholder title="业务服务" loading={loadingResources} />}
+          {history ? <PreviewPanel title="知识库" action={link('knowledge', '查看知识库')}>
             <div className="preview-catalog-stats knowledge-counts">
-              <CatalogStat label="正常数据源" value={snapshot.knowledge.healthy_source_count} />
-              <CatalogStat label="全部数据源" value={snapshot.knowledge.source_count} />
-              <CatalogStat label="同步失败" value={snapshot.knowledge.failed_source_count} />
-              <CatalogStat label="从未同步" value={snapshot.knowledge.never_synced_source_count} />
+              <CatalogStat label="正常数据源" value={history.knowledge.healthy_source_count} />
+              <CatalogStat label="全部数据源" value={history.knowledge.source_count} />
+              <CatalogStat label="同步失败" value={history.knowledge.failed_source_count} />
+              <CatalogStat label="从未同步" value={history.knowledge.never_synced_source_count} />
             </div>
-            <div className="overview-sync"><Tag color={snapshot.knowledge.stale ? 'warning' : 'success'}>{snapshot.knowledge.freshness}</Tag>
-              {snapshot.knowledge.last_sync_at && `最近同步 ${formatTime(snapshot.knowledge.last_sync_at)}`}</div>
-          </PreviewPanel>
+            <div className="overview-sync"><Tag color={history.knowledge.stale ? 'warning' : 'success'}>{history.knowledge.freshness}</Tag>
+              {history.knowledge.last_sync_at && `最近同步 ${formatTime(history.knowledge.last_sync_at)}`}</div>
+          </PreviewPanel> : <SectionPlaceholder title="知识库" loading={loadingHistory} />}
         </div>
         <div className="overview-scans">
-          <PreviewPanel title="扫描任务" action={canNavigate('scans') && <div className="overview-scan-actions">
+          {history ? <PreviewPanel title="扫描任务" action={canNavigate('scans') && <div className="overview-scan-actions">
             {link('scans', '任务列表')}{canNavigate('scans', 'write') &&
               <Button icon={<ScanSearch size={16} />} onClick={shortcut('scans')}>发起扫描</Button>}</div>}>
-            {snapshot.recent_scans.length ? <div className="preview-task-list">{snapshot.recent_scans.slice(0, 5).map((item) => {
+            {history.recent_scans.length ? <div className="preview-task-list">{history.recent_scans.slice(0, 5).map((item) => {
               const open = shortcut('scans');
               const content = <>
                 <span><strong title={item.name}>{item.name}</strong><small>{formatTime(item.created_at)} · {item.finding_count} 个漏洞</small></span>
@@ -154,7 +185,7 @@ const DashboardContent = memo(function DashboardContent({ snapshot, canNavigate,
               </>;
               return open ? <button type="button" key={item.id} onClick={open}>{content}</button> : <div key={item.id}>{content}</div>;
             })}</div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无扫描任务" />}
-          </PreviewPanel>
+          </PreviewPanel> : <SectionPlaceholder title="扫描任务" loading={loadingHistory} />}
         </div>
   </>;
 });

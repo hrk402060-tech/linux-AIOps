@@ -16,28 +16,33 @@ function response(body: unknown, status = 200): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 it('renders the real dashboard from cache while refreshing, retaining it on a temporary error', async () => {
-  const request = vi.fn().mockResolvedValueOnce(response(dashboardFixture));
+  const request = vi.fn().mockResolvedValue(response(dashboardFixture));
   vi.stubGlobal('fetch', request);
   const first = render(<DashboardPage onNavigate={vi.fn()} />);
   expect(screen.queryByText('0')).toBeNull();
   expect(screen.queryByText('暂无待办事项')).toBeNull();
-  await screen.findByText('服务器状态');
+  await screen.findByRole('button', { name: /服务器状态/ });
   first.unmount();
   let reject!: (error: Error) => void;
   request.mockReturnValueOnce(new Promise<Response>((_, fail) => { reject = fail; }));
   const view = render(<DashboardPage onNavigate={vi.fn()} />);
   const card = screen.getByRole('button', { name: /服务器状态/ });
   expect(card).toHaveTextContent('4');
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole('button', { name: '刷新总览' }));
   expect(card).toBeEnabled();
   expect(view.container.querySelector('.ant-spin-blur, .is-loading')).toBeNull();
   await act(async () => reject(new Error('网络不可达')));
   expect(screen.getByText(/保留上次数据/)).toBeInTheDocument();
+  expect(screen.getByText(/上次成功读取/)).toBeVisible();
+  expect(screen.queryByText('需要关注')).toBeNull();
   expect(card).toBeVisible();
   request.mockResolvedValueOnce(response({ detail: '无权访问' }, 403));
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   await waitFor(() => expect(card).not.toBeInTheDocument());
+  expect(screen.queryByText('暂无待办事项')).toBeNull();
+  expect(screen.queryByText('正常数据源')).toBeNull();
+  expect(request).toHaveBeenCalledTimes(7);
 });
 
 it('shows asset controls before data, then restores the filter, page and rows without a new request', async () => {
@@ -70,9 +75,11 @@ it('keeps the asset form and list in place during a failed refresh and recovers 
   fireEvent.change(field, { target: { value: '正在编辑' } });
   fireEvent.click(screen.getByRole('button', { name: '刷新' }));
   expect(await screen.findByText(/保留上次数据/)).toBeVisible();
+  expect(screen.getByText(/上次成功读取/)).toBeVisible();
   expect(screen.getByText(asset.name)).toBeVisible();
   expect(field).toHaveValue('正在编辑');
   fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
   expect(await screen.findByText('更新的名称')).toBeVisible();
+  expect(screen.queryByText(/上次成功读取/)).toBeNull();
   expect(field).toHaveValue('正在编辑');
 });

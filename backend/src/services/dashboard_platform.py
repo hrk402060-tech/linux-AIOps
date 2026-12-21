@@ -19,6 +19,7 @@ from src.models.incident import Incident
 from src.models.monitoring import MonitoringAlertState
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.models.vulnerability import VulnerabilityCase
+from src.services.cmdb_access import for_asset_ids
 from src.services.dashboard_access import DashboardScope
 from src.services.dashboard_queries import DashboardRows
 from src.services.dashboard_tasks import failed_task_attention, task_summary
@@ -27,15 +28,21 @@ from src.services.probe_access import scope_context
 ACTIVE_WORKFLOW_STATUSES = {"open", "acknowledged", "in_progress"}
 
 
-def get_platform_snapshot(
+def get_service_snapshot(
     session: Session, scope: DashboardScope, monitoring_interval_seconds: int,
-    *, rows: DashboardRows, scans: dict[str, int],
+    rows: DashboardRows,
 ) -> dict[str, object]:
-    service_health = _service_health(session, scope, monitoring_interval_seconds, rows)
-    probe_summary, probe_attention = _probe_snapshot(session, scope)
     return {
         "catalog": _catalog_summary(session, scope, rows),
-        "service_health": service_health,
+        "service_health": _service_health(session, scope, monitoring_interval_seconds, rows),
+    }
+
+
+def get_operations_snapshot(
+    session: Session, scope: DashboardScope, scans: dict[str, int],
+) -> dict[str, object]:
+    probe_summary, probe_attention = _probe_snapshot(session, scope)
+    return {
         "operations": _operations(session, probe_summary, scope, scans),
         "attention_items": _attention_items(session, probe_attention, scope),
     }
@@ -59,7 +66,7 @@ def _catalog_summary(
             *(() if scope.asset_ids is None else (Asset.id.in_(scope.asset_ids),)),
         )
     ).scalar_subquery()
-    catalog = scope.catalog
+    catalog = for_asset_ids(session, scope.asset_ids)
     businesses, applications, services, apis, linked_assets = session.execute(select(
         _active_count(CmdbBusiness, catalog.business_ids),
         _active_count(CmdbApplication, catalog.application_ids),

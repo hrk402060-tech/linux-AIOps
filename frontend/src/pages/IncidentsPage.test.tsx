@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IncidentsPage } from './IncidentsPage';
+import { resetResources } from '../hooks/resourceStore';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -10,6 +11,17 @@ const admin = { role: 'admin' as const };
 const auditor = { role: 'auditor' as const };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('cancels a pending incident list when the identity changes', () => {
+  const request = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => undefined));
+  vi.stubGlobal('fetch', request);
+  const view = render(<IncidentsPage currentUser={auditor} />);
+  const signal = request.mock.calls[0][1].signal;
+  expect(signal?.aborted).toBe(false);
+  view.unmount();
+  resetResources();
+  expect(signal?.aborted).toBe(true);
+});
 
 it('distinguishes a pending page from empty data and reuses the correct page on return', async () => {
   const request = vi.fn().mockImplementation(async (url: string) => ({

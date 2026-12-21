@@ -14,7 +14,7 @@ from src.models.scan_task import ScanStatus, ScanTask
 from src.models.vulnerability import VulnerabilityFinding
 from src.services import dashboard_platform
 from src.services import knowledge_coverage
-from src.services.dashboard_access import DashboardScope, resolve_scope
+from src.services.dashboard_access import RECENT_SCAN_LIMIT, DashboardScope, DashboardSection, resolve_scope
 from src.services.scan_task_lifecycle import not_removed
 from src.services.dashboard_queries import DashboardRows, read_dashboard_rows
 from src.services.monitoring_rules import metric_value
@@ -42,24 +42,36 @@ def get_monitoring_summary(
 
 def get_snapshot(
     session: Session, visible_asset_ids: set[str] | None = None,
-    monitoring_interval_seconds: int = 300,
+    monitoring_interval_seconds: int = 300, *, section: DashboardSection | None = None,
 ) -> dict[str, object]:
-    scope = resolve_scope(session, visible_asset_ids)
+    scope = resolve_scope(session, visible_asset_ids, section)
+    result: dict[str, object] = {}
+    if section in (None, "history"):
+        result.update(knowledge=_knowledge_summary(session), recent_scans=_recent_scans(session, scope))
+        if section == "history":
+            return result
+    if section in (None, "operations"):
+        scans = _scan_summary(session, scope)
+        result.update(dashboard_platform.get_operations_snapshot(session, scope, scans))
+        result["active_alerts"] = _active_alerts(session, scope)
+        if section == "operations":
+            return result
+        result["scans"] = scans
     rows = read_dashboard_rows(session, scope.asset_ids)
-    scans = _scan_summary(session, scope)
-    thresholds = _resource_thresholds(session, rows.assets)
-    monitoring_assets = _monitoring_assets(
-        session, rows, monitoring_interval_seconds, thresholds, scope=scope,
+    result.update(
+        assets=_asset_summary(rows), vulnerabilities=_vulnerability_summary(rows.findings),
+        resource_trends=_resource_trends(session, scope.asset_ids),
+        **dashboard_platform.get_service_snapshot(session, scope, monitoring_interval_seconds, rows),
     )
+    if section == "services":
+        return result
+    thresholds = _resource_thresholds(session, rows.assets)
     return {
-        "assets": _asset_summary(rows), "vulnerabilities": _vulnerability_summary(rows.findings),
-        "scans": scans, "knowledge": _knowledge_summary(session),
-        "recent_scans": _recent_scans(session, scope), "affected_assets": _affected_assets(rows.counts),
+        **result, "affected_assets": _affected_assets(rows.counts),
         "resource_alerts": _resource_alert_summary(rows, thresholds),
-        "monitoring_assets": monitoring_assets, "resource_trends": _resource_trends(session, scope.asset_ids),
-        "active_alerts": _active_alerts(session, scope), "monitoring_mode": "ssh_agentless_near_realtime",
-        **dashboard_platform.get_platform_snapshot(
-            session, scope, monitoring_interval_seconds, rows=rows, scans=scans,
+        "monitoring_mode": "ssh_agentless_near_realtime",
+        "monitoring_assets": _monitoring_assets(
+            session, rows, monitoring_interval_seconds, thresholds, scope=scope,
         ),
     }
 
@@ -145,7 +157,7 @@ def _recent_scans(session: Session, scope: DashboardScope) -> list[dict[str, obj
             ScanTask.id, ScanTask.name, ScanTask.scan_type, ScanTask.status, ScanTask.progress,
             ScanTask.result_summary, ScanTask.findings, ScanTask.created_at,
         )).where(ScanTask.archived.is_(False), not_removed())
-        .order_by(ScanTask.created_at.desc(), ScanTask.id).limit(5)
+        .order_by(ScanTask.created_at.desc(), ScanTask.id).limit(RECENT_SCAN_LIMIT)
     )
     return [{
         "id": task.id, "name": task.name, "scan_type": task.scan_type.value,

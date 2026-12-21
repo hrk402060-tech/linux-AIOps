@@ -67,7 +67,7 @@ function usePatchList() {
 }
 
 export function PatchesPage() {
-  const { data: items, loading, refreshing, error, refresh, approvals } = usePatchList();
+  const { data: items, loading, refreshing, error, updatedAt, refresh, approvals } = usePatchList();
   const [page, setPage] = usePageState('patches:page', 1);
   const [selection, setSelection] = useState<SelectedAdvice | null>(null);
   const [reason, setReason] = useState(defaultReason);
@@ -123,7 +123,7 @@ export function PatchesPage() {
       <div><span>支持自动更新</span><strong>{items?.filter(item => item.execution_enabled).length ?? '—'}</strong></div>
       <div><span>验证方式</span><strong>重新扫描</strong></div>
     </div>
-    <ResourceFailure title="补丁建议" error={error} retained={!!items} refresh={refresh} />
+    <ResourceFailure title="补丁建议" error={error} retained={!!items} updatedAt={updatedAt} refresh={refresh} />
     <div className="table-frame"><Table<AdviceRow> rowKey="id" dataSource={items} scroll={{ x: 1480 }}
       pagination={{ current: page, onChange: setPage, pageSize: 10, showSizeChanger: false }}
       locale={{ emptyText: loading ? <Skeleton active /> : items ? <Empty description="暂无补丁建议" /> : null }} columns={[

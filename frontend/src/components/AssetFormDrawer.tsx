@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { Button, Drawer, Form, Input, InputNumber, Select, Space } from 'antd';
 import { KeyRound, Server } from 'lucide-react';
 
@@ -24,29 +24,32 @@ const environments = [
 export function AssetFormDrawer(props: AssetFormDrawerProps) {
   const { open, asset, submitting, onClose, onSubmit } = props;
   const [form] = Form.useForm<AssetFormValues>();
-
-  useEffect(() => {
-    if (!open) return;
-    form.resetFields();
-    form.setFieldsValue(asset
-      ? { name: asset.name, host: asset.host, ssh_port: asset.ssh_port, os_family: asset.os_family,
-        environment: asset.environment, group_name: asset.group_name, labels: asset.labels }
-      : { ssh_port: 22, os_family: 'auto', environment: 'production', group_name: '未分组', ssh_credential_type: 'password', labels: [] });
-  }, [asset, form, open]);
+  const pending = useRef(false);
+  const initialValues: Partial<AssetFormValues> = asset
+    ? { name: asset.name, host: asset.host, ssh_port: asset.ssh_port, os_family: asset.os_family,
+      environment: asset.environment, group_name: asset.group_name, labels: asset.labels }
+    : { ssh_port: 22, os_family: 'auto', environment: 'production', group_name: '未分组', ssh_credential_type: 'password', labels: [] };
 
   const submit = async (values: AssetFormValues) => {
+    if (pending.current || submitting) return;
     const { ssh_username, ssh_secret, ssh_credential_type, ...metadata } = values;
     const authentication = ssh_username?.trim() && ssh_secret
       ? { ssh_username: ssh_username.trim(), ssh_secret, ssh_credential_type } : {};
-    await onSubmit({ ...metadata, ...authentication, credential_id: null, labels: values.labels ?? [] });
-    form.resetFields();
+    pending.current = true;
+    try {
+      if (ssh_secret) form.setFieldValue('ssh_secret', '');
+      await onSubmit({ ...metadata, ...authentication, credential_id: null, labels: values.labels ?? [] });
+    } finally {
+      pending.current = false;
+    }
   };
 
   return (
-    <Drawer title={asset ? '编辑资产' : '新建资产'} open={open} width={520} destroyOnClose
-      onClose={() => { form.resetFields(); onClose(); }}
-      footer={<div className="drawer-footer"><Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={submitting} onClick={() => form.submit()}>保存</Button></Space></div>}>
-      <Form form={form} layout="vertical" requiredMark="optional" onFinish={submit}>
+    <Drawer title={asset ? '编辑资产' : '新建资产'} open={open} width={520} destroyOnHidden
+      onClose={onClose} closable={!submitting} keyboard={!submitting} maskClosable={!submitting}
+      footer={<div className="drawer-footer"><Space><Button disabled={submitting} onClick={onClose}>取消</Button><Button type="primary" loading={submitting} onClick={() => form.submit()}>保存</Button></Space></div>}>
+      <Form form={form} initialValues={initialValues} clearOnDestroy disabled={submitting}
+        layout="vertical" requiredMark="optional" onFinish={submit}>
         <Form.Item name="name" label="资产名称" rules={[{ required: true, whitespace: true, message: '请输入资产名称' }, { min: 2, max: 100 }]}>
           <Input prefix={<Server size={16} />} placeholder="例如：openEuler 核心数据库" />
         </Form.Item>

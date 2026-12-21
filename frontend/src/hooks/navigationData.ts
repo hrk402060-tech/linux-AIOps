@@ -3,10 +3,13 @@ import type { PageKey } from '../App';
 import type { AuthUser } from '../api/auth';
 import { getAssets } from '../api/assets';
 import { getCmdbTree } from '../api/cmdb';
-import { getDashboard } from '../api/dashboard';
+import { getDashboardSection } from '../api/dashboard';
 import { eventRequest } from '../api/events';
+import { getIncidents } from '../api/incidents';
 import { getFleet } from '../api/monitoring';
 import { getServiceObservability } from '../api/observability';
+import { probeListSummary } from '../api/probeList';
+import { getProbes } from '../api/probes';
 import { canAccessPage, isPolicyManaged } from '../utils/pageAccess';
 import { onResourceReset, prefetchResource, resourceGeneration } from './resourceStore';
 import { readPageState } from './useResource';
@@ -15,7 +18,8 @@ const positions = new Map<PageKey, number>();
 const warming = new Map<PageKey, Promise<void>>();
 onResourceReset(() => { positions.clear(); warming.clear(); });
 const loaders: Partial<Record<PageKey, () => Promise<void>>> = {
-  dashboard: () => prefetchResource(['dashboard'], getDashboard, { maxAgeMs: 60_000 }),
+  dashboard: () => prefetchResource(['dashboard', 'operations'],
+    signal => getDashboardSection('operations', signal), { maxAgeMs: 60_000 }),
   assets: () => {
     const lifecycle = readPageState<{ lifecycle: string }>('assets:list')?.lifecycle ?? 'active';
     return prefetchResource(['assets', lifecycle], signal => getAssets(lifecycle, signal));
@@ -30,6 +34,18 @@ const loaders: Partial<Record<PageKey, () => Promise<void>>> = {
     const status = readPageState<string>('observability:status');
     return prefetchResource(['observability', query, status ?? '', ''],
       signal => getServiceObservability({ query, status }, signal), { staleMs: 10_000 });
+  },
+  probes: () => {
+    const filter = readPageState<string>('probes:filter');
+    const page = readPageState<number>('probes:page') ?? 1;
+    return prefetchResource(['probes', 'list', filter ?? null, page],
+      signal => getProbes(filter, page, signal).then(probeListSummary), { staleMs: 10_000, maxAgeMs: 60_000 });
+  },
+  incidents: () => {
+    const filters = readPageState<Record<string, string>>('incidents:filters') ?? {};
+    const page = readPageState<number>('incidents:page') ?? 1;
+    return prefetchResource(['incidents', filters.query ?? '', filters.severity ?? '', filters.status ?? '', page],
+      signal => getIncidents({ ...filters, offset: String((page - 1) * 20), limit: '20' }, signal));
   },
   alerts: () => {
     if ((readPageState<string>('events:tab') ?? 'activity') !== 'activity') return Promise.resolve();
