@@ -13,7 +13,6 @@ const exceptions = {
   // Explicit previews and detail dialogs.
   'pages/AssetsPage.tsx': { getAssetCleanupPreview: 1 },
   'pages/CmdbPage.tsx': { getCmdbDiscoveryPreview: 1 },
-  'pages/IncidentsPage.tsx': { getIncidentTimeline: 1 },
   'pages/ProbesPage.tsx': { getProbePolicy: 1, getProbeResults: 1 },
   // Dedicated session, conversation and review flows.
   'pages/TerminalPage.tsx': { getAssets: 1, getTerminalSessions: 1 },
@@ -29,7 +28,6 @@ const exceptions = {
   'components/AccessGate.tsx': { getIdentityOptions: 1 },
   'components/IdentityMfaGate.tsx': { getIdentityMfaStatus: 1 },
   'components/CmdbDetailPanel.tsx': { getServiceDependencies: 1 },
-  'components/IncidentDetailDrawer.tsx': { getIncident: 1, getIncidentTimeline: 1, getExternalAlert: 1, getAlertTimeline: 1, getIncidentTickets: 1 },
   'components/events/ActiveEventsTab.tsx': { eventRequest: 2 },
   'components/events/AlertConnectorReceiptsModal.tsx': { getAlertConnectorReceipts: 1 },
   'components/events/AlertNotificationHistory.tsx': { getAlertNotifications: 1, getNotificationHistory: 1 },

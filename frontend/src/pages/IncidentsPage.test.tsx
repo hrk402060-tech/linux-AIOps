@@ -48,7 +48,7 @@ it('lists incidents and opens the immutable timeline', async () => {
   vi.stubGlobal('fetch', vi.fn().mockImplementation(async (url: string) => ({
     ok: true,
     json: async () => url.includes('/timeline')
-      ? [{ status: 'open', note: '创建故障', operator: 'admin', created_at: '2026-09-18T00:00:00Z' }]
+      ? [{ incident_id: 'inc-1', status: 'open', note: '创建故障', operator: 'admin', created_at: '2026-09-18T00:00:00Z' }]
       : { total: 1, items: [{ id: 'inc-1', title: 'CPU 异常', description: '影响生产', severity: 'high', status: 'open', asset_id: 'asset-1', asset_name: 'node-1', alert_id: null, task_id: null, operator: 'admin', created_at: '2026-09-18T00:00:00Z', sla_status: 'at_risk', sla_due_at: '2026-09-18T01:00:00Z', sla_target_minutes: 60 }] },
   })));
   render(<ConfigProvider><IncidentsPage currentUser={admin} /></ConfigProvider>);
@@ -77,7 +77,7 @@ it('opens incident details with linked alert diagnosis and recovery context', as
         latest_recovery: { status: 'verified' },
       }
       : url.includes('/timeline')
-        ? [{ status: 'open', note: '创建故障', operator: 'admin', created_at: '2026-09-18T00:00:00Z' }]
+        ? [{ incident_id: incident.id, status: 'open', note: '创建故障', operator: 'admin', created_at: '2026-09-18T00:00:00Z' }]
         : url === '/api/v1/incidents/inc-3' ? incident : { total: 1, items: [incident] },
   }));
   vi.stubGlobal('fetch', fetchMock);

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,12 +25,68 @@ const scan = {
 
 const response = (body: unknown) => ({ ok: true, status: 200, json: async () => body, blob: async () => new Blob() });
 
+const reports = Array.from({ length: 23 }, (_, index) => ({
+  ...report,
+  id: `report-${index + 1}`,
+  scan_task_name: `${index < 12 ? '生产' : '测试'}扫描 ${index + 1}`,
+  asset_snapshot: index < 12 ? report.asset_snapshot : [{ id: 'asset-2', name: 'web-02', host: '10.0.0.9' }],
+  format: index < 12 ? 'pdf' : 'docx',
+  status: index < 12 ? 'completed' : 'failed',
+}));
+
+async function openThirdPage() {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(reports)));
+  render(<ReportsPage canReadTasks={false} />);
+  fireEvent.click(await screen.findByTitle('3'));
+  expect(screen.getByText('测试扫描 21')).toBeVisible();
+}
+
 describe('ReportsPage', () => {
   beforeEach(() => {
     sessionStorage.setItem('sentinel-session-token', 'test-token');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response([report])).mockResolvedValueOnce(response([scan])));
   });
   afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+  it('starts new searches on page one even when matching 12 of 23 reports', async () => {
+    await openThirdPage();
+    fireEvent.change(screen.getByPlaceholderText('搜索任务、资产名或 IP'), { target: { value: '生产' } });
+    expect(screen.getByText('生产扫描 1')).toBeVisible();
+    expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(10);
+    expect(screen.queryByTitle('3')).not.toBeInTheDocument();
+  });
+
+  it('keeps the filtered page on refresh and navigation until the search is cleared', async () => {
+    const updated = reports.map(item => ({ ...item, scan_task_name: `${item.scan_task_name} 更新` }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(reports)).mockResolvedValueOnce(response(updated)));
+    const view = render(<ReportsPage canReadTasks={false} />);
+    fireEvent.change(screen.getByPlaceholderText('搜索任务、资产名或 IP'), { target: { value: '生产' } });
+    await screen.findByText('生产扫描 1');
+    fireEvent.click(screen.getByTitle('2'));
+    expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText('刷新'));
+    expect(await screen.findByText('生产扫描 11 更新')).toBeVisible();
+    view.unmount();
+    render(<ReportsPage canReadTasks={false} />);
+    expect(screen.getByPlaceholderText('搜索任务、资产名或 IP')).toHaveValue('生产');
+    expect(screen.getByText('生产扫描 11 更新')).toBeVisible();
+    expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(2);
+    fireEvent.change(screen.getByPlaceholderText('搜索任务、资产名或 IP'), { target: { value: '' } });
+    expect(screen.getByText('生产扫描 1 更新')).toBeVisible();
+  });
+
+  it.each([
+    ['全部资产', 'web-01 · 10.0.0.8'],
+    ['全部格式', 'PDF'],
+    ['全部状态', '完成'],
+  ])('starts on the first result page when changing %s', async (filter, option) => {
+    await openThirdPage();
+    fireEvent.mouseDown(screen.getByText(filter));
+    fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }));
+    expect(screen.getByText('生产扫描 1')).toBeVisible();
+    expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(10);
+    expect(screen.queryByTitle('3')).not.toBeInTheDocument();
+  });
 
   it('does not wait for task choices or show placeholder totals', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json([report]))

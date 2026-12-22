@@ -37,7 +37,7 @@ function setup(options: { role?: 'admin' | 'operator' | 'auditor'; item?: Incide
       return options.failure ? response({ detail: 'private-error' }, 500) : response(options.linked ?? alert);
     }
     if (url.endsWith('/timeline')) return response([
-      { status: 'resolved', note: '人工登记处理结果', operator: 'operator', created_at: incident.created_at },
+      { incident_id: item.id, status: 'resolved', note: '人工登记处理结果', operator: 'operator', created_at: incident.created_at },
     ]);
     return response(item);
   });
@@ -64,7 +64,7 @@ it('provides recovery verification without treating a manual resolution as verif
 it('loads incident tickets on demand without adding a write request', async () => {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/timeline')) {
-      return response([{ status: 'resolved', note: '人工处理', operator: 'operator', created_at: incident.created_at }]);
+      return response([{ incident_id: incident.id, status: 'resolved', note: '人工处理', operator: 'operator', created_at: incident.created_at }]);
     }
     if (url.endsWith('/tickets')) {
       return response([{
@@ -238,3 +238,16 @@ it('does not offer recovery until failed detail loading is explicitly retried', 
   fireEvent.click(screen.getByRole('button', { name: '刷新故障详情' }));
   await waitFor(() => expect(screen.getByRole('button', { name: '发起恢复验证' })).toBeEnabled(), { timeout: 15_000 });
 }, 15_000);
+
+it('blocks recovery while detail is being rechecked and refreshes recovery history', async () => {
+  const { fetchMock } = setup();
+  const action = () => screen.getByRole('button', { name: '发起恢复验证' });
+  await waitFor(() => expect(action()).toBeEnabled());
+  let finish!: () => void;
+  fetchMock.mockImplementationOnce(() => new Promise(done => { finish = () => done(response(incident)); }));
+  fireEvent.click(screen.getByLabelText('刷新故障详情'));
+  expect(action()).toBeDisabled();
+  await act(async () => finish());
+  await waitFor(() => expect(action()).toBeEnabled());
+  expect(fetchMock.mock.calls.filter(([url]) => url.includes('/recovery-verifications'))).toHaveLength(2);
+});

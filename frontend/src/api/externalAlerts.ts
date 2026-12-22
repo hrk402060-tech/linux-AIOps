@@ -203,12 +203,12 @@ export function getExternalAlerts(filters: Record<string, string>): Promise<Exte
   return request(`/api/v1/alerts${query ? `?${query}` : ''}`);
 }
 
-export function getExternalAlert(id: string): Promise<ExternalAlert> {
-  return request(`/api/v1/alerts/${encodeURIComponent(id)}`);
+export function getExternalAlert(id: string, signal?: AbortSignal): Promise<ExternalAlert> {
+  return request(`/api/v1/alerts/${encodeURIComponent(id)}`, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function getAlertTimeline(id: string, signal?: AbortSignal): Promise<AlertTimelineEntry[]> {
-  return request(`/api/v1/alerts/${encodeURIComponent(id)}/timeline`, signal ? { signal } : undefined);
+  return request(`/api/v1/alerts/${encodeURIComponent(id)}/timeline`, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function getAlertAnalyses(id: string, offset = 0, limit = 20, jobId?: string): Promise<AlertAnalysis[]> {

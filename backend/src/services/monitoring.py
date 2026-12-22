@@ -2,9 +2,11 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 from collections.abc import Callable
+from time import monotonic
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
+from paramiko import SSHException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,8 +15,7 @@ from src.models.monitoring import (
     MonitoringAlertState, MonitoringEvent, MonitoringPolicy, MonitoringSnapshot,
 )
 from src.schemas.monitoring import MonitoringPolicyResponse, MonitoringPolicyUpdate
-from src.services import monitor_collector
-from src.services import monitoring_alert_bridge
+from src.services import monitor_collector, monitoring_alert_bridge
 from src.services.dashboard_queries import get_latest_snapshots
 from src.services.monitoring_fleet import read_policies
 from src.services.platform_settings import connection_policy
@@ -55,60 +56,55 @@ def ensure_policy(session: Session, asset_id: str) -> MonitoringPolicy:
     return policy
 
 
-def collect_asset(
-    session: Session, asset: Asset, vault: CredentialVault
-) -> MonitoringSnapshot:
+def _failure_message(error: Exception) -> str:
+    if isinstance(error, (EOFError, OSError, SSHException)):
+        return "SSH 连接中断，未取得本次监控指标"
+    if isinstance(error, ScanCollectionError) and str(error).startswith((
+        "SSH 登录认证失败", "SSH 端口无法连接", "SSH 连接超时",
+        "SSH 网络连接失败", "SSH 连接失败", "SSH 私钥格式无效",
+    )):
+        return str(error)[:255]
+    return f"只读 SSH 采集失败：{type(error).__name__}"
+
+
+def collect_asset(session: Session, asset: Asset, vault: CredentialVault) -> MonitoringSnapshot:
     if asset.lifecycle_status != AssetLifecycleStatus.ENABLED:
         raise MonitoringError("已停用或归档资产不能执行监控采集")
     now = _now()
+    credential = asset.credential
     try:
-        if asset.credential is None:
+        if credential is None:
             raise MonitoringError("资产未绑定 SSH 凭据")
-        credential = asset.credential
-        secret = vault.decrypt(credential.encrypted_secret, credential.nonce, credential.id, credential.credential_type.value, credential.key_version)
+        secret = vault.decrypt(
+            credential.encrypted_secret, credential.nonce, credential.id,
+            credential.credential_type.value, credential.key_version,
+        )
         metrics = monitor_collector.collect_metrics(asset, credential, secret)
-        snapshot = MonitoringSnapshot(id=str(uuid4()), asset_id=asset.id, status="online", metrics=metrics, read_only=True, collected_at=now)
+    except (
+        CredentialCryptoError, InvalidTag, MonitoringError, ScanCollectionError,
+        UnicodeError, EOFError, OSError, SSHException,
+    ) as exc:
+        LOGGER.warning("Monitoring collection failed for asset %s: %s", asset.id, type(exc).__name__)
+        metrics = {}
+        error_message = _failure_message(exc)
+        asset.status = AssetStatus.OFFLINE
+        asset.check_message = error_message
+        _availability(session, asset, ensure_policy(session, asset.id), False, now)
+    else:
+        error_message = None
         asset.status = AssetStatus.ONLINE
         asset.check_message = "只读 SSH 监控采集成功"
         credential.last_used_at = now
         policy = ensure_policy(session, asset.id)
         _availability(session, asset, policy, True, now)
         _evaluate(session, asset, policy, metrics, now)
-        monitoring_alert_bridge.sync_events(
-            session,
-            asset,
-            [
-                item for item in session.new
-                if isinstance(item, MonitoringEvent)
-            ],
-            vault,
-        )
-    except (
-        CredentialCryptoError, InvalidTag, MonitoringError, ScanCollectionError,
-        UnicodeError,
-    ) as exc:
-        LOGGER.warning("Monitoring collection failed for asset %s: %s", asset.id, type(exc).__name__)
-        detail = str(exc)
-        safe_prefixes = (
-            "SSH 登录认证失败", "SSH 端口无法连接", "SSH 连接超时",
-            "SSH 网络连接失败", "SSH 连接失败", "SSH 私钥格式无效",
-        )
-        message = detail[:255] if detail.startswith(safe_prefixes) else (
-            f"只读 SSH 采集失败：{type(exc).__name__}"
-        )
-        snapshot = MonitoringSnapshot(id=str(uuid4()), asset_id=asset.id, status="offline", metrics={}, error_message=message, read_only=True, collected_at=now)
-        asset.status = AssetStatus.OFFLINE
-        asset.check_message = snapshot.error_message
-        _availability(session, asset, ensure_policy(session, asset.id), False, now)
-        monitoring_alert_bridge.sync_events(
-            session,
-            asset,
-            [
-                item for item in session.new
-                if isinstance(item, MonitoringEvent)
-            ],
-            vault,
-        )
+    monitoring_alert_bridge.sync_events(
+        session, asset, [item for item in session.new if isinstance(item, MonitoringEvent)], vault,
+    )
+    snapshot = MonitoringSnapshot(
+        id=str(uuid4()), asset_id=asset.id, status=asset.status.value, metrics=metrics,
+        error_message=error_message, read_only=True, collected_at=now,
+    )
     asset.last_checked_at = now
     session.add(snapshot)
     session.commit()
@@ -267,8 +263,6 @@ async def run_scheduler(
     session_factory: sessionmaker[Session], vault: CredentialVault,
     interval: int | Callable[[], int], stop: asyncio.Event
 ) -> None:
-    from time import monotonic
-
     last_collection = monotonic()
     while not stop.is_set():
         current_interval = interval() if callable(interval) else interval
@@ -290,9 +284,11 @@ async def run_scheduler(
         for asset_id in asset_ids:
             if stop.is_set():
                 return
-            await asyncio.to_thread(
-                _collect_asset_by_id, session_factory, vault, asset_id
-            )
+            try:
+                await asyncio.to_thread(_collect_asset_by_id, session_factory, vault, asset_id)
+            except Exception as exc:
+                # The worker's session is closed here. Never log exception text or query parameters.
+                LOGGER.error("Monitoring worker failed for asset %s: %s", asset_id, type(exc).__name__)
 
 
 def _collect_asset_by_id(

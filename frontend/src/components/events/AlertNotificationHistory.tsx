@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Empty, Modal, Space, Table, Tag, Tooltip, message } from 'antd';
 import { CheckCheck, ChevronDown, ChevronRight, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AuthUser } from '../../api/auth';
+import { canAccessPage } from '../../utils/pageAccess';
 import {
   acknowledgeAlertNotification, getAlertNotifications, getNotificationHistory, retryAlertNotification,
   type AlertNotification, type NotificationKind, type NotificationStatus,
@@ -22,18 +23,19 @@ const kinds: Record<NotificationKind, string> = {
 const formatTime = (value: string | null) => value ? formatPlatformDateTime(value) : '-';
 
 type HistoryProps = {
-  currentUser: Pick<AuthUser, 'role'>; alertId?: string; onUpdated?: () => void; refreshVersion?: number;
+  currentUser: Pick<AuthUser, 'role' | 'permissions'>; alertId?: string; onUpdated?: () => void; refreshVersion?: number; checking?: boolean;
 };
 export function AlertNotificationHistory(props: HistoryProps) {
   return <NotificationHistoryContext key={`${props.alertId ?? 'all'}:${props.currentUser.role}`} {...props} />;
 }
 
-function NotificationHistoryContext({ currentUser, alertId, onUpdated, refreshVersion }: HistoryProps) {
+function NotificationHistoryContext({ currentUser, alertId, onUpdated, refreshVersion, checking }: HistoryProps) {
   const [items, setItems] = useState<AlertNotification[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
-  const [authoritative, setAuthoritative] = useState(false);
+  const [confirmedHistory, setAuthoritative] = useState(false);
+  const authoritative = confirmedHistory && !checking;
   const [loadError, setLoadError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [acknowledging, setAcknowledging] = useState<AlertNotification | null>(null);
@@ -42,7 +44,7 @@ function NotificationHistoryContext({ currentUser, alertId, onUpdated, refreshVe
   const mounted = useRef(true);
   const [messages, holder] = message.useMessage();
   const admin = currentUser.role === 'admin';
-  const canAcknowledge = currentUser.role === 'admin' || currentUser.role === 'operator';
+  const canAcknowledge = canAccessPage(currentUser, 'alerts', 'write');
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; }; }, []);
   const load = async () => {
     const requestId = ++generation.current;

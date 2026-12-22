@@ -24,6 +24,7 @@ export interface Incident {
 }
 
 export interface IncidentTimelineEntry {
+  incident_id: string;
   status: IncidentStatus;
   note: string;
   operator: string;
@@ -64,19 +65,18 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await apiFetch(url, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...options?.headers },
-    signal: options?.signal ?? AbortSignal.timeout(15_000),
+    signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
   });
   return parseApiResponse<T>(response, '故障请求失败，请检查权限或稍后重试');
 }
 
 export function getIncidents(filters: Record<string, string>, signal?: AbortSignal): Promise<IncidentList> {
   const query = new URLSearchParams(filters).toString();
-  return request<IncidentList>(`/api/v1/incidents${query ? `?${query}` : ''}`,
-    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
+  return request<IncidentList>(`/api/v1/incidents${query ? `?${query}` : ''}`, { signal });
 }
 
-export function getIncident(id: string): Promise<Incident> {
-  return request<Incident>(`/api/v1/incidents/${encodeURIComponent(id)}`);
+export function getIncident(id: string, signal?: AbortSignal): Promise<Incident> {
+  return request<Incident>(`/api/v1/incidents/${encodeURIComponent(id)}`, { signal });
 }
 
 export function createIncident(payload: IncidentCreate): Promise<Incident> {
@@ -93,14 +93,14 @@ export function advanceIncident(
   });
 }
 
-export function getIncidentTimeline(id: string): Promise<IncidentTimelineEntry[]> {
+export function getIncidentTimeline(id: string, signal?: AbortSignal): Promise<IncidentTimelineEntry[]> {
   return request<IncidentTimelineEntry[]>(
-    `/api/v1/incidents/${encodeURIComponent(id)}/timeline`,
+    `/api/v1/incidents/${encodeURIComponent(id)}/timeline`, { signal },
   );
 }
 
-export function getIncidentTickets(id: string): Promise<IncidentTicket[]> {
-  return request<IncidentTicket[]>(`/api/v1/incidents/${encodeURIComponent(id)}/tickets`);
+export function getIncidentTickets(id: string, signal?: AbortSignal): Promise<IncidentTicket[]> {
+  return request<IncidentTicket[]>(`/api/v1/incidents/${encodeURIComponent(id)}/tickets`, { signal });
 }
 
 export function createIncidentTicket(

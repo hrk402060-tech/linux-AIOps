@@ -81,7 +81,7 @@ def _connect_once(
             look_for_keys=False,
             allow_agent=False,
         )
-    except (OSError, paramiko.SSHException, ValueError):
+    except (EOFError, OSError, paramiko.SSHException, ValueError):
         client.close()
         raise
     return client

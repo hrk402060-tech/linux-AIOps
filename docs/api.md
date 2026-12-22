@@ -24,6 +24,8 @@
 
 `GET /api/v1/monitoring/overview` 批量读取可见资产、监控策略、最新快照和已触发的告警计数。缺少策略时与 `/monitoring/fleet` 共用默认值，`updated_at` 为 `null`，读取不会创建策略或提交事务。资产列表只关联凭据摘要，查询不取密文和随机数。
 
+监控采集遇到 SSH 握手中断时关闭连接并按既有失败格式记录快照，`status` 为 `offline`，`metrics` 为空对象。该状态表示本次 SSH 采集无法取得指标，不能据此认定机器已经关机。定时任务按资产隔离异常。单台资产发生意外错误时，未提交的事务随会话关闭回滚，日志仅记录资产 ID 和异常类型。同轮其余资产与下一轮仍可执行。停机与取消信号保持有效。
+
 ## 本地回归
 
 在 `backend` 目录运行 `python -m pytest -q -s tests/test_management_reads.py`。测试使用 SQLite 和本地 TestClient，以测试管理员令牌统计请求期间的 `SELECT`。授权会话另有身份和权限查询。

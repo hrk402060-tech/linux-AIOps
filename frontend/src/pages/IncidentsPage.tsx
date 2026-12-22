@@ -1,7 +1,7 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Button, Drawer, Empty, Form, Input, Modal, Select, Space, Table, Tag, Timeline, message,
+  Button, Drawer, Empty, Form, Input, Modal, Select, Space, Table, Tag, message,
 } from 'antd';
 import { Eye, History, Plus, RefreshCw, StepForward } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
@@ -10,11 +10,11 @@ import { getAssets } from '../api/assets';
 import { usePageState, useResource } from '../hooks/useResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 import {
-  advanceIncident, createIncident, getIncidents, getIncidentTimeline,
+  advanceIncident, createIncident, getIncidents,
   type Incident, type IncidentCreate, type IncidentSeverity, type IncidentStatus,
-  type IncidentTimelineEntry,
 } from '../api/incidents';
 import { IncidentDetailDrawer } from '../components/IncidentDetailDrawer';
+import { IncidentTimelinePanel } from '../components/IncidentTimeline';
 
 const statusLabels: Record<IncidentStatus, string> = {
   open: '待确认', acknowledged: '已确认', in_progress: '处理中', resolved: '人工登记完成', closed: '人工关闭',
@@ -70,12 +70,17 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
   const [target, setTarget] = useState<Incident | null>(null);
   const [note, setNote] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const [timeline, setTimeline] = useState<IncidentTimelineEntry[] | null>(null);
-  const [timelineTitle, setTimelineTitle] = useState('');
+  const [timeline, setTimeline] = useState<Pick<Incident, 'id' | 'title'> | null>(null);
   const [detail, setDetail] = useState<Incident | null>(null);
   const [form] = Form.useForm<IncidentCreate>();
   const [messages, holder] = message.useMessage();
   const readOnly = !canAccessPage(currentUser, 'incidents', 'write');
+  const denied = !!error && 'status' in error && (error.status === 403 || error.status === 401);
+  useEffect(() => {
+    if (!denied) return;
+    setTimeline(null); setDetail(null); setTarget(null); setCreateOpen(false);
+    setNote(''); setConfirmation('');
+  }, [denied]);
   const metrics = useMemo(() => data && ({
     active: data.items.filter((item) => item.status !== 'closed').length,
     urgent: data.items.filter((item) => ['critical', 'high'].includes(item.severity) && item.status !== 'closed').length,
@@ -106,14 +111,13 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
     } catch (error) { messages.error(error instanceof Error ? error.message : '状态推进失败'); }
     finally { setSubmitting(false); }
   };
-  const showTimeline = async (incident: Incident) => {
-    setTimelineTitle(incident.title);
-    try { setTimeline(await getIncidentTimeline(incident.id)); }
-    catch (error) { messages.error(error instanceof Error ? error.message : '时间线加载失败'); }
-  };
   const advancingTo = target ? nextStatus[target.status] : undefined;
   const canAdvance = note.trim().length >= 3
     && (advancingTo !== 'closed' || confirmation.trim() === '确认关闭');
+  if (denied) return <section className="incidents-page">
+    <div className="page-heading"><h1>故障与工单</h1></div>
+    <ResourceFailure title="故障列表" error={new Error('无权读取故障数据')} retained={false} updatedAt={0} refresh={refresh} />
+  </section>;
   return <section className="incidents-page">{holder}
     <div className="page-heading"><div><h1>故障与工单</h1></div><Space>{readOnly ? <Tag>审计员只读</Tag> : <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建故障</Button>}<Button aria-label="刷新故障" icon={<RefreshCw size={17} />} onClick={() => void refresh()} /></Space></div>
     <ResourceFailure title="故障列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
@@ -131,11 +135,11 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
       { title: 'SLA', width: 130, render: (_, item) => item.sla_status ? <Tag color={slaColors[item.sla_status]}>{slaLabels[item.sla_status]}</Tag> : '—' },
       { title: '关联告警', dataIndex: 'alert_id', width: 190, render: (value: string | null) => value ?? '-' },
       { title: '创建时间', dataIndex: 'created_at', width: 170, render: (value: string) => formatPlatformDateTime(value) },
-      { title: '操作', fixed: 'right', width: 150, render: (_, item) => <Space>{!readOnly && nextStatus[item.status] ? <Button aria-label={`推进 ${item.title}`} icon={<StepForward size={16} />} onClick={() => { setTarget(item); setNote(''); setConfirmation(''); }} /> : null}<Button aria-label={`查看 ${item.title} 详情`} icon={<Eye size={16} />} onClick={() => setDetail(item)} /><Button aria-label={`查看 ${item.title} 时间线`} icon={<History size={16} />} onClick={() => void showTimeline(item)} /></Space> },
+      { title: '操作', fixed: 'right', width: 150, render: (_, item) => <Space>{!readOnly && nextStatus[item.status] ? <Button aria-label={`推进 ${item.title}`} icon={<StepForward size={16} />} onClick={() => { setTarget(item); setNote(''); setConfirmation(''); }} /> : null}<Button aria-label={`查看 ${item.title} 详情`} icon={<Eye size={16} />} onClick={() => setDetail(item)} /><Button aria-label={`查看 ${item.title} 时间线`} icon={<History size={16} />} onClick={() => setTimeline({ id: item.id, title: item.title })} /></Space> },
     ]} /></div>
     <Modal title="新建故障" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => void submitCreate()} okText="创建故障" confirmLoading={submitting} destroyOnHidden>
       <ResourceFailure title="受影响资产" {...servers} retained={!!servers.data} />
-      <Form form={form} layout="vertical" initialValues={{ severity: 'medium' }}>
+      <Form form={form} layout="vertical" initialValues={{ severity: 'medium' }} clearOnDestroy>
         <Form.Item name="title" label="故障标题" rules={[{ required: true }, { min: 3 }]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="asset_id" label="受影响资产" rules={[{ required: true }]}><Select showSearch loading={servers.loading} optionFilterProp="label" options={servers.data?.map((item) => ({ value: item.id, label: `${item.name} · ${item.host}` }))} /></Form.Item>
         <Form.Item name="severity" label="故障级别" rules={[{ required: true }]}><Select aria-label="新建故障级别" options={selectOptions(severityLabels)} /></Form.Item>
@@ -145,6 +149,9 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
     </Modal>
     <Modal title="人工推进故障" open={target !== null} onCancel={() => setTarget(null)} onOk={() => void submitAdvance()} okText="确认推进" confirmLoading={submitting} okButtonProps={{ disabled: !canAdvance }} destroyOnHidden>{target && advancingTo ? <><p><strong>{target.title}</strong></p><p>当前状态：{statusLabels[target.status]} → <strong>{statusLabels[advancingTo]}</strong>。此操作将写入不可变时间线。</p><Input.TextArea aria-label="处置备注" value={note} onChange={(event) => setNote(event.target.value)} rows={3} maxLength={1000} placeholder="请输入人工处置备注（至少 3 个字符）" />{advancingTo === 'closed' ? <><p className="confirmation-prompt">关闭必须由人工确认，请输入：<strong>确认关闭</strong></p><Input aria-label="关闭确认文本" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder="确认关闭" /></> : null}</> : null}</Modal>
     <IncidentDetailDrawer incident={detail} currentUser={currentUser} onClose={() => setDetail(null)} />
-    <Drawer title={`${timelineTitle} · 不可变时间线`} open={timeline !== null} onClose={() => setTimeline(null)} width={560}><Timeline items={(timeline ?? []).map((entry) => ({ color: statusColors[entry.status], children: <div className="timeline-entry"><strong>{statusLabels[entry.status]}</strong><span>{entry.note}</span><small>{entry.operator} · {formatPlatformDateTime(entry.created_at)}</small></div> }))} /></Drawer>
+    <Drawer title={timeline ? `${timeline.title} · 不可变时间线` : '不可变时间线'}
+      open={timeline !== null} onClose={() => setTimeline(null)} width={560} destroyOnHidden>
+      {timeline && <IncidentTimelinePanel id={timeline.id} role={currentUser.role} />}
+    </Drawer>
   </section>;
 }

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Descriptions, Drawer, Empty, Input, InputNumber, List, Modal, Pagination, Segmented, Select, Space, Tag, Typography } from 'antd';
 import { Activity, Ban, Eye, RefreshCw } from 'lucide-react';
 import type { AuthUser } from '../../api/auth';
+import { canAccessPage } from '../../utils/pageAccess';
 import type { ExternalAlert } from '../../api/externalAlerts';
 import { actOnRecovery, createRecovery, getRecoveryEvaluations, getRecoveryHistory, RecoveryRequestError,
   type RecoveryEvaluationHistory, type RecoveryHistory, type RecoveryMetric, type RecoveryStatus, type RecoveryVerification } from '../../api/recovery';
@@ -50,18 +51,21 @@ function RecoveryEvidence({ entry, metrics }: { entry: Record<string, unknown>; 
 }
 
 type RecoveryPanelProps = {
-  alert: ExternalAlert; currentUser: Pick<AuthUser, 'role'>; onUpdated: () => void;
+  alert: ExternalAlert; currentUser: Pick<AuthUser, 'role' | 'permissions'>;
+  onUpdated?: () => void; onConflict?: () => void;
+  checking?: boolean; refreshVersion?: number;
 };
 export function RecoveryVerificationPanel(props: RecoveryPanelProps) {
   const { alert, currentUser } = props;
   return <RecoveryVerificationContext key={`${alert.id}:${alert.received_at}:${currentUser.role}`} {...props} />;
 }
 
-function RecoveryVerificationContext({ alert, currentUser, onUpdated }: RecoveryPanelProps) {
+function RecoveryVerificationContext({ alert, currentUser, onUpdated, onConflict, checking, refreshVersion }: RecoveryPanelProps) {
   const [data, setData] = useState<RecoveryHistory | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [authoritative, setAuthoritative] = useState(false);
+  const [confirmedHistory, setAuthoritative] = useState(false);
+  const authoritative = confirmedHistory && !checking;
   const [error, setError] = useState('');
   const [target, setTarget] = useState<Target | null>(null);
   const [working, setWorking] = useState(false);
@@ -84,7 +88,7 @@ function RecoveryVerificationContext({ alert, currentUser, onUpdated }: Recovery
   const mounted = useRef(true);
   const scopeKey = `${alert.id}:${alert.received_at}:${currentUser.role}`;
   const scope = useRef(0);
-  const canWrite = currentUser.role === 'admin' || currentUser.role === 'operator';
+  const canWrite = canAccessPage(currentUser, 'alerts', 'write');
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; historyGeneration.current += 1; }; }, []);
   const load = useCallback(async () => {
     const request = ++generation.current;
@@ -96,7 +100,7 @@ function RecoveryVerificationContext({ alert, currentUser, onUpdated }: Recovery
       if (mounted.current && request === generation.current) setError(failure instanceof Error ? failure.message : '恢复验证加载失败');
     } finally { if (mounted.current && request === generation.current) setLoading(false); }
   }, [alert.id, page, currentUser.role]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); }, [load, refreshVersion]);
   const loadEvaluations = useCallback(async (item: RecoveryVerification, nextPage = 1) => {
     const request = ++historyGeneration.current;
     setHistoryTarget(item); setHistoryPage(nextPage); setHistoryLoading(true); setHistoryError(''); setEvaluations(null);
@@ -141,13 +145,13 @@ function RecoveryVerificationContext({ alert, currentUser, onUpdated }: Recovery
       if (!mounted.current || scope.current !== requestScope) return;
       setTarget(null); clearDraft();
       await load();
-      if (mounted.current && scope.current === requestScope) onUpdated();
+      if (mounted.current && scope.current === requestScope) onUpdated?.();
     } catch (failure) {
       if (!mounted.current || scope.current !== requestScope) return;
       const detail = failure instanceof Error ? failure.message : '请求结果待核实，请刷新后确认，不会自动重试';
       if (failure instanceof RecoveryRequestError && [403, 409].includes(failure.status)) {
         setTarget(null); await load();
-        if (mounted.current && scope.current === requestScope) onUpdated();
+        if (mounted.current && scope.current === requestScope) (onConflict ?? onUpdated)?.();
       }
       if (!mounted.current || scope.current !== requestScope) return;
       if (!(failure instanceof RecoveryRequestError) || failure.status >= 500) {

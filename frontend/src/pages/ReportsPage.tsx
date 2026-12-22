@@ -94,7 +94,17 @@ export function ReportsPage({ canReadTasks = true }: { canReadTasks?: boolean } 
     {reports.data && <ResourceFailure title="任务选项" {...history} retained={!!history.data} />}
     <div className={`reports-data-shell${loading ? ' is-loading' : ''}`} hidden={!reports.data && !!reports.error}>
     {reports.data && <div className="metric-band"><div><span>报告总数</span><strong>{items.length}</strong></div><div><span>PDF</span><strong>{items.filter((item) => item.format === 'pdf').length}</strong></div><div><span>Word</span><strong>{items.filter((item) => item.format === 'docx').length}</strong></div><div><span>生成失败</span><strong className="metric-text">{items.filter((item) => item.status === 'failed').length}</strong></div></div>}
-    <div className="report-toolbar"><Input allowClear prefix={<Search size={16} />} placeholder="搜索任务、资产名或 IP" value={query} onChange={(event) => setQuery(event.target.value)} /><Select value={assetId} onChange={setAssetId} options={[{ value: 'all', label: '全部资产' }, ...assets.map((item) => ({ value: item.id, label: (item.name ?? '未知资产') + ' · ' + (item.host ?? '') }))]} /><Select value={format} onChange={setFormat} options={[{ value: 'all', label: '全部格式' }, { value: 'pdf', label: 'PDF' }, { value: 'docx', label: 'Word' }]} /><Select value={status} onChange={setStatus} options={[{ value: 'all', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} /><Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} /></Tooltip></div>
+    <div className="report-toolbar">
+      <Input allowClear prefix={<Search size={16} />} placeholder="搜索任务、资产名或 IP" value={query}
+        onChange={(event) => { setPage(1); setQuery(event.target.value); }} />
+      <Select value={assetId} onChange={(value) => { setPage(1); setAssetId(value); }}
+        options={[{ value: 'all', label: '全部资产' }, ...assets.map((item) => ({ value: item.id, label: (item.name ?? '未知资产') + ' · ' + (item.host ?? '') }))]} />
+      <Select value={format} onChange={(value) => { setPage(1); setFormat(value); }}
+        options={[{ value: 'all', label: '全部格式' }, { value: 'pdf', label: 'PDF' }, { value: 'docx', label: 'Word' }]} />
+      <Select value={status} onChange={(value) => { setPage(1); setStatus(value); }}
+        options={[{ value: 'all', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} />
+      <Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} /></Tooltip>
+    </div>
     <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={filtered} loading={loading}
       pagination={{ current: Math.min(page, Math.ceil(filtered.length / 10) || 1), onChange: setPage, pageSize: 10, showSizeChanger: false }}
       scroll={{ x: 1120 }} locale={{ emptyText: reports.data ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无报告" /> : null }} /></div></div>
