@@ -26,6 +26,51 @@ function setup(role: 'admin' | 'operator' | 'auditor' = 'operator', data = base)
 afterEach(() => vi.unstubAllGlobals());
 
 describe('RecoveryVerificationPanel', () => {
+  it('retains the confirmed verification page read-only on failure and clears it on permission loss', async () => {
+    const { fetchMock, container } = setup('operator', { ...base, total: 11, items: [record] });
+    const action = await screen.findByRole('button', { name: '核验当前证据' });
+    fetchMock.mockResolvedValueOnce(response({}, 503)).mockResolvedValueOnce(response({}, 403));
+    fireEvent.click(screen.getByTitle('2'));
+    await screen.findByText(/上次成功读取/);
+    expect(action).toBeDisabled();
+    expect(container.querySelector('.ant-pagination-item-active')).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    await waitFor(() => expect(screen.queryByText('待观察')).toBeNull());
+    expect(container.querySelector('.ant-pagination')).toBeNull();
+    expect(fetchMock.mock.calls.slice(-2).every(([url]) => String(url).includes('offset=10'))).toBe(true);
+  });
+  it('rejects evaluation evidence from another verification before display', async () => {
+    const { fetchMock } = setup('auditor', { ...base, total: 1, items: [record] });
+    const button = await screen.findByLabelText('查看评估记录');
+    fetchMock.mockResolvedValueOnce(response({ total: 1, items: [{
+      ...record, verification_id: 'other', summary: '其他验证的证据', evidence: [],
+    }] }));
+    fireEvent.click(button);
+    await screen.findByText('恢复评估记录读取失败');
+    expect(screen.queryByText('其他验证的证据')).toBeNull();
+  });
+  it('keeps the last evaluation visible when paging fails and retries only the requested page', async () => {
+    const { fetchMock } = setup('auditor', { ...base, total: 1, items: [record] });
+    const show = await screen.findByLabelText('查看评估记录');
+    const page = (summary: string) => response({ total: 11, items: [{
+      id: summary, verification_id: record.id, outcome: 'verified', summary, evidence: [], evaluated_at: record.deadline_at,
+    }] });
+    fetchMock.mockResolvedValueOnce(page('第一个样本')).mockResolvedValueOnce(response({}, 503))
+      .mockResolvedValueOnce(page('第二个样本'));
+    fireEvent.click(show);
+    await screen.findByText('第一个样本');
+    const panel = screen.getByRole('dialog');
+    fireEvent.click(within(panel).getByTitle('2'));
+    await within(panel).findByText(/上次成功读取/);
+    expect(panel).toHaveTextContent('第一个样本');
+    expect(panel.querySelector('.ant-pagination-item-active')).toHaveTextContent('1');
+    fireEvent.click(within(panel).getByRole('button', { name: /重\s*试/ }));
+    await screen.findByText('第二个样本');
+    expect(panel.querySelector('.ant-pagination-item-active')).toHaveTextContent('2');
+    expect(fetchMock.mock.calls.slice(-2).map(([url]) => url)).toEqual(Array(2).fill(
+      `/api/v1/alerts/${alert.id}/recovery-verifications/${record.id}/evaluations?offset=10&limit=10`,
+    ));
+  });
   it('blocks creation when another page contains the active verification', async () => {
     setup('operator', { ...base, options: { ...base.options, active_verification: true } });
     expect(await screen.findByRole('button', { name: '发起恢复验证' })).toBeDisabled();

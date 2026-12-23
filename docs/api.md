@@ -8,6 +8,16 @@
 
 故障列表支持 `query` 标题筛选，最大 160 字符，可与 `status`、`severity`、`asset_id`、`offset` 和 `limit` 组合。`limit` 允许 1 至 100，默认 50，管理页面每次取 20 条。服务端在授权范围内完成筛选，`total` 统计所有匹配记录，`items` 只返回当前页。
 
+## 审计和报告
+
+`GET /api/v1/audit-log` 支持 `source`、`operator`、`action`、`since`、`until`、`page` 和 `page_size`。操作人按包含匹配，`%` 和 `_` 作为普通字符。指定 `client_ip`、`failure_reason` 或 `login_success` 时只查询登录审计。时间按 UTC 闭区间过滤。客户端分别解析平台时区中首日零点和末日次日零点，结束时间取后者前一微秒。无时区的历史记录按 UTC 读取，缺失时间排在末尾，沿用原接口最小时间值，页面显示“时间未知”。
+
+服务端先依据可见资产和来源选表，按时间及唯一标识降序分页。`total` 和登录 `summary` 基于同一语句的全部匹配结果，即使请求的页码超出末页仍返回准确统计。Kubernetes 审计只允许管理员会话查看。受限账号须有全部关联资产的查看权限才能读取报告审计。业务服务关联变更按快照中变更前后的资产范围过滤。旧版事件列表、处置及历史也按授权资产过滤。
+
+`POST /api/v1/reports` 返回 201，`POST /api/v1/reports/{id}/retry` 返回 200。两者的 `status=failed` 均表示生成失败，只有 `completed` 表示文件已生成。重试在同一事务内核对旧状态和审计长度，只允许一个请求生成同一版本，竞争失败返回 409。操作中断会回滚本次领取。生成期间持有该报告的写锁。
+
+`GET /api/v1/reports` 列表查询不读取二进制文件正文。`GET /api/v1/reports/{id}/download` 会提交下载计数和对应审计。成功响应使用 `Cache-Control: no-store`。计数表示服务端已提供下载响应，无法证明浏览器已将文件写入磁盘。
+
 ## 监控和资产
 
 总览在同一次请求中复用授权范围内的资产、最新监控快照和统计结果。明细最多展示 100 台，汇总仍覆盖全部符合条件的资产。`/dashboard` 和 `/monitoring/summary` 的 `resource_trends` 中，`cpu_percent`、`memory_percent`、`disk_percent` 允许为 `null`。缺失或无效的指标保持缺口，实际采集的零值保留为 `0`。
@@ -29,6 +39,8 @@
 ## 本地回归
 
 在 `backend` 目录运行 `python -m pytest -q -s tests/test_management_reads.py`。测试使用 SQLite 和本地 TestClient，以测试管理员令牌统计请求期间的 `SELECT`。授权会话另有身份和权限查询。
+
+审计对照可运行 `python -m pytest -q -s tests/test_audit_log_queries.py`。固定管理员身份、501 条主机密钥审计、40 份报告共 80 条历史，查询 `source=report&operator=absent`。同一 SQLite 路由样本在 `3a947b6` 执行 17 条查询，12 条无 LIMIT，数据库返回 540 行。调整后执行 1 条带分页的 SQL，只返回 1 行计数，不读取主机密钥表或报告文件正文。此对照不计登录鉴权开销。精确统计仍需数据库处理匹配行，报告和漏洞历史仍需展开 JSON，生产时延需单独测量。
 
 | 场景 | 调整前 | 调整后 |
 | --- | ---: | ---: |

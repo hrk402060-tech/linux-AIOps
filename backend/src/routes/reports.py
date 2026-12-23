@@ -90,7 +90,10 @@ def download_report(
     )
     return Response(
         content=content, media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{report.file_name}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.file_name}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

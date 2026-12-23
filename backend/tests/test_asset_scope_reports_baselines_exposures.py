@@ -12,7 +12,7 @@ from src.models.scan_task import ScanStatus, ScanTask, ScanType
 ADMIN = {"Authorization": "Bearer test-admin-token-with-at-least-32-characters"}
 
 
-def _create_user(client: TestClient) -> dict[str, object]:
+def _create_user(client: TestClient, *permissions: str) -> dict[str, object]:
     response = client.post(
         "/api/v1/auth/users",
         headers=ADMIN,
@@ -23,6 +23,17 @@ def _create_user(client: TestClient) -> dict[str, object]:
         },
     )
     assert response.status_code == 201, response.text
+    endpoint = "/api/v1/auth/access-policy"
+    policy = client.get(endpoint, headers=ADMIN).json()
+    policy["users"].append({
+        "user_id": response.json()["id"], "permissions": list(permissions),
+        "role_ids": [], "group_ids": [],
+    })
+    grant = client.put(
+        endpoint, headers={**ADMIN, "If-Match": policy["revision"]},
+        json={key: policy[key] for key in ("roles", "groups", "users")},
+    )
+    assert grant.status_code == 200, grant.text
     return response.json()
 
 
@@ -118,7 +129,7 @@ def _create_completed_scan(client: TestClient, asset_id: str, name: str) -> str:
 def test_reports_are_filtered_and_mutations_require_asset_access(
     client: TestClient,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "reports:write")
     allowed_asset = _create_asset(client, "allowed-node")
     hidden_asset = _create_asset(client, "hidden-node")
     allowed_scan = _create_completed_scan(client, allowed_asset, "allowed scan")
@@ -155,7 +166,7 @@ def test_reports_are_filtered_and_mutations_require_asset_access(
 def test_baseline_and_exposure_tasks_are_filtered_and_protected(
     client: TestClient,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "baselines:write", "exposures:write")
     allowed_asset = _create_asset(client, "allowed-node")
     hidden_asset = _create_asset(client, "hidden-node")
     baseline_allowed = client.post(
@@ -212,7 +223,7 @@ def test_baseline_and_exposure_tasks_are_filtered_and_protected(
 
 
 def test_reports_require_both_snapshot_and_task_scope(client: TestClient) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "reports:read")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     scan_id = _create_completed_scan(client, allowed, "mixed report")
@@ -250,7 +261,7 @@ def test_reports_require_both_snapshot_and_task_scope(client: TestClient) -> Non
 def test_mixed_tasks_are_not_partially_visible_or_executable(
     client: TestClient, resource: str,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, f"{resource}:write")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     created = client.post(f"/api/v1/{resource}", headers=ADMIN, json={

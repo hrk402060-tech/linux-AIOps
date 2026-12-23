@@ -1,9 +1,48 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuditLogPage } from './AuditLogPage';
+import { usePageState } from '../hooks/useResource';
+import { applyPlatformPreferences, defaultPlatformPreferences } from '../utils/platformPreferences';
 
 afterEach(() => vi.unstubAllGlobals());
+it('marks an undated legacy entry without presenting a made-up local time', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ total: 1, items: [{
+    id: 'old', source: 'report', action: 'created', occurred_at: '0001-01-01T00:00:00+00:00',
+  }] })));
+  render(<AuditLogPage />);
+  expect(await screen.findByText('时间未知')).toBeInTheDocument();
+});
+
+it('restores calendar dates, recomputes their UTC range on a platform timezone change and clears both bounds', async () => {
+  const fetchMock = vi.fn(async (_url: string) => Response.json({ total: 1, items: [{
+    id: 'key:1', source: 'ssh_host_key', action: 'confirmed', operator: 'alice', target: 'host', detail: '已确认',
+    occurred_at: '2026-12-21T16:15:00Z',
+  }] }));
+  vi.stubGlobal('fetch', fetchMock);
+  const params = () => new URL(fetchMock.mock.calls.at(-1)![0], 'http://example.test').searchParams;
+  renderHook(() => usePageState('audit-log:filters', { since: '2026-12-22', until: '2026-12-22' })).unmount();
+  const view = render(<AuditLogPage />);
+  try {
+    await screen.findByText('alice');
+    expect(params().get('since')).toBe('2026-12-21T16:00:00.000Z');
+    expect(params().get('until')).toBe('2026-12-22T15:59:59.999999Z');
+    expect(screen.getByText('SSH 主机密钥')).toBeInTheDocument();
+    expect(screen.getByText(/2026\/12\/22 00:15:00/)).toBeInTheDocument();
+    act(() => applyPlatformPreferences({ ...defaultPlatformPreferences, timezone: 'UTC' }));
+    await waitFor(() => expect(params().get('since')).toBe('2026-12-22T00:00:00.000Z'));
+    expect(params().get('until')).toBe('2026-12-22T23:59:59.999999Z');
+    await screen.findByText(/2026\/12\/21 16:15:00/);
+    expect(screen.getAllByDisplayValue('2026-12-22')).toHaveLength(2);
+    fireEvent.click(view.container.querySelector('.ant-picker-clear')!);
+    await waitFor(() => expect(params().has('since')).toBe(false));
+    expect(params().has('until')).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+    applyPlatformPreferences(defaultPlatformPreferences);
+  }
+});
 it('restores the confirmed audit query and rows without confusing a late response from a different query', async () => {
   const request = vi.fn().mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValueOnce({
     ok: true, json: async () => ({ total: 1, items: [{ id: 'audit-1', action: '确认维护', operator: 'alice',

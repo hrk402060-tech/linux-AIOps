@@ -86,6 +86,20 @@ it('keeps per-record history available to auditors without any disposition butto
   expect(request.mock.calls.some(([url]) => String(url).endsWith('knowledge%3A2/audit'))).toBe(true);
 });
 
+it('keeps a failed disposition history open and retries only the requested event', async () => {
+  const request = setup([row], 'auditor');
+  const open = await screen.findByLabelText(`审计 ${row.title}`);
+  request.mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+    .mockResolvedValueOnce(await response([{ status: 'closed', reason: '现场已核验', operator: 'ops', created_at: row.occurred_at }]));
+  fireEvent.click(open);
+  const retry = await screen.findByText(/重\s*试/, { selector: 'button span' });
+  expect(screen.getByText('事件处置记录')).toBeVisible();
+  fireEvent.click(retry);
+  expect(await screen.findByText('现场已核验')).toBeVisible();
+  const path = '/api/v1/events/knowledge%3A1/audit';
+  expect(request.mock.calls.slice(-2).map(([url]) => url)).toEqual([path, path]);
+});
+
 it('retains known events on a temporary failure and supports a clean retry', async () => {
   const request = setup([row]);
   await screen.findByText(row.title);

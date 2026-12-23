@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Button, Drawer, Form, Input, Segmented, Space } from 'antd';
 import { KeyRound, LockKeyhole } from 'lucide-react';
 
@@ -22,6 +22,7 @@ interface CredentialFormDrawerProps {
 export function CredentialFormDrawer(props: CredentialFormDrawerProps) {
   const { open, credential, submitting, onClose, onSubmit } = props;
   const [form] = Form.useForm<CredentialFormValues>();
+  const pending = useRef(false);
   const type = Form.useWatch('credential_type', form) ?? 'password';
 
   useEffect(() => {
@@ -34,31 +35,40 @@ export function CredentialFormDrawer(props: CredentialFormDrawerProps) {
   }, [credential, form, open]);
 
   const submit = async (values: CredentialFormValues) => {
-    if (credential) {
-      const payload: CredentialUpdate = { name: values.name, username: values.username };
-      if (values.secret) payload.secret = values.secret;
+    if (pending.current || submitting) return;
+    pending.current = true;
+    try {
+      const payload: CredentialUpdate | CredentialCreate = credential
+        ? { name: values.name, username: values.username, ...(values.secret ? { secret: values.secret } : {}) }
+        : { ...values, secret: values.secret ?? '' };
+      form.setFieldValue('secret', '');
       await onSubmit(payload);
-    } else {
-      await onSubmit({ ...values, secret: values.secret ?? '' });
+    } finally {
+      pending.current = false;
     }
+  };
+  const close = () => {
+    if (pending.current || submitting) return;
     form.resetFields();
+    onClose();
   };
 
   return (
     <Drawer
       title={credential ? '编辑凭据' : '新建凭据'}
       open={open}
-      onClose={() => { form.resetFields(); onClose(); }}
+      onClose={close}
+      closable={!submitting}
       width={480}
       destroyOnClose
       footer={
         <div className="drawer-footer">
           <span className="encryption-label"><LockKeyhole size={15} />AES-256-GCM</span>
-          <Space><Button onClick={onClose}>取消</Button><Button type="primary" loading={submitting} onClick={() => form.submit()}>保存</Button></Space>
+          <Space><Button onClick={close} disabled={submitting}>取消</Button><Button type="primary" loading={submitting} onClick={() => form.submit()}>保存</Button></Space>
         </div>
       }
     >
-      <Form form={form} layout="vertical" onFinish={submit} requiredMark="optional">
+      <Form form={form} layout="vertical" onFinish={submit} disabled={submitting} clearOnDestroy requiredMark="optional">
         <Form.Item name="name" label="凭据名称" rules={[{ required: true, whitespace: true, message: '请输入凭据名称' }, { min: 2, max: 100 }]}>
           <Input placeholder="例如：生产环境只读账号" autoComplete="off" />
         </Form.Item>

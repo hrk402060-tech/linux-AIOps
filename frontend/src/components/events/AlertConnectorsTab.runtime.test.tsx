@@ -124,7 +124,9 @@ describe('AlertConnectorsTab runtime summary', () => {
     expect(getAlertConnectorReceipts).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '接收记录 生产告警' }));
     expect(await screen.findByRole('dialog', { name: '接收记录：生产告警' })).toBeInTheDocument();
-    await waitFor(() => expect(getAlertConnectorReceipts).toHaveBeenCalledWith(connector.id, 0, 20, undefined));
+    await waitFor(() => expect(getAlertConnectorReceipts).toHaveBeenCalledWith(
+      connector.id, 0, 20, undefined, expect.any(AbortSignal),
+    ));
   });
 
   it('ignores an older runtime response after a newer manual refresh', async () => {

@@ -107,6 +107,16 @@ export function updateProbe(id: string, enabled: boolean): Promise<HttpProbe> {
 export function runProbe(id: string): Promise<ProbeResult> {
   return request(`${endpoint}/${id}/run`, { method: 'POST' });
 }
-export function getProbeResults(id: string, page = 1): Promise<{ items: ProbeResult[]; total: number }> {
-  return request<{ total: number; items: ProbeResult[] }>(`${endpoint}/${id}/runs?offset=${(page - 1) * 10}&limit=10`).then((data) => ({ total: data.total, items: data.items.map((item) => ({ ...item, ...item.config_snapshot, error_message: item.error_code })) }));
+export async function getProbeResults(id: string, page = 1, signal?: AbortSignal): Promise<{ items: ProbeResult[]; total: number }> {
+  const data = await request<{ total: number; items: ProbeResult[] }>(
+    `${endpoint}/${encodeURIComponent(id)}/runs?offset=${(page - 1) * 10}&limit=10`, { signal });
+  if (!Number.isSafeInteger(data.total) || data.total < data.items.length || data.items.length > 10
+    || data.items.some(item => item.probe_id !== id)) throw new Error('检查记录与当前目标不匹配');
+  return {
+    total: data.total,
+    items: data.items.map(({ config_snapshot, ...item }) => ({
+      ...item, config_snapshot, url: config_snapshot.url, method: config_snapshot.method,
+      expected_status: config_snapshot.expected_status, error_message: item.error_code,
+    })),
+  };
 }

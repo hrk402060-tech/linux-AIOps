@@ -99,6 +99,27 @@ it('retains audit failure feedback and explicit retry', async () => {
   expect(await screen.findByText('暂无配置审计记录')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '删除审计' })).not.toBeInTheDocument();
 });
+it('retains the last configuration audit page on 503 and retries the selected page', async () => {
+  const http = setup();
+  await screen.findByText('DeepSeek');
+  const page = (operator: string) => response({ total: 9, items: [{ id: operator, operator, action: 'configured' }] });
+  http.mockResolvedValueOnce(page('first-operator')).mockResolvedValueOnce(response({}, 503))
+    .mockResolvedValueOnce(page('second-operator'));
+  fireEvent.click(screen.getByRole('button', { name: 'AI 配置审计' }));
+  await screen.findByText('first-operator');
+  const modal = screen.getByRole('dialog');
+  fireEvent.click(within(modal).getByTitle('2'));
+  const retry = await within(modal).findByLabelText('重试配置审计');
+  expect(modal).toHaveTextContent('first-operator');
+  expect(modal).toHaveTextContent('上次成功读取');
+  expect(modal.querySelector('.ant-pagination-item-active')).toHaveTextContent('1');
+  fireEvent.click(retry);
+  await screen.findByText('second-operator');
+  expect(modal.querySelector('.ant-pagination-item-active')).toHaveTextContent('2');
+  expect(http.mock.calls.slice(-2).map(([url]) => url)).toEqual(Array(2).fill(
+    '/api/v1/audit-log?source=ai_provider_config&page=2&page_size=8',
+  ));
+});
 it('does not allow stale provider writes after a failed refresh', async () => {
   const fetchMock = setup();
   await screen.findByText('DeepSeek');

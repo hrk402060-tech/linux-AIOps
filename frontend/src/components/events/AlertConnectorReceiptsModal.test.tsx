@@ -5,6 +5,7 @@ import {
   getAlertConnectorReceipts, type AlertConnector, type ConnectorReceipt, type ConnectorReceiptPage,
 } from '../../api/externalAlerts';
 import { AlertConnectorReceiptsModal } from './AlertConnectorReceiptsModal';
+import { readResource } from '../../hooks/resourceStore';
 
 vi.mock('../../api/externalAlerts', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/externalAlerts')>(), getAlertConnectorReceipts: vi.fn(),
@@ -54,6 +55,9 @@ describe('AlertConnectorReceiptsModal', () => {
     expect(await screen.findByText('已创建告警')).toBeInTheDocument();
     expect(screen.getByText('HTTP 200')).toBeInTheDocument();
     expect(screen.queryByText(/Traceback|do-not-show|raw_body|signature/)).toBeNull();
+    const snapshot = JSON.stringify(readResource(['alert-connectors', 'receipts', connector.id, 'all', 1]));
+    expect(snapshot).toContain('receipt-1');
+    expect(snapshot).not.toMatch(/Traceback|do-not-show|raw_body|signature|alert_id/);
   });
 
   it('requests twenty-record pages and resets to page one when filtering', async () => {
@@ -64,21 +68,21 @@ describe('AlertConnectorReceiptsModal', () => {
       .mockResolvedValueOnce(page());
     render(view());
     await screen.findByText('已创建告警');
-    expect(getAlertConnectorReceipts).toHaveBeenCalledWith(connector.id, 0, 20, undefined);
+    expect(getAlertConnectorReceipts).toHaveBeenCalledWith(connector.id, 0, 20, undefined, expect.any(AbortSignal));
     fireEvent.click(screen.getByRole('button', { name: '下一页接收记录' }));
     expect(await screen.findByText('重复告警已接收')).toBeInTheDocument();
-    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 20, 20, undefined);
+    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 20, 20, undefined, expect.any(AbortSignal));
     expect(screen.getByText('第 2 / 2 页 · 共 21 条')).toBeInTheDocument();
     fireEvent.click(screen.getByText('失败', { selector: '.ant-segmented-item-label' }));
     await screen.findByText('接收被拒绝');
-    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 0, 20, 'failure');
+    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 0, 20, 'failure', expect.any(AbortSignal));
     expect(screen.getByRole('button', { name: '上一页接收记录' })).toBeDisabled();
     fireEvent.click(screen.getByText('成功', { selector: '.ant-segmented-item-label' }));
     await screen.findByText('已创建告警');
-    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 0, 20, 'success');
+    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 0, 20, 'success', expect.any(AbortSignal));
   });
 
-  it('clears stale rows on refresh failure and offers manual retry with a fixed error', async () => {
+  it('keeps safe rows on transient refresh failure and offers manual retry with a fixed error', async () => {
     vi.mocked(getAlertConnectorReceipts).mockResolvedValueOnce(page())
       .mockRejectedValueOnce(new Error('Traceback password=do-not-show'))
       .mockResolvedValueOnce(page([]));
@@ -86,11 +90,28 @@ describe('AlertConnectorReceiptsModal', () => {
     await screen.findByText('已创建告警');
     fireEvent.click(screen.getByRole('button', { name: '刷新接收记录' }));
     expect(await screen.findByText('接收记录加载失败，请刷新后重试')).toBeInTheDocument();
-    expect(screen.queryByText('已创建告警')).toBeNull();
+    expect(screen.getByText('已创建告警')).toBeInTheDocument();
+    expect(screen.getByText(/上次成功读取/)).toBeInTheDocument();
     expect(screen.queryByText('暂无接收记录')).toBeNull();
     expect(screen.queryByText(/password|Traceback/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '刷新接收记录' }));
     expect(await screen.findByText('暂无接收记录')).toBeInTheDocument();
+  });
+
+  it('retains the loaded page on a temporary error and retries the requested page', async () => {
+    vi.mocked(getAlertConnectorReceipts).mockResolvedValueOnce(page([receipt], 21))
+      .mockRejectedValueOnce(new Error('private-error'))
+      .mockResolvedValueOnce(page([{ ...receipt, outcome: 'duplicate' }], 21, 20));
+    render(view());
+    await screen.findByText('已创建告警');
+    fireEvent.click(screen.getByLabelText('下一页接收记录'));
+    await screen.findByText('接收记录加载失败，请刷新后重试');
+    expect(screen.getByText('第 1 / 2 页 · 共 21 条')).toBeVisible();
+    expect(screen.getByText('已创建告警')).toBeVisible();
+    expect(document.body).not.toHaveTextContent('private-error');
+    fireEvent.click(screen.getByLabelText('刷新接收记录'));
+    expect(await screen.findByText('重复告警已接收')).toBeVisible();
+    expect(screen.getByText('第 2 / 2 页 · 共 21 条')).toBeVisible();
   });
 
   it.each([
@@ -114,7 +135,19 @@ describe('AlertConnectorReceiptsModal', () => {
     await screen.findByText('已重新打开告警');
     fireEvent.click(screen.getByRole('button', { name: '刷新接收记录' }));
     await waitFor(() => expect(getAlertConnectorReceipts).toHaveBeenCalledTimes(3));
-    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 20, 20, undefined);
+    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 20, 20, undefined, expect.any(AbortSignal));
+  });
+
+  it('refreshes the last available page when the total shrinks during navigation', async () => {
+    vi.mocked(getAlertConnectorReceipts).mockResolvedValueOnce(page([receipt], 21))
+      .mockResolvedValueOnce(page([], 1, 20))
+      .mockResolvedValueOnce(page([{ ...receipt, outcome: 'duplicate' }]));
+    render(view());
+    await screen.findByText('已创建告警');
+    fireEvent.click(screen.getByLabelText('下一页接收记录'));
+    expect(await screen.findByText('重复告警已接收')).toBeVisible();
+    expect(screen.getByText('第 1 / 1 页 · 共 1 条')).toBeVisible();
+    expect(vi.mocked(getAlertConnectorReceipts).mock.calls.map(([, offset]) => offset)).toEqual([0, 20, 0]);
   });
 
   it('discards the previous connector response when switching targets', async () => {
@@ -126,7 +159,7 @@ describe('AlertConnectorReceiptsModal', () => {
     await screen.findByText('暂无接收记录');
     await act(async () => { late.resolve(page()); });
     expect(screen.queryByText('已创建告警')).toBeNull();
-    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith('connector-2', 0, 20, undefined);
+    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith('connector-2', 0, 20, undefined, expect.any(AbortSignal));
   });
 
   it('ignores an old all-results response after switching the filter', async () => {
@@ -138,7 +171,7 @@ describe('AlertConnectorReceiptsModal', () => {
     await screen.findByText('暂无接收记录');
     await act(async () => { late.resolve(page()); });
     expect(screen.queryByText('已创建告警')).toBeNull();
-    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 0, 20, 'failure');
+    expect(getAlertConnectorReceipts).toHaveBeenLastCalledWith(connector.id, 0, 20, 'failure', expect.any(AbortSignal));
   });
 
   it('rejects a response for another connector instead of displaying its data', async () => {

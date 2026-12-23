@@ -1,10 +1,10 @@
-import { formatPlatformDateTime } from '../../utils/platformPreferences';
+import { formatPlatformDateTime, usePlatformTimezone } from '../../utils/platformPreferences';
+import { platformDateFilters } from '../../utils/platformDateFilters';
 import { useEffect, useRef, useState } from 'react';
 import {
   Button, DatePicker, Drawer, Empty, Input, InputNumber, Modal, Select, Skeleton, Switch, Tag, Tooltip, message,
 } from 'antd';
 import { RefreshCw, Settings } from 'lucide-react';
-import dayjs from 'dayjs';
 import type { AuthUser } from '../../api/auth';
 import { getAssets } from '../../api/assets';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../../api/events';
 import { usePageState, useResource } from '../../hooks/useResource';
 import { ResourceFailure } from '../ResourceFailure';
+import { PlatformDateRange } from '../PlatformDateRange';
 import { canAccessPage } from '../../utils/pageAccess';
 import { ActivityList, eventPageSize, statuses, sources, levels } from './ActivityList';
 import './active-events.css';
@@ -28,7 +29,7 @@ function useEventList(initialAssetId?: string) {
   const [page, setPage] = usePageState(initialAssetId ? null : 'events:page', 1);
   const [grouped, setGrouped] = usePageState('events:grouped', true);
   const correctedPage = useRef<number | null>(null);
-  const query = { ...filters, page: String(page), page_size: String(eventPageSize) };
+  const query = { ...platformDateFilters(filters, usePlatformTimezone()), page: String(page), page_size: String(eventPageSize) };
   const resource = useResource(['events', query],
     signal => eventRequest<EventPage>(`/api/v1/events?${new URLSearchParams(query)}`, undefined, 'GET', signal),
     { staleMs: correctedPage.current === page ? 0 : 10_000, maxAgeMs: 60_000, pollMs: 30_000 });
@@ -39,9 +40,12 @@ function useEventList(initialAssetId?: string) {
     correctedPage.current = last;
     setPage(last);
   }, [last, page, setPage]);
-  const filter = (key: string, value?: string) => {
+  const resetPage = () => {
     correctedPage.current = null;
     setPage(1);
+  };
+  const filter = (key: string, value?: string) => {
+    resetPage();
     setFilters((current) => {
       const next = { ...current };
       if (value) next[key] = value; else delete next[key];
@@ -49,19 +53,22 @@ function useEventList(initialAssetId?: string) {
     });
   };
   return { ...resource, data: page <= last ? resource.data : undefined, loading: resource.loading || page > last,
-    filters, filter, page, setPage, grouped, setGrouped };
+    filters, filter, setFilters, resetPage, page, setPage, grouped, setGrouped };
 }
 
 export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: Pick<AuthUser, 'role' | 'permissions'>; initialAssetId?: string }) {
-  const { data, filters, filter, page, setPage, grouped, setGrouped, loading, refreshing, refresh, error, updatedAt } = useEventList(initialAssetId);
+  const { data, filters, filter, setFilters, resetPage, page, setPage, grouped, setGrouped,
+    loading, refreshing, refresh, error, updatedAt } = useEventList(initialAssetId);
   const canReadAssets = canAccessPage(currentUser, 'assets');
   const assets = useResource(['assets', 'active'], signal => getAssets('active', signal), { enabled: canReadAssets });
   const [saving, setSaving] = useState(false);
-  const auditRequest = useRef(0);
   const [target, setTarget] = useState<SecurityEvent | null>(null);
   const [status, setStatus] = useState('acknowledged');
   const [reason, setReason] = useState('');
-  const [audit, setAudit] = useState<{ event: SecurityEvent; rows: EventAudit[] | null } | null>(null);
+  const [audit, setAudit] = useState<SecurityEvent | null>(null);
+  const history = useResource(['events', 'audit', audit?.id],
+    signal => eventRequest<EventAudit[]>(`/api/v1/events/${encodeURIComponent(audit!.id)}/audit`, undefined, 'GET', signal),
+    { enabled: !!audit, volatile: true, maxAgeMs: 60_000 });
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyAsset, setPolicyAsset] = useState('');
   const [policy, setPolicy] = useState<MonitoringPolicy | null>(null);
@@ -74,26 +81,15 @@ export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: 
   const failure = (error: unknown) => messages.error(error instanceof Error ? error.message : '请求失败');
   useEffect(() => {
     if (!error || !('status' in error) || ![401, 403].includes(Number(error.status))) return;
-    auditRequest.current += 1;
     setAudit(null); setTarget(null); setReason(''); setPolicy(null); setPolicyOpen(false);
   }, [error]);
   const save = async () => {
     if (!target || !canHandle || saving || reason.trim().length < 3) return;
     setSaving(true);
     try {
-      await eventRequest(`/api/v1/events/${encodeURIComponent(target.id)}/disposition`, { status, reason });
+      await eventRequest(`/api/v1/events/${encodeURIComponent(target.id)}/disposition`, { status, reason }, 'POST');
       setTarget(null);
     } catch (error) { failure(error); } finally { setSaving(false); }
-  };
-  const history = async (item: SecurityEvent) => {
-    const id = ++auditRequest.current;
-    setAudit({ event: item, rows: null });
-    try {
-      const rows = await eventRequest<EventAudit[]>(`/api/v1/events/${encodeURIComponent(item.id)}/audit`);
-      if (id === auditRequest.current) setAudit({ event: item, rows });
-    } catch (error) {
-      if (id === auditRequest.current) { setAudit(null); failure(error); }
-    }
   };
   const choosePolicy = (assetId: string) => {
     setPolicyAsset(assetId);
@@ -117,8 +113,7 @@ export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: 
       <Select allowClear aria-label="事件来源" placeholder="全部来源" value={filters.source} options={options(sources)} onChange={(value) => filter('source', value)} />
       <Select allowClear aria-label="事件级别" placeholder="全部级别" value={filters.severity} options={options(levels)} onChange={(value) => filter('severity', value)} />
       <Select allowClear aria-label="处置状态" placeholder="全部处置状态" value={filters.status} options={options(statuses)} onChange={(value) => filter('status', value)} />
-      <DatePicker.RangePicker value={filters.since && filters.until ? [dayjs(filters.since), dayjs(filters.until)] : null}
-        onChange={(dates) => { filter('since', dates?.[0]?.startOf('day').toISOString()); filter('until', dates?.[1]?.endOf('day').toISOString()); }} />
+      <PlatformDateRange filters={filters} setFilters={setFilters} onResetPage={resetPage} />
       <div className="ops-filter-actions">
         {canEditPolicy ? <Button icon={<Settings size={16} />} onClick={() => { setPolicy(null); setPolicyAsset(''); setPolicyOpen(true); }}>告警策略</Button>
           : <Tag>{currentUser.role === 'auditor' ? '审计员只读' : '只读'}</Tag>}
@@ -128,7 +123,7 @@ export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: 
     <ResourceFailure title="资产选项" {...assets} retained={!!assets.data} />
     <ResourceFailure title="事件列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
     {loading && <Skeleton active paragraph={{ rows: 6 }} />}
-    {data && <ActivityList {...data} page={page} onPage={setPage} grouped={grouped} onGroup={setGrouped} onHistory={history}
+    {data && <ActivityList {...data} page={page} onPage={setPage} grouped={grouped} onGroup={setGrouped} onHistory={setAudit}
         onHandle={canHandle ? (item) => { setTarget(item); setReason(''); setStatus('acknowledged'); } : undefined} />}
     <Modal title="事件处置" open={target !== null} onCancel={() => setTarget(null)} onOk={() => void save()}
       confirmLoading={saving} okText="确定" cancelText="取消" okButtonProps={{ disabled: reason.trim().length < 3 }}>
@@ -136,14 +131,16 @@ export function ActiveEventsTab({ currentUser, initialAssetId }: { currentUser: 
       <Select aria-label="新处置状态" value={status} options={options(statuses)} onChange={setStatus} style={{ width: '100%', marginBottom: 12 }} />
       <Input.TextArea aria-label="处置原因" maxLength={2000} placeholder="处置原因（至少 3 个字符）" value={reason} onChange={(event) => setReason(event.target.value)} />
     </Modal>
-    <Drawer title="事件处置记录" open={audit !== null} onClose={() => { auditRequest.current += 1; setAudit(null); }} width="min(480px, 100vw)">
-      {audit && <EventContext item={audit.event} />}
-      {!audit?.rows ? <Skeleton active /> : audit.rows.length ? audit.rows.map((entry, index) =>
+    <Drawer title="事件处置记录" open={audit !== null} onClose={() => setAudit(null)} width="min(480px, 100vw)">
+      {audit && <EventContext item={audit} />}
+      <ResourceFailure title="处置记录" {...history} retained={!!history.data} />
+      {history.loading && <Skeleton active />}
+      {history.data && (history.data.length ? history.data.map((entry, index) =>
         <div className="ops-audit-row" key={index}>
           <strong>{statuses[entry.status] ?? entry.status}</strong>
           <span>{entry.operator} · {formatPlatformDateTime(entry.created_at)}</span>
           <p>{entry.reason}</p>
-        </div>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无处置记录" />}
+        </div>) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无处置记录" />)}
     </Drawer>
     <Modal title="服务器告警策略" open={policyOpen} onCancel={() => setPolicyOpen(false)} onOk={() => void savePolicy()}
       confirmLoading={saving} okButtonProps={{ disabled: !policy || !overview.data || !!overview.error }}>

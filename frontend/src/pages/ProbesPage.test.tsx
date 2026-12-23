@@ -66,7 +66,7 @@ describe('ProbesPage', () => {
       ['全新目标', '未检查', '—'],
     ];
     for (const [name, state, outcome] of cases) {
-      const row = within(screen.getByRole('row', { name: new RegExp(name) }));
+      const row = within(screen.getByText(name).closest('tr')!);
       const cells = row.getAllByRole('cell');
       expect(cells[3]).toHaveTextContent(state);
       expect(cells[4]).toHaveTextContent(outcome);
@@ -84,7 +84,7 @@ describe('ProbesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '检查 API 健康' }));
     expect(runProbe).toHaveBeenCalledWith('p');
     await userEvent.click(screen.getByRole('button', { name: '历史 API 健康' }));
-    expect(getProbeResults).toHaveBeenCalledWith('p', 1);
+    expect(getProbeResults).toHaveBeenCalledWith('p', 1, expect.any(AbortSignal));
     expect((await screen.findAllByText('检查历史')).some((entry) => entry.classList.contains('ant-drawer-title'))).toBe(true);
   }, 15000);
   it('service_health: opens the precise history even when the target is not on the first list page', async () => {
@@ -92,7 +92,7 @@ describe('ProbesPage', () => {
     vi.mocked(getProbeResults).mockResolvedValue({ items: [], total: 0 });
     render(<ProbesPage currentUser={currentUser} initialServiceId="service-selected"
       initialProbe={{ id: 'probe-page-2', name: '指定健康检查' }} />);
-    await waitFor(() => expect(getProbeResults).toHaveBeenCalledWith('probe-page-2', 1));
+    await waitFor(() => expect(getProbeResults).toHaveBeenCalledWith('probe-page-2', 1, expect.any(AbortSignal)));
     expect(getProbes).toHaveBeenCalledWith('service-selected', 1, expect.any(AbortSignal));
     expect(screen.getByText('指定健康检查')).toBeInTheDocument();
     expect(runProbe).not.toHaveBeenCalled();

@@ -1,11 +1,13 @@
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Alert, Button, Modal, Segmented, Space, Spin, Table, Tag } from 'antd';
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
 import {
   getAlertConnectorReceipts, type AlertConnector, type ConnectorReceipt,
   type ConnectorReceiptPage, type ConnectorReceiptResult,
 } from '../../api/externalAlerts';
+import { usePagedResource } from '../../hooks/usePagedResource';
+import { LastSuccessfulRead } from '../ResourceFailure';
 
 type ReceiptFilter = 'all' | ConnectorReceiptResult;
 interface Props {
@@ -43,9 +45,8 @@ export function getReceiptFailureMessage(code: string | null): string {
   return code && Object.hasOwn(failureMessages, code) ? failureMessages[code] : '接收失败';
 }
 
-async function requestPage(id: string, page: number, filter: ReceiptFilter): Promise<ConnectorReceiptPage> {
+function validatePage(result: ConnectorReceiptPage, id: string, page: number, filter: ReceiptFilter) {
   const offset = (page - 1) * pageSize;
-  const result = await getAlertConnectorReceipts(id, offset, pageSize, filter === 'all' ? undefined : filter);
   const valid = Array.isArray(result.items) && result.items.length <= pageSize
     && Number.isSafeInteger(result.total) && result.total >= result.items.length
     && result.offset === offset && result.limit === pageSize
@@ -55,41 +56,28 @@ async function requestPage(id: string, page: number, filter: ReceiptFilter): Pro
       && Object.hasOwn(outcomeLabels, item.outcome)
       && Number.isInteger(item.http_status) && item.http_status >= 100 && item.http_status <= 599);
   if (!valid) throw new Error(loadError);
-  return result;
+  const items = result.items.map(({ id, received_at, result, outcome, http_status, error_code }) => ({
+    id, received_at, result, outcome, http_status, failure: getReceiptFailureMessage(error_code),
+  }));
+  return { items, total: result.total, offset };
 }
 
 function useReceipts(id: string) {
-  const [data, setData] = useState<ConnectorReceiptPage | null>(null);
-  const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<ReceiptFilter>('all');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const sequence = useRef(0);
-  const load = useCallback(async (nextPage: number, nextFilter: ReceiptFilter): Promise<void> => {
-    const current = ++sequence.current;
-    setPage(nextPage); setFilter(nextFilter);
-    setLoading(true); setData(null); setError(false);
-    try {
-      let result = await requestPage(id, nextPage, nextFilter);
-      if (current !== sequence.current) return;
-      if (nextPage > 1 && result.offset >= result.total) {
-        nextPage = Math.max(1, Math.ceil(result.total / pageSize));
-        result = await requestPage(id, nextPage, nextFilter);
-        if (current !== sequence.current) return;
-        if (nextPage > 1 && result.offset >= result.total) throw new Error(loadError);
-      }
-      setPage(nextPage); setData(result);
-    } catch {
-      if (current === sequence.current) setError(true);
-    } finally {
-      if (current === sequence.current) setLoading(false);
-    }
-  }, [id]);
-  useEffect(() => {
-    void load(1, 'all');
-    return () => { sequence.current += 1; };
-  }, [load]);
-  return { data, page, filter, loading, error, load };
+  const state = usePagedResource(['alert-connectors', 'receipts', id, filter], async (page, signal) => {
+    const result = await getAlertConnectorReceipts(
+      id, (page - 1) * pageSize, pageSize, filter === 'all' ? undefined : filter, signal,
+    );
+    return validatePage(result, id, page, filter);
+  }, { staleMs: 0 });
+  const { data, page, requestedPage, setPage } = state;
+  const lastPage = data ? Math.max(1, Math.ceil(data.total / pageSize)) : undefined;
+  const outOfRange = lastPage !== undefined && page > lastPage;
+  useLayoutEffect(() => {
+    if (outOfRange && page === requestedPage) setPage(lastPage);
+  }, [outOfRange, lastPage, page, requestedPage, setPage]);
+  return { ...state, data: outOfRange ? undefined : data,
+    loading: state.loading || (outOfRange && !state.error), filter, setFilter };
 }
 
 export function AlertConnectorReceiptsModal({ target, enabled, onClose }: Props) {
@@ -103,33 +91,35 @@ function ReceiptContext({ target, onClose }: Pick<Props, 'onClose'> & { target: 
     <div style={{ display: 'flex', gap: 12, justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 16 }}>
       <Segmented<ReceiptFilter> aria-label="接收结果筛选" value={state.filter}
         options={[{ label: '全部', value: 'all' }, { label: '成功', value: 'success' }, { label: '失败', value: 'failure' }]}
-        onChange={(value) => void state.load(1, value)} />
+        onChange={state.setFilter} />
       <Button aria-label="刷新接收记录" icon={<RefreshCw size={16} />}
-        loading={state.loading} onClick={() => void state.load(state.page, state.filter)} />
+        loading={state.loading || state.refreshing} onClick={() => void state.refresh()} />
     </div>
-    {state.error ? <Alert type="error" showIcon message={loadError} /> : null}
+    {state.error ? <Alert type={state.data ? 'warning' : 'error'} showIcon message={loadError}
+      description={state.data && <LastSuccessfulRead updatedAt={state.updatedAt} />}
+      action={<Button onClick={() => void state.refresh()}>重试</Button>} /> : null}
     {state.loading ? <div role="status" style={{ padding: 28, textAlign: 'center' }}>
       <Spin size="small" /><span style={{ marginLeft: 8 }}>正在加载接收记录</span>
     </div> : null}
-    {!state.loading && !state.error && state.data ? <>
-      <Table<ConnectorReceipt> rowKey="id" dataSource={state.data.items} pagination={false}
+    {state.data ? <>
+      <Table rowKey="id" dataSource={state.data.items} pagination={false}
         scroll={{ x: 620 }} locale={{ emptyText: '暂无接收记录' }} columns={[
           { title: '接收时间', dataIndex: 'received_at', render: formatTime },
           { title: '结果', dataIndex: 'result', render: (value: ConnectorReceiptResult) => <Tag color={value === 'success' ? 'green' : 'red'}>{value === 'success' ? '成功' : '失败'}</Tag> },
           { title: '响应状态', dataIndex: 'http_status', render: (value: number) => `HTTP ${value}` },
           { title: '处理结果', dataIndex: 'outcome', render: (value: ConnectorReceipt['outcome'], item) => <div>
             {outcomeLabels[value]}
-            {item.result === 'failure' ? <div>{getReceiptFailureMessage(item.error_code)}</div> : null}
+            {item.result === 'failure' ? <div>{item.failure}</div> : null}
           </div> },
         ]} />
       <nav aria-label="接收记录分页" style={{ marginTop: 16 }}>
         <Space wrap>
           <Button aria-label="上一页接收记录" icon={<ChevronLeft size={16} />} disabled={state.page <= 1}
-            onClick={() => void state.load(state.page - 1, state.filter)} />
+            onClick={() => state.setPage(state.page - 1)} />
           <span>第 {state.page} / {Math.max(1, Math.ceil(state.data.total / pageSize))} 页 · 共 {state.data.total} 条</span>
           <Button aria-label="下一页接收记录" icon={<ChevronRight size={16} />}
             disabled={state.page * pageSize >= state.data.total}
-            onClick={() => void state.load(state.page + 1, state.filter)} />
+            onClick={() => state.setPage(state.page + 1)} />
         </Space>
       </nav>
     </> : null}

@@ -1,4 +1,5 @@
 import { ApiError, apiFetch } from './client';
+import { denyResource, invalidateResources, resourceGeneration } from '../hooks/resourceStore';
 import type { ReportCreate, ScanReport } from '../types/report';
 
 const endpoint = '/api/v1/reports';
@@ -31,12 +32,28 @@ export function retryReport(id: string): Promise<ScanReport> {
 }
 
 export async function downloadReport(item: ScanReport): Promise<void> {
-  const response = await apiFetch(endpoint + '/' + item.id + '/download');
-  if (!response.ok) throw new Error('报告下载失败');
-  const blobUrl = URL.createObjectURL(await response.blob());
-  const anchor = document.createElement('a');
-  anchor.href = blobUrl;
-  anchor.download = item.file_name ?? 'scan-report.' + item.format;
-  anchor.click();
-  URL.revokeObjectURL(blobUrl);
+  const generation = resourceGeneration();
+  const response = await apiFetch(endpoint + '/' + encodeURIComponent(item.id) + '/download', { cache: 'no-store' });
+  if (generation !== resourceGeneration()) return;
+  if (!response.ok) {
+    const error = new ApiError('报告下载失败', response.status);
+    if ([403, 404, 410].includes(response.status)) {
+      denyResource('reports', error);
+      invalidateResources(['reports', 'audit-log']);
+    }
+    throw error;
+  }
+  // This GET commits the download counter and audit entry before streaming the file.
+  invalidateResources(['reports', 'audit-log']);
+  const file = await response.blob();
+  if (generation !== resourceGeneration()) return;
+  const blobUrl = URL.createObjectURL(file);
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = blobUrl;
+    anchor.download = item.file_name ?? 'scan-report.' + item.format;
+    anchor.click();
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
 }

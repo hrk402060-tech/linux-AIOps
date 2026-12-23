@@ -6,6 +6,8 @@ import { getProviderConfigs, saveProviderConfig, setProviderEnabled, testProvide
 import { getAIProviderAudit, type AuditLogEntry } from '../api/audit-log';
 import type { AgentProvider } from '../types/ai-agent';
 import { useResource } from '../hooks/useResource';
+import { usePagedResource } from '../hooks/usePagedResource';
+import { LastSuccessfulRead } from './ResourceFailure';
 
 export function AIProvidersPanel() {
   const configs = useResource(['agent', 'providers', 'config'], getProviderConfigs, { volatile: true });
@@ -17,9 +19,8 @@ export function AIProvidersPanel() {
   const [target, setTarget] = useState<AgentProvider | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [auditOpen, setAuditOpen] = useState(false);
-  const [auditPage, setAuditPage] = useState(1);
-  const audit = useResource(['audit-log', 'providers', auditPage], signal => getAIProviderAudit(auditPage, signal),
-    { enabled: auditOpen, volatile: true, maxAgeMs: 30_000 });
+  const audit = usePagedResource(['audit-log', 'providers'], getAIProviderAudit,
+    { enabled: auditOpen, maxAgeMs: 30_000 });
   const mounted = useRef(true);
   const mutation = useRef(false);
   const denied = configs.error && 'status' in configs.error && [401, 403].includes(Number(configs.error.status));
@@ -52,7 +53,7 @@ export function AIProvidersPanel() {
   const blocked = !ready || loading || working;
   return <section className="user-management" aria-label="漏洞模型配置">
     <div className="panel-heading"><div><strong>漏洞模型配置</strong><span>本地研判及外部提供商密钥</span></div><Space>
-      <Button icon={<History size={16} />} disabled={!!denied} onClick={() => { setAuditPage(1); setAuditOpen(true); }}>AI 配置审计</Button>
+      <Button icon={<History size={16} />} disabled={!!denied} onClick={() => setAuditOpen(true)}>AI 配置审计</Button>
       <Button aria-label="刷新漏洞模型配置" icon={<RefreshCw size={16} />} loading={loading} disabled={working}
         onClick={() => { setError(''); void configs.refresh(); }} /></Space></div>
     {configs.error || error ? <Alert type="error" showIcon message={configs.error?.message ?? error} /> : null}
@@ -75,9 +76,11 @@ export function AIProvidersPanel() {
       <Input.Password aria-label="漏洞模型 API Key" autoComplete="new-password" maxLength={400} value={apiKey} disabled={working} onChange={(event) => setApiKey(event.target.value)} />
     </Modal>
     <Modal title="AI 配置审计" open={auditOpen && !denied} onCancel={() => setAuditOpen(false)} footer={null} width={780}>
-      {audit.error ? <Alert type="error" message={audit.error.message} action={<Button aria-label="重试配置审计" onClick={() => void audit.refresh()}>重试</Button>} /> : null}
+      {audit.error ? <Alert type={audit.data ? 'warning' : 'error'} message={audit.error.message}
+        description={audit.data && <LastSuccessfulRead updatedAt={audit.updatedAt} source={`第 ${audit.page} 页`} />}
+        action={<Button aria-label="重试配置审计" onClick={() => void audit.refresh()}>重试</Button>} /> : null}
       <Table<AuditLogEntry> rowKey="id" size="small" dataSource={audit.data?.items} scroll={{ x: 720 }}
-        pagination={audit.data ? { current: auditPage, total: audit.data.total, pageSize: 8, showSizeChanger: false, onChange: setAuditPage } : false}
+        pagination={audit.data ? { current: audit.page, total: audit.data.total, pageSize: 8, showSizeChanger: false, onChange: audit.setPage } : false}
         locale={{ emptyText: audit.loading ? <Skeleton active /> : audit.error ? null : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无配置审计记录" /> }} columns={[
         { title: '提供商', dataIndex: 'target', width: 150 },
         { title: '动作', dataIndex: 'action', width: 110, render: (value: string) => <Tag>{({ configured: '配置', validated: '校验', enabled: '启用', disabled: '停用', cleared: '清除密钥', tested: '连接成功', test_failed: '连接失败' } as Record<string, string>)[value] ?? value}</Tag> },

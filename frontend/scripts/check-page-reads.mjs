@@ -13,7 +13,7 @@ const exceptions = {
   // Explicit previews and detail dialogs.
   'pages/AssetsPage.tsx': { getAssetCleanupPreview: 1 },
   'pages/CmdbPage.tsx': { getCmdbDiscoveryPreview: 1 },
-  'pages/ProbesPage.tsx': { getProbePolicy: 1, getProbeResults: 1 },
+  'pages/ProbesPage.tsx': { getProbePolicy: 1 },
   // Dedicated session, conversation and review flows.
   'pages/TerminalPage.tsx': { getAssets: 1, getTerminalSessions: 1 },
   'pages/useOperationsConversations.ts': { getOperationsConversation: 5, getOperationsConversations: 3 },
@@ -28,19 +28,15 @@ const exceptions = {
   'components/AccessGate.tsx': { getIdentityOptions: 1 },
   'components/IdentityMfaGate.tsx': { getIdentityMfaStatus: 1 },
   'components/CmdbDetailPanel.tsx': { getServiceDependencies: 1 },
-  'components/events/ActiveEventsTab.tsx': { eventRequest: 2 },
-  'components/events/AlertConnectorReceiptsModal.tsx': { getAlertConnectorReceipts: 1 },
   'components/events/AlertNotificationHistory.tsx': { getAlertNotifications: 1, getNotificationHistory: 1 },
   'components/events/AlertNotificationsTab.tsx': { getAlertNotificationConfig: 1 },
   'components/events/DiagnosticGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/DiagnosticGrantsTab.tsx': { getDiagnosticGrants: 1, getAssets: 1, getDiagnosticGrantAudit: 1 },
-  'components/events/DiagnosticJobHistoryPanel.tsx': { getDiagnosticJobs: 1, getAlertAnalyses: 1 },
   'components/events/DockerGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/KubernetesGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/MySQLGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/RabbitMQGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/RedisGrantForm.tsx': { getDiagnosticGrants: 1 },
-  'components/events/RecoveryVerificationPanel.tsx': { getRecoveryHistory: 1, getRecoveryEvaluations: 1 },
   'components/events/useExternalAlertData.ts': { getExternalAlert: 1, getAlertTimeline: 1, getAlertAnalyses: 1 },
   'components/settings/StorageSettingsPanel.tsx': { getCleanupPreview: 1 },
 };
@@ -48,7 +44,7 @@ const exceptions = {
 const loaders = new Set([
   'useResource/useResource', 'resourceStore/fetchResource', 'resourceStore/prefetchResource',
   'useMonitoringRequest/useMonitoringRequest', 'useCheckHistory/useCheckHistory',
-  'useSettingsDraft/useSettingsDraft',
+  'useSettingsDraft/useSettingsDraft', 'usePagedResource/usePagedResource',
 ]);
 const readName = /^(?:get|list|fetch|read|load|query|search)(?:[A-Z_]|$)/;
 

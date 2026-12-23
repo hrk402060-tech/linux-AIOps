@@ -11,6 +11,7 @@ import { getServiceObservability } from '../api/observability';
 import { probeListSummary } from '../api/probeList';
 import { getProbes } from '../api/probes';
 import { canAccessPage, isPolicyManaged } from '../utils/pageAccess';
+import { platformDateFilters } from '../utils/platformDateFilters';
 import { onResourceReset, prefetchResource, resourceGeneration } from './resourceStore';
 import { readPageState } from './useResource';
 
@@ -49,7 +50,7 @@ const loaders: Partial<Record<PageKey, () => Promise<void>>> = {
   },
   alerts: () => {
     if ((readPageState<string>('events:tab') ?? 'activity') !== 'activity') return Promise.resolve();
-    const filters = readPageState<Record<string, string>>('events:filters');
+    const filters = platformDateFilters(readPageState<Record<string, string>>('events:filters') ?? {});
     const query = { ...filters, page: String(readPageState<number>('events:page') ?? 1), page_size: '20' };
     return prefetchResource(['events', query],
       signal => eventRequest(`/api/v1/events?${new URLSearchParams(query)}`, undefined, 'GET', signal),

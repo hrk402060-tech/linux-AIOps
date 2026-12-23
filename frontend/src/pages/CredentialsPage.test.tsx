@@ -67,6 +67,22 @@ describe('CredentialsPage', () => {
     expect(within(drawer).getByLabelText('登录用户')).toBeInTheDocument();
   });
 
+  it('keeps ordinary fields and clears the secret after a rejected save', async () => {
+    const http = vi.fn().mockResolvedValueOnce(Response.json([credential]))
+      .mockResolvedValueOnce(Response.json({ detail: '保存暂不可用' }, { status: 503 }));
+    vi.stubGlobal('fetch', http);
+    render(<CredentialsPage />);
+    fireEvent.click(await screen.findByLabelText(`编辑 ${credential.name}`));
+    const name = await screen.findByLabelText('凭据名称');
+    fireEvent.change(name, { target: { value: '更新后的名称' } });
+    fireEvent.change(screen.getByPlaceholderText('输入新密码以替换'), { target: { value: 'test-secret' } });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await waitFor(() => expect(screen.getByPlaceholderText('输入新密码以替换')).toHaveValue(''));
+    expect(screen.getByLabelText('凭据名称')).toHaveValue('更新后的名称');
+    expect(screen.getByLabelText('登录用户')).toHaveValue('ops-reader');
+    expect(http).toHaveBeenCalledTimes(2);
+  });
+
   it('submits a new credential without rendering its secret', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => [] })

@@ -27,6 +27,40 @@ function stub() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('rejects attempts from an unrelated diagnostic job before caching them', async () => {
+  const http = stub();
+  render(<DiagnosticJobHistoryPanel alert={alert} currentUser={{ role: 'auditor' }} onCancel={vi.fn()} />);
+  const show = await screen.findByLabelText('查看尝试 job-1');
+  http.mockImplementationOnce(async () => Response.json([{
+    id: 'attempt', job_id: 'other-job', alert_id: alert.id, summary: '其他任务证据', started_at: job.created_at,
+  }]));
+  fireEvent.click(show);
+  await screen.findByText('尝试证据读取失败');
+  expect(screen.queryByText('其他任务证据')).toBeNull();
+});
+
+it('keeps a failed page read-only and removes prior attempts immediately when the alert changes', async () => {
+  const http = stub();
+  const panel = (item: ExternalAlert) => <ConfigProvider theme={{ token: { motion: false } }}>
+    <DiagnosticJobHistoryPanel alert={item} currentUser={{ role: 'operator' }} onCancel={vi.fn()} />
+  </ConfigProvider>;
+  const view = render(panel(alert));
+  await screen.findByText('等待重试');
+  http.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ total: 0, items: [] }) });
+  fireEvent.click(screen.getByTitle('2'));
+  await screen.findByText(/上次成功读取/);
+  expect(view.container.querySelector('.ant-pagination-item-active')).toHaveTextContent('1');
+  expect(screen.getByLabelText('取消诊断 job-1')).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('查看尝试 job-1'));
+  await screen.findByText('连接超时');
+  http.mockImplementationOnce(() => new Promise(() => undefined));
+  view.rerender(panel({ ...alert, id: 'alert-2', latest_job: null }));
+  expect(screen.queryByText('连接超时')).toBeNull();
+  expect(screen.queryByText('等待重试')).toBeNull();
+  expect(view.container.querySelector('.ant-pagination')).toBeNull();
+  expect(http.mock.calls.at(-1)?.[0]).toBe('/api/v1/alerts/alert-2/diagnostic-jobs?offset=0&limit=10');
+});
+
 it('shows attempts, retry time, safe error and paginated immutable job history', async () => {
   const fetchMock = stub();
   render(<ConfigProvider theme={{ token: { motion: false } }}><DiagnosticJobHistoryPanel alert={alert} currentUser={{ role: 'operator' }} onCancel={vi.fn()} /></ConfigProvider>);

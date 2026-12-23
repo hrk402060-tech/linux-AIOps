@@ -3,8 +3,9 @@ import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, defer
 
 from src.models.report import ScanReport
 from src.models.scan_task import ScanStatus, ScanTask
@@ -23,7 +24,8 @@ class ReportConflictError(ValueError):
 def list_reports(
     session: Session, visible_asset_ids: set[str] | None = None
 ) -> list[ScanReport]:
-    reports = list(session.scalars(select(ScanReport).order_by(ScanReport.created_at.desc())))
+    query = select(ScanReport).options(defer(ScanReport.file_content, raiseload=True))
+    reports = list(session.scalars(query.order_by(ScanReport.created_at.desc())))
     if visible_asset_ids is None:
         return reports
     return [
@@ -71,16 +73,36 @@ def create_report(session: Session, payload: ReportCreate) -> ScanReport:
         audit_history=[_audit("created", payload.operator, "报告生成任务已创建")],
     )
     session.add(report)
-    session.commit()
+    session.flush()
     return generate_report(session, report, payload.operator)
 
 
-def generate_report(session: Session, report: ScanReport, operator: str) -> ScanReport:
+def _claim_generation(session: Session, report: ScanReport) -> None:
     if report.status not in {"queued", "failed"}:
         raise ReportConflictError("仅排队或失败的报告可以生成")
-    report.status = "generating"
-    report.error_message = None
-    session.commit()
+    # Every finished attempt appends an audit. A failed retry can otherwise look
+    # identical to the previous failure by the time a competing UPDATE runs.
+    dialect = session.get_bind().dialect.name
+    count = func.json_length if dialect in {"mysql", "mariadb"} else func.json_array_length
+    report_id = report.id
+    try:
+        result = session.execute(update(ScanReport).where(
+            ScanReport.id == report_id, ScanReport.status == report.status,
+            count(ScanReport.audit_history) == len(report.audit_history),
+        ).values(status="generating", error_message=None).execution_options(synchronize_session=False))
+        if result.rowcount != 1:
+            session.rollback()
+            raise ReportConflictError("报告状态已变化，请刷新后重试")
+        # Keep the claim in the result transaction so interruption rolls it back.
+        session.expire(report, ["status", "error_message"])
+    except SQLAlchemyError as exc:
+        session.rollback()
+        logger.error("Failed to claim report %s: %s", report_id, type(exc).__name__)
+        raise
+
+
+def generate_report(session: Session, report: ScanReport, operator: str) -> ScanReport:
+    _claim_generation(session, report)
     try:
         content = report_documents.build_document(
             report.format, report.scan_task_name, _metadata(report),
@@ -96,9 +118,9 @@ def generate_report(session: Session, report: ScanReport, operator: str) -> Scan
             *report.audit_history, _audit("generated", operator, "报告文件已生成")
         ]
     except Exception as exc:
-        logger.exception("Report generation failed for %s", report.id)
+        logger.error("Report generation failed for %s: %s", report.id, type(exc).__name__)
         report.status = "failed"
-        report.error_message = str(exc)[:1000]
+        report.error_message = "报告文件生成失败，请重试"
         report.audit_history = [
             *report.audit_history, _audit("failed", operator, report.error_message)
         ]
@@ -110,7 +132,16 @@ def generate_report(session: Session, report: ScanReport, operator: str) -> Scan
 def record_download(session: Session, report: ScanReport, operator: str) -> bytes:
     if report.status != "completed" or report.file_content is None:
         raise ReportConflictError("报告文件尚未生成")
-    report.download_count += 1
+    # Lock the current file by incrementing its counter. Re-read only the
+    # changing fields under that lock, including on MySQL REPEATABLE READ.
+    result = session.execute(update(ScanReport).where(
+        ScanReport.id == report.id, ScanReport.status == "completed",
+        ScanReport.sha256 == report.sha256, ScanReport.file_content.is_not(None),
+    ).values(download_count=ScanReport.download_count + 1).execution_options(synchronize_session=False))
+    if result.rowcount != 1:
+        session.rollback()
+        raise ReportConflictError("报告状态已变化，请刷新后重试")
+    session.refresh(report, ["download_count", "audit_history"], with_for_update=True)
     report.audit_history = [
         *report.audit_history, _audit("downloaded", operator, "报告文件已下载")
     ]

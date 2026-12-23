@@ -239,7 +239,7 @@ export default function App() {
           key={`${findingAssetId ?? 'all'}:${searchTarget?.page === 'findings' ? `${searchTarget.query}:${searchNavigationId}` : ''}`}
           initialQuery={searchTarget?.page === 'findings' ? searchTarget.query : ''}
           initialDisposition={searchTarget?.page === 'findings' ? 'all' : 'active'} />
-          : contentPage === 'reports' ? <ReportsPage canReadTasks={allowed('scans')} />
+          : contentPage === 'reports' ? <ReportsPage canReadTasks={allowed('scans')} canWrite={allowed('reports', 'write')} />
           : contentPage === 'credentials' ? <CredentialsPage />
             : contentPage === 'knowledge' ? <KnowledgePage /> : <AIAgentPage currentUser={currentUser} />}
       </ResourceVisibility.Provider>

@@ -64,6 +64,12 @@ test('a loader reused outside the store is still a bypass', () => {
   `).length, 1);
 });
 
+test('accepts the shared paged loader but still checks reads outside it', () => {
+  const hook = `import {usePagedResource} from '../hooks/usePagedResource';`;
+  assert.deepEqual(check(`${hook} usePagedResource(['rows'], (page, signal) => read(page, signal));`), []);
+  assert.equal(check(`${hook} usePagedResource(['rows'], read());`).length, 1);
+});
+
 test('component reads are subject to the same rules including nested management panels', () => {
   assert.equal(check('read();', 'components/settings/NewPanel.tsx').length, 1);
   assert.equal(check(`resource(['assets'], read);`, 'components/settings/NewPanel.tsx').length, 0);

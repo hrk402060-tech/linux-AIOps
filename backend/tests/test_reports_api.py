@@ -1,12 +1,20 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from io import BytesIO
+from threading import Barrier
+from unittest.mock import patch
 from uuid import uuid4
 
 from docx import Document
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
+import pytest
+from sqlalchemy import event
+from sqlalchemy.orm import Session
 
+from src.models.report import ScanReport
 from src.models.scan_task import ScanStatus, ScanTask, ScanType
+from src.services import reports
 
 
 def _completed_scan(client: TestClient) -> str:
@@ -54,6 +62,8 @@ def test_generates_pdf_and_word_reports_with_audit(client: TestClient) -> None:
 
     pdf_file = client.get(f"/api/v1/reports/{pdf.json()['id']}/download")
     docx_file = client.get(f"/api/v1/reports/{word.json()['id']}/download")
+    assert pdf_file.headers.get("Cache-Control") == "no-store"
+    assert docx_file.headers.get("Cache-Control") == "no-store"
     pdf_reader = PdfReader(BytesIO(pdf_file.content))
     assert len(pdf_reader.pages) >= 1
     assert "证据链" in "".join(page.extract_text() or "" for page in pdf_reader.pages)
@@ -63,6 +73,26 @@ def test_generates_pdf_and_word_reports_with_audit(client: TestClient) -> None:
     detail = client.get(f"/api/v1/reports/{pdf.json()['id']}").json()
     assert detail["download_count"] == 1
     assert detail["audit_history"][-1]["action"] == "downloaded"
+
+
+def test_report_list_never_fetches_binary_documents(client: TestClient, database_session: Session) -> None:
+    response = client.post("/api/v1/reports", json={
+        "scan_task_id": _completed_scan(client), "format": "docx",
+    })
+    statements: list[str] = []
+    engine = database_session.get_bind()
+
+    def capture(_conn: object, _cursor: object, statement: str, *_: object) -> None:
+        if "scan_reports" in statement:
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        listing = client.get("/api/v1/reports")
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert listing.json() == [response.json()]
+    assert len(statements) == 1 and "file_content" not in statements[0]
 
 
 def test_report_requires_completed_scan_and_supports_retry(client: TestClient) -> None:
@@ -84,7 +114,6 @@ def test_report_requires_completed_scan_and_supports_retry(client: TestClient) -
         "scan_task_id": scan_id, "format": "pdf", "operator": "admin",
     }).json()
     with client.app.state.session_factory() as session:
-        from src.models.report import ScanReport
         report = session.get(ScanReport, created["id"])
         assert report is not None
         report.status = "failed"
@@ -96,3 +125,91 @@ def test_report_requires_completed_scan_and_supports_retry(client: TestClient) -
     })
     assert retried.status_code == 200
     assert retried.json()["status"] == "completed"
+
+
+def _failed_report(client: TestClient) -> str:
+    with patch.object(reports.report_documents, "build_document", side_effect=ValueError("failure")):
+        response = client.post("/api/v1/reports", json={
+            "scan_task_id": _completed_scan(client), "format": "pdf",
+        })
+    assert response.status_code == 201
+    assert response.json()["status"] == "failed"
+    return response.json()["id"]
+
+
+@pytest.mark.parametrize("fail", [True, False])
+def test_concurrent_retries_only_build_once(client: TestClient, fail: bool) -> None:
+    report_id = _failed_report(client)
+    url = f"/api/v1/reports/{report_id}/retry"
+    barrier = Barrier(2, timeout=8)
+    original = reports.generate_report
+
+    def simultaneous(session: Session, report: ScanReport, operator: str) -> ScanReport:
+        assert report.status == "failed"
+        barrier.wait()
+        return original(session, report, operator)
+
+    with patch.object(reports, "generate_report", side_effect=simultaneous), patch.object(
+        reports.report_documents, "build_document", return_value=b"document",
+        side_effect=ValueError("retry failed") if fail else None,
+    ) as build, ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(client.post, url, json={}) for _ in range(2)]
+        responses = [request.result(timeout=15) for request in requests]
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    build.assert_called_once()
+    result = next(response.json() for response in responses if response.status_code == 200)
+    assert result["status"] == ("failed" if fail else "completed")
+    assert len(result["audit_history"]) == 3
+    if fail:
+        assert client.post(url, json={}).json()["status"] == "completed"
+
+
+def test_stale_retry_cannot_reclaim_a_new_failure(client: TestClient, database_session: Session) -> None:
+    report_id = _failed_report(client)
+    stale = database_session.get(ScanReport, report_id)
+    assert stale is not None
+    with patch.object(reports.report_documents, "build_document", side_effect=ValueError("again")) as build:
+        response = client.post(f"/api/v1/reports/{report_id}/retry", json={})
+        assert response.status_code == 200
+        assert response.json()["status"] == "failed"
+        with pytest.raises(reports.ReportConflictError):
+            reports.generate_report(database_session, stale, "stale")
+    build.assert_called_once()
+
+
+def test_interrupted_generation_does_not_strand_report(client: TestClient) -> None:
+    report_id = _failed_report(client)
+    with client.app.state.session_factory() as session:
+        report = session.get(ScanReport, report_id)
+        assert report is not None
+        with patch.object(reports.report_documents, "build_document", side_effect=SystemExit):
+            with pytest.raises(SystemExit):
+                reports.generate_report(session, report, "operator")
+    detail = client.get(f"/api/v1/reports/{report_id}").json()
+    assert detail["status"] == "failed"
+    assert len(detail["audit_history"]) == 2
+    retry = client.post(f"/api/v1/reports/{report_id}/retry", json={})
+    assert retry.json()["status"] == "completed"
+
+
+def test_concurrent_downloads_record_each_operator_once(client: TestClient) -> None:
+    created = client.post("/api/v1/reports", json={
+        "scan_task_id": _completed_scan(client), "format": "docx",
+    })
+    report_id = created.json()["id"]
+    barrier = Barrier(2, timeout=8)
+
+    def download(operator: str) -> bytes:
+        with client.app.state.session_factory() as session:
+            report = session.get(ScanReport, report_id)
+            assert report is not None and report.download_count == 0
+            barrier.wait()
+            return reports.record_download(session, report, operator)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(download, ("alice", "bob"), timeout=15)
+    assert first == second and len(first) > 0
+    detail = client.get(f"/api/v1/reports/{report_id}").json()
+    assert detail["download_count"] == 2
+    assert sorted(entry["operator"] for entry in detail["audit_history"]
+                  if entry["action"] == "downloaded") == ["alice", "bob"]

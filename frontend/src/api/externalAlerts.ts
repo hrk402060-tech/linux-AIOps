@@ -211,9 +211,10 @@ export function getAlertTimeline(id: string, signal?: AbortSignal): Promise<Aler
   return request(`/api/v1/alerts/${encodeURIComponent(id)}/timeline`, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
-export function getAlertAnalyses(id: string, offset = 0, limit = 20, jobId?: string): Promise<AlertAnalysis[]> {
+export function getAlertAnalyses(id: string, offset = 0, limit = 20, jobId?: string, signal?: AbortSignal): Promise<AlertAnalysis[]> {
   const jobFilter = jobId ? `job_id=${encodeURIComponent(jobId)}&` : '';
-  return request(`/api/v1/alerts/${encodeURIComponent(id)}/analyses?${jobFilter}offset=${offset}&limit=${limit}`);
+  return request(`/api/v1/alerts/${encodeURIComponent(id)}/analyses?${jobFilter}offset=${offset}&limit=${limit}`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function updateExternalAlertStatus(
@@ -230,8 +231,9 @@ export function analyzeExternalAlert(id: string, payload: DiagnosticJobRequest):
   });
 }
 
-export function getDiagnosticJobs(id: string, offset = 0, limit = 10): Promise<DiagnosticJobHistory> {
-  return request(`/api/v1/alerts/${encodeURIComponent(id)}/diagnostic-jobs?offset=${offset}&limit=${limit}`);
+export function getDiagnosticJobs(id: string, offset = 0, limit = 10, signal?: AbortSignal): Promise<DiagnosticJobHistory> {
+  return request(`/api/v1/alerts/${encodeURIComponent(id)}/diagnostic-jobs?offset=${offset}&limit=${limit}`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function cancelDiagnosticJob(alertId: string, id: string, payload: DiagnosticJobRequest): Promise<DiagnosticJob> {
@@ -255,11 +257,12 @@ export function getAlertConnectorRuntime(signal?: AbortSignal): Promise<Connecto
 }
 
 export function getAlertConnectorReceipts(
-  id: string, offset = 0, limit = 20, result?: ConnectorReceiptResult,
+  id: string, offset = 0, limit = 20, result?: ConnectorReceiptResult, signal?: AbortSignal,
 ): Promise<ConnectorReceiptPage> {
   const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   if (result) query.set('result', result);
-  return request(`/api/v1/alert-connectors/${encodeURIComponent(id)}/receipts?${query}`);
+  return request(`/api/v1/alert-connectors/${encodeURIComponent(id)}/receipts?${query}`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined);
 }
 
 export function createAlertConnector(payload: {

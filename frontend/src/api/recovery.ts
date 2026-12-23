@@ -28,10 +28,10 @@ export interface RecoveryEvaluationHistory { total: number; items: RecoveryEvalu
 export class RecoveryRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
-async function request<T>(url: string, payload?: object): Promise<T> {
+async function request<T>(url: string, payload?: object, signal?: AbortSignal): Promise<T> {
   const response = await apiFetch(url, payload ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-  } : undefined);
+  } : signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined);
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: string } | null;
     throw new RecoveryRequestError(typeof body?.detail === 'string' ? body.detail : '恢复验证请求失败', response.status);
@@ -39,9 +39,10 @@ async function request<T>(url: string, payload?: object): Promise<T> {
   return parseApiResponse<T>(response, '恢复验证请求失败');
 }
 const endpoint = (alertId: string) => `/api/v1/alerts/${encodeURIComponent(alertId)}/recovery-verifications`;
-export const getRecoveryHistory = (alertId: string, offset = 0) => request<RecoveryHistory>(`${endpoint(alertId)}?offset=${offset}&limit=10`);
+export const getRecoveryHistory = (alertId: string, offset = 0, signal?: AbortSignal) =>
+  request<RecoveryHistory>(`${endpoint(alertId)}?offset=${offset}&limit=10`, undefined, signal);
 export const createRecovery = (alertId: string, payload: RecoveryCreate) => request<RecoveryVerification>(endpoint(alertId), payload);
 export const actOnRecovery = (alertId: string, item: RecoveryVerification, action: 'evaluate' | 'cancel', payload: RecoveryAction) =>
   request<RecoveryVerification>(`${endpoint(alertId)}/${encodeURIComponent(item.id)}/${action}`, payload);
-export const getRecoveryEvaluations = (alertId: string, id: string, offset = 0) =>
-  request<RecoveryEvaluationHistory>(`${endpoint(alertId)}/${encodeURIComponent(id)}/evaluations?offset=${offset}&limit=10`);
+export const getRecoveryEvaluations = (alertId: string, id: string, offset = 0, signal?: AbortSignal) =>
+  request<RecoveryEvaluationHistory>(`${endpoint(alertId)}/${encodeURIComponent(id)}/evaluations?offset=${offset}&limit=10`, undefined, signal);

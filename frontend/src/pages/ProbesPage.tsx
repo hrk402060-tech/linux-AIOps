@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Empty, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Table, Tag, Tooltip, message } from 'antd';
 import { History, Play, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
-import { canAccessPage } from '../utils/pageAccess';
+import { canAccessPage, permissionScope } from '../utils/pageAccess';
 import { getCmdbTree } from '../api/cmdb';
 import { createProbe, getProbePolicy, getProbeResults, getProbes, runProbe, updateProbe, updateProbePolicy, type HttpProbe, type ProbeCreate, type ProbeResult } from '../api/probes';
 import { probeListSummary, type ProbeRow, type ResultSummary } from '../api/probeList';
 import { usePageState, useResource } from '../hooks/useResource';
+import { usePagedResource } from '../hooks/usePagedResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 
 type HistoryTarget = Pick<HttpProbe, 'id' | 'name'>;
@@ -43,6 +44,29 @@ function resultTag(result: ProbeResult | null) {
 }
 function time(value: string) { return value ? formatPlatformDateTime(value, { hour12: false }) : '-'; }
 
+function ProbeHistory({ target, scope }: { target: HistoryTarget; scope: string }) {
+  const history = usePagedResource(['probes', 'history', scope, target.id],
+    (page, signal) => getProbeResults(target.id, page, signal));
+  const error = history.error && new Error(navigator.onLine
+    ? `第 ${history.requestedPage} 页暂不可用` : '当前网络离线，连接恢复后将自动重试');
+  return <>
+    <p>{target.name}</p>
+    <ResourceFailure title="检查历史" {...history} error={error} retained={!!history.data} />
+    {history.loading && <Skeleton active aria-label="正在读取检查历史" />}
+    {history.refreshing && <div role="status">正在读取第 {history.requestedPage} 页</div>}
+    {history.data && <Table<ProbeResult> rowKey="id" dataSource={history.data.items} scroll={{ x: 850 }}
+      locale={{ emptyText: '暂无检查历史' }}
+      pagination={{ current: history.page, pageSize: 10, total: history.data.total, showSizeChanger: false, onChange: history.setPage }}
+      columns={[
+        { title: '时间', dataIndex: 'checked_at', render: time, width: 180 }, { title: '结论', render: (_, item) => resultTag(item), width: 120 },
+        { title: '实际 / 预期', render: (_, item) => `${item.http_status ?? '-'} / ${item.expected_status}`, width: 120 },
+        { title: '耗时', dataIndex: 'latency_ms', render: (value: number | null) => value === null ? '—' : `${value}ms`, width: 90 },
+        { title: '操作人', dataIndex: 'operator_username', width: 120 },
+        { title: '证据', render: (_, item) => <div style={{ overflowWrap: 'anywhere' }}>{item.method} {item.url}<div>trace: {item.trace_id}</div><div>service: {item.service_id} · asset: {item.asset_id}</div></div>, width: 260 },
+      ]} />}
+  </>;
+}
+
 export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBackToService }: {
   currentUser: AuthUser; initialServiceId?: string; initialProbe?: { id: string; name: string }; onBackToService?: () => void;
 }) {
@@ -69,13 +93,13 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [historyTarget, setHistoryTarget] = useState<HistoryTarget>();
-  const historyRequest = useRef(0);
-  const [history, setHistory] = useState<ProbeResult[]>([]);
-  const [historyTotal, setHistoryTotal] = useState(0);
-  const [historyPage, setHistoryPage] = useState(1);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [initialHistoryOpened, setInitialHistoryOpened] = useState(false);
+  const scope = JSON.stringify([currentUser.id, currentUser.role, currentUser.asset_scope,
+    currentUser.access_revision, permissionScope(currentUser)]);
+  const [selection, setSelection] = useState<{ target: HistoryTarget; scope: string } | undefined>(
+    () => initialProbe ? { target: initialProbe, scope } : undefined);
+  const denied = !!list.error && 'status' in list.error && [401, 403].includes(Number(list.error.status));
+  const historyTarget = !denied && canAccessPage(currentUser, 'probes') && selection?.scope === scope
+    ? selection.target : undefined;
   const [form] = Form.useForm<ProbeCreate>();
   const [messageApi, contextHolder] = message.useMessage();
   const serviceId = Form.useWatch('service_id', form);
@@ -95,13 +119,13 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
   };
   useEffect(() => {
     if (!readOnly) void loadPolicy();
-    return () => { ++policyRequest.current; ++historyRequest.current; };
+    return () => { ++policyRequest.current; };
   }, [currentUser.id, currentUser.role, readOnly]);
   useEffect(() => {
-    if (!list.error || !('status' in list.error) || ![401, 403].includes(Number(list.error.status))) return;
-    ++historyRequest.current;
-    setHistoryTarget(undefined); setHistory([]); setOpen(false); setPolicyOpen(false);
-  }, [list.error]);
+    if (selection && selection.scope !== scope) setSelection(undefined);
+    if (!denied) return;
+    setSelection(undefined); setOpen(false); setPolicyOpen(false);
+  }, [denied, scope, selection]);
   const canProbe = policyReady && !policyLoading && cidrs.length > 0;
   const savePolicy = async () => {
     if (!isAdmin || !policyReady || policyLoading || policySaving) return;
@@ -126,22 +150,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     setBusy(target.id); setError('');
     try { await updateProbe(target.id, !target.enabled); } catch (value) { fail(value); } finally { setBusy(undefined); }
   };
-  const readHistory = async (target: HistoryTarget, next = 1) => {
-    const request = ++historyRequest.current;
-    setHistoryTarget(target); setHistoryPage(next); setHistory([]); setHistoryLoading(true);
-    try {
-      const data = await getProbeResults(target.id, next);
-      if (request !== historyRequest.current) return;
-      setHistory(data.items); setHistoryTotal(data.total);
-    } catch (value) {
-      if (request === historyRequest.current) { fail(value); setHistoryTarget(undefined); }
-    } finally { if (request === historyRequest.current) setHistoryLoading(false); }
-  };
-  useEffect(() => {
-    if (!initialProbe || initialHistoryOpened) return;
-    setInitialHistoryOpened(true);
-    void readHistory(initialProbe);
-  }, [initialProbe, initialHistoryOpened, initialServiceId]);
+  const readHistory = ({ id, name }: HistoryTarget) => setSelection({ target: { id, name }, scope });
   const save = async (payload: ProbeCreate) => {
     if (readOnly || !canProbe) return;
     setSaving(true); setError('');
@@ -154,7 +163,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     {policyError ? <Alert type="error" showIcon message="批准网段读取失败" description={<>{policyError}<Button type="link" aria-label="重试读取批准网段" onClick={() => void loadPolicy()}>重试</Button></>} /> : null}
     <Space style={{ margin: '16px 0' }}><Select aria-label="筛选服务" style={{ width: 240 }} allowClear placeholder="全部服务" value={filter} onChange={(value) => { setFilter(value); setPage(1); }} options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Space>
     <ResourceFailure title="服务目录" {...catalog} retained={!!catalog.data} />
-    <ResourceFailure title="拨测目标" {...list} retained={!!list.data} />
+    <ResourceFailure title="拨测目标" {...list} error={denied ? new Error('无权查看拨测数据') : list.error} retained={!!list.data} />
     {list.loading && <Skeleton active aria-label="正在读取拨测目标" />}
     {list.data ? <Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1210 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
       { title: '目标 / 服务', width: 200, render: (_, item: ProbeRow) => <div><strong>{item.name}</strong><div>{item.service_name} · {item.asset_name}</div></div> },
@@ -180,13 +189,8 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     <Modal title="拨测批准网段" open={isAdmin && policyOpen && policyReady} onCancel={() => setPolicyOpen(false)} onOk={() => void savePolicy()} okText="保存配置" cancelText="取消" confirmLoading={policySaving} okButtonProps={{ disabled: !isAdmin || !policyReady || policyLoading }} destroyOnHidden>
       <Input.TextArea aria-label="批准网段" value={policyText} onChange={(event) => setPolicyText(event.target.value.replace(/,/g, '\n'))} rows={5} placeholder="192.0.2.0/24&#10;198.51.100.10/32" />
     </Modal>
-    <Drawer title="检查历史" open={Boolean(historyTarget)} width={800} onClose={() => { ++historyRequest.current; setHistoryTarget(undefined); setHistory([]); }}>
-      <p>{historyTarget?.name}</p><Table rowKey="id" loading={historyLoading} dataSource={history} scroll={{ x: 850 }} pagination={{ current: historyPage, pageSize: 10, total: historyTotal, showSizeChanger: false, onChange: (next) => { if (historyTarget) void readHistory(historyTarget, next); } }} columns={[
-        { title: '时间', dataIndex: 'checked_at', render: time, width: 180 }, { title: '结论', render: (_, item: ProbeResult) => resultTag(item), width: 120 },
-        { title: '实际 / 预期', render: (_, item: ProbeResult) => `${item.http_status ?? '-'} / ${item.expected_status}`, width: 120 },
-        { title: '耗时', dataIndex: 'latency_ms', render: (value: number) => `${value}ms`, width: 90 }, { title: '操作人', dataIndex: 'operator_username', width: 120 },
-        { title: '证据', render: (_, item: ProbeResult) => <div style={{ overflowWrap: 'anywhere' }}>{item.method} {item.url}<div>trace: {item.trace_id}</div><div>service: {item.service_id} · asset: {item.asset_id}</div></div>, width: 260 },
-      ]} />
+    <Drawer title="检查历史" open={Boolean(historyTarget)} width={800} onClose={() => setSelection(undefined)} destroyOnHidden>
+      {historyTarget && <ProbeHistory target={historyTarget} scope={scope} />}
     </Drawer>
   </section>;
 }
