@@ -115,11 +115,11 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
   const canAdvance = note.trim().length >= 3
     && (advancingTo !== 'closed' || confirmation.trim() === '确认关闭');
   if (denied) return <section className="incidents-page">
-    <div className="page-heading"><h1>故障与工单</h1></div>
+    <div className="page-heading"><div><h1>故障与工单</h1><p className="page-subtitle">跟踪故障、关联告警与工单处理，沉淀处置时间线。</p></div></div>
     <ResourceFailure title="故障列表" error={new Error('无权读取故障数据')} retained={false} updatedAt={0} refresh={refresh} />
   </section>;
   return <section className="incidents-page">{holder}
-    <div className="page-heading"><div><h1>故障与工单</h1></div><Space>{readOnly ? <Tag>审计员只读</Tag> : <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建故障</Button>}<Button aria-label="刷新故障" icon={<RefreshCw size={17} />} onClick={() => void refresh()} /></Space></div>
+    <div className="page-heading"><div><h1>故障与工单</h1><p className="page-subtitle">跟踪故障、关联告警与工单处理，沉淀处置时间线。</p></div><Space>{readOnly ? <Tag>审计员只读</Tag> : <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建故障</Button>}<Button aria-label="刷新故障" icon={<RefreshCw size={17} />} onClick={() => void refresh()} /></Space></div>
     <ResourceFailure title="故障列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
     <div className="metric-band"><div><span>本页未关闭</span><strong>{metrics?.active ?? '—'}</strong></div><div><span>本页严重 / 高危</span><strong>{metrics?.urgent ?? '—'}</strong></div><div><span>本页处理中</span><strong>{metrics?.processing ?? '—'}</strong></div><div><span>本页待人工关闭</span><strong>{metrics?.resolved ?? '—'}</strong></div><div><span>本页 SLA 超时</span><strong>{metrics?.breached ?? '—'}</strong></div></div>
     <Space wrap style={{ marginBottom: 14 }}>

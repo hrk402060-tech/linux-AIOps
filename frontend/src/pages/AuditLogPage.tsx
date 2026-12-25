@@ -28,7 +28,7 @@ export function AuditLogPage() {
     setPage(1); setFilters((current) => { const next = { ...current }; if (value) next[key] = value; else delete next[key]; return next; });
   };
   return <section>
-    <div className="page-heading"><div><h1>统一审计日志</h1></div><Button aria-label="刷新审计日志" icon={<RefreshCw size={17} />}
+    <div className="page-heading"><div><h1>统一审计日志</h1><p className="page-subtitle">集中检索登录、管理、诊断与报告等操作记录。</p></div><Button aria-label="刷新审计日志" icon={<RefreshCw size={17} />}
       loading={loading || refreshing} onClick={() => void refresh()} /></div>
     <Space wrap style={{ marginBottom: 16 }}>
       <Select allowClear aria-label="审计来源" value={filters.source} placeholder="全部来源" style={{ width: 180 }} options={sourceOptions} onChange={(value) => filter('source', value)} />

@@ -85,6 +85,8 @@ describe('DashboardPreviewPage', () => {
     const chart = await screen.findByRole('img', { name: 'CPU 内存 磁盘资源趋势图' });
     expect(chart.querySelectorAll('circle')).toHaveLength(7);
     expect(chart.querySelectorAll('polyline')).toHaveLength(2);
+    expect(chart.querySelectorAll('.preview-chart-area')).toHaveLength(2);
+    expect(chart.querySelector('[fill="url(#overview-area-cpu_percent)"]')).toBeNull();
     expect(chart.querySelector('title:last-of-type')?.textContent).not.toContain('null%');
     expect(container.querySelector('.preview-chart-legend')).toHaveTextContent('CPU 0.0%内存 —');
     expect(chart.textContent).toContain('内存 —');

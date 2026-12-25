@@ -49,8 +49,8 @@ function EventsContent({ currentUser, onOpenTerminal, onOpenIncidents, initialAs
   const assetId = configurationAlert?.asset_id ?? initialAssetId;
   const alertId = configurationAlert?.id ?? initialAlertId;
   return <section className="events-page">
-    <div className="page-heading" style={{ flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
-      <div><h1>告警与智能预警</h1></div>
+    <div className="page-heading" style={{ flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 }}>
+      <div><h1>告警与智能预警</h1><p className="page-subtitle">统一接入资源与外部告警，完成研判、通知和恢复验证。</p></div>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         {currentUser.role === 'admin' && activeTab === 'activity' && (
           <RenewalReminder assetId={initialAssetId} onOpen={() => {

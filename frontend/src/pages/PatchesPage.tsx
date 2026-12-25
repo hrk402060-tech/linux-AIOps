@@ -115,7 +115,7 @@ export function PatchesPage() {
     } finally { pending.current = false; setSubmitting(false); }
   };
   return <section className="scan-tasks-page">{holder}
-    <div className="page-heading"><div><h1>补丁与变更中心</h1></div><Button aria-label="刷新补丁建议" icon={<RefreshCw size={17} />}
+    <div className="page-heading"><div><h1>补丁与变更中心</h1><p className="page-subtitle">查看补丁建议与人工确认状态，跟踪修复验证。</p></div><Button aria-label="刷新补丁建议" icon={<RefreshCw size={17} />}
       loading={loading || refreshing} onClick={() => void refresh()} /></div>
     <div className="metric-band">
       <div><span>待人工确认</span><strong>{items?.filter(canApproveAdvice).length ?? '—'}</strong></div>

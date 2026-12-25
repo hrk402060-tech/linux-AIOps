@@ -107,7 +107,7 @@ export function KnowledgePage() {
   ];
 
   return <section className="knowledge-page">{contextHolder}
-    <div className="page-heading"><div><h1>知识库</h1></div><div>
+    <div className="page-heading"><div><h1>漏洞知识库</h1><p className="page-subtitle">管理官方安全公告、数据源同步与知识版本发布。</p></div><div>
       <Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} onClick={refresh} /></Tooltip>
       <Button type="primary" icon={<FileUp size={17} />} onClick={() => setDrawerOpen(true)}>导入签名包</Button></div></div>
     {errors.length > 0 && <Alert type="warning" showIcon message={errors.join('、')}
@@ -116,7 +116,7 @@ export function KnowledgePage() {
     {coverage && !coverage.is_complete && <Alert className="knowledge-coverage-alert" type="warning" showIcon
       message="知识库覆盖不完整" description={coverage.completeness_note} />}
     <div className="metric-band">
-      <div><span>当前版本</span><strong className="metric-text">{summary ? summary.active_version ?? '未发布' : '—'}</strong></div>
+      <div><span>当前版本</span><strong className="metric-text metric-version" title={summary?.active_version ?? undefined}>{summary ? summary.active_version ?? '未发布' : '—'}</strong></div>
       <div><span>有效公告</span><strong>{summary?.advisory_count ?? '—'}</strong></div>
       <div><span>数据源</span><strong>{summary?.source_count ?? '—'}</strong></div>
       <div><span>国产来源</span><strong>{summary?.domestic_source_count ?? '—'}</strong></div>

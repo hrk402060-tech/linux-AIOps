@@ -5,6 +5,7 @@ import {
   Activity, AlertTriangle, ArrowUpRight, Bell, Boxes, ListChecks, Network, RefreshCw, ScanSearch, Server, ShieldAlert,
 } from 'lucide-react';
 
+import { DashboardTrendPaths } from '../components/DashboardTrendPaths';
 import { ResourceFailure } from '../components/ResourceFailure';
 import type { DashboardSections } from '../api/dashboard';
 import { useDashboardSnapshot } from '../hooks/useDashboardSnapshot';
@@ -54,10 +55,17 @@ export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted }:
   const titles = ['告警与待办', '服务器与业务服务', '知识库与扫描任务'];
   return <section className="dashboard-preview-page">
     <div className="preview-heading">
-      <div className="overview-title"><h1>综合总览</h1>
-        {activity.data && resources.data && history.data && !sections.some(section => section.error) &&
-          <HealthBadge operations={activity.data.operations} assets={resources.data.assets}
-            service_health={resources.data.service_health} knowledge={history.data.knowledge} />}
+      <div className="overview-title">
+        <div className="overview-title-block">
+          <span className="overview-kicker">运行全景</span>
+          <div className="overview-title-row">
+            <h1>综合总览</h1>
+            {activity.data && resources.data && history.data && !sections.some(section => section.error) &&
+              <HealthBadge operations={activity.data.operations} assets={resources.data.assets}
+                service_health={resources.data.service_health} knowledge={history.data.knowledge} />}
+          </div>
+          <p className="overview-lead">告警、服务健康、资源趋势与漏洞风险，一屏掌握。</p>
+        </div>
       </div>
       <div className="preview-heading-actions">
         {canNavigate('kubernetes-clusters') && <Button icon={<Boxes size={16} />}
@@ -235,16 +243,6 @@ function ResourceChart({ data }: { data: DashboardSnapshot['resource_trends'] })
   const y = (value: number) => height - pad - Math.min(Math.max(value, 0), 100) * (height - pad * 2) / 100;
   const last = data[data.length - 1];
   const reading = (value: number | null) => value == null ? '—' : `${value.toFixed(1)}%`;
-  const lines = ({ key, color }: typeof series[number]) => {
-    const groups: string[][] = [[]];
-    data.forEach((row, index) => {
-      const value = row[key];
-      if (value == null) groups.push([]);
-      else groups[groups.length - 1].push(`${x(index)},${y(value)}`);
-    });
-    return groups.map((points, i) => points.length > 1 && <polyline key={`${key}-${i}`}
-      points={points.join(' ')} style={{ stroke: color }} vectorEffect="non-scaling-stroke" />);
-  };
   return <div className="preview-chart">
     <div className="preview-chart-legend">{series.map((item) => <span key={item.key}>
       <i style={{ background: item.color }} />{item.label} <b>{reading(last[item.key])}</b>
@@ -252,8 +250,12 @@ function ResourceChart({ data }: { data: DashboardSnapshot['resource_trends'] })
     <div className="overview-plot">
       <div className="preview-chart-scale"><span>100%</span><span>50%</span><span>0%</span></div>
       <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="CPU 内存 磁盘资源趋势图">
+        <defs>{series.map(item => <linearGradient key={item.key} id={`overview-area-${item.key}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={item.color} stopOpacity="0.18" />
+          <stop offset="100%" stopColor={item.color} stopOpacity="0" />
+        </linearGradient>)}</defs>
         {[100, 50, 0].map(value => <line key={value} x1={pad} y1={y(value)} x2={width - pad} y2={y(value)} />)}
-        {series.map(lines)}
+        <DashboardTrendPaths data={data} series={series} x={x} y={y} baseline={height - pad} />
         {data.map((row, index) => {
           const left = index === 0 ? 0 : x(index) - step / 2;
           const right = index === data.length - 1 ? width : x(index) + step / 2;

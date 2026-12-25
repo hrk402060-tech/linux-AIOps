@@ -11,8 +11,8 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 async function selection(locator) {
   await locator.waitFor();
   return locator.evaluate((element) => {
-    const { color, backgroundColor } = getComputedStyle(element);
-    return { color, backgroundColor };
+    const { color, backgroundColor, backgroundImage } = getComputedStyle(element);
+    return { color, backgroundColor, backgroundImage };
   });
 }
 
@@ -29,7 +29,7 @@ async function checkViewport(page, width, offset) {
       line: title.lineHeight,
     };
   });
-  assert.deepEqual(layout, { left: offset, overflow: 0, size: width === 390 ? '22px' : '24px', line: '32px' });
+  assert.deepEqual(layout, { left: offset, overflow: 0, size: width <= 600 ? '24px' : '28px', line: width <= 600 ? '32px' : '36px' });
 }
 
 try {
@@ -49,14 +49,24 @@ try {
   await page.goto('http://workspace.test/');
   const button = (name) => page.getByRole('button', { name, exact: true });
   const current = await selection(page.locator('.desktop-sider .ant-menu-item-selected'));
-  assert.equal(current.color, 'rgb(22, 122, 91)');
-  assert.equal(current.backgroundColor, 'rgb(232, 244, 239)');
+  assert.deepEqual(current, {
+    color: 'rgb(255, 255, 255)',
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    backgroundImage: 'linear-gradient(100deg, rgba(55, 205, 157, 0.32), rgba(55, 205, 157, 0.1))',
+  });
   await checkViewport(page, 1440, 232);
   const header = await selection(page.locator('.topbar'));
-  assert.equal(header.backgroundColor, (await selection(page.locator('.nav-content'))).backgroundColor);
+  assert.equal(header.backgroundColor, 'rgba(255, 255, 255, 0.87)');
+  assert.equal(header.color, 'rgb(48, 68, 59)');
+  const rail = await selection(page.locator('.desktop-sider .ant-layout-sider-children'));
+  assert.match(rail.backgroundImage, /linear-gradient\(rgb\(13, 47, 38\)/);
   assert.equal((await page.locator('.brand').boundingBox()).height, (await page.locator('.topbar').boundingBox()).height);
   await button('切换工作台').click();
-  assert.deepEqual(await selection(page.locator('.workspace-switcher-dropdown .ant-dropdown-menu-item-selected')), current);
+  assert.deepEqual(await selection(page.locator('.workspace-switcher-dropdown .ant-dropdown-menu-item-selected')), {
+    color: 'rgb(14, 122, 90)',
+    backgroundColor: 'rgb(230, 244, 237)',
+    backgroundImage: 'none',
+  });
   await page.keyboard.press('Escape');
   await button('收起侧栏').click();
   await button('展开侧栏').waitFor();
@@ -67,7 +77,11 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.mobile-navigation').waitFor({ state: 'hidden' });
   await button('打开系统设置').click();
-  assert.deepEqual(await selection(page.locator('.platform-settings-categories .is-active')), current);
+  assert.deepEqual(await selection(page.locator('.platform-settings-categories .is-active')), {
+    color: 'rgb(11, 106, 80)',
+    backgroundColor: 'rgba(0, 0, 0, 0)',
+    backgroundImage: 'linear-gradient(100deg, rgb(229, 244, 237), rgb(242, 250, 246))',
+  });
   await button('返回工作台').click();
   await page.locator('.preview-heading').waitFor();
   await checkViewport(page, 1440, 72);

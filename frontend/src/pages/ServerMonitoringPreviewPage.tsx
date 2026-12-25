@@ -41,7 +41,7 @@ export function ServerMonitoringPreviewPage({ canManage = false }: { canManage?:
     setRevision((value) => value + 1);
   };
   return <section className="monitor-fleet-page">
-    <div className="fleet-heading"><div><h1>服务器监控</h1><p>服务器运行状态与资源趋势</p></div>
+    <div className="fleet-heading"><div><h1>服务器监控</h1><p className="page-subtitle">服务器运行状态与资源趋势</p></div>
       <div className="fleet-heading-actions"><span className="fleet-neutral-badge">SSH 无 Agent · 准实时</span>
         <Button aria-label="刷新服务器监控" icon={<RefreshCw size={16} />} loading={result.loading} onClick={refresh}>刷新</Button></div></div>
     <div className="fleet-filterbar">

@@ -42,7 +42,7 @@ export function ObservabilityPage({
   };
   const columns = useMemo(serviceColumns, []);
   return <section className="observability-page">
-    <div className="page-heading"><h1>服务监控</h1><div className="k8s-heading-actions">
+    <div className="page-heading"><div><h1>服务监控</h1><p className="page-subtitle">观测业务服务的健康状态、漏洞风险与承载资产。</p></div><div className="k8s-heading-actions">
       {onBackToService ? <Button icon={<ArrowLeft size={16} />} onClick={onBackToService}>返回原服务</Button> : null}
       <Button aria-label="刷新服务监控" icon={<RefreshCw size={17} />} onClick={() => void refresh()} />
     </div></div>

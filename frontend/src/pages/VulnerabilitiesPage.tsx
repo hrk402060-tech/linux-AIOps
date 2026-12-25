@@ -77,7 +77,7 @@ export function VulnerabilitiesPage({ initialAssetId = null, initialQuery = '', 
   ];
 
   return <section className="vulnerabilities-page">{contextHolder}
-    <div className="page-heading"><div><h1>漏洞详情</h1></div></div>
+    <div className="page-heading"><div><h1>漏洞治理</h1><p className="page-subtitle">按资产与严重度跟踪漏洞，记录处置结论与验证证据。</p></div></div>
     <ResourceFailure title="漏洞数据" {...list} retained={!!data} />
     {data && <ResourceFailure title="资产选项" {...choices} retained={!!choices.data} />}
     <div hidden={!data && !!list.error} className={`vulnerabilities-data-shell${loading ? ' is-loading' : ''}`}>
@@ -101,7 +101,7 @@ export function VulnerabilitiesPage({ initialAssetId = null, initialQuery = '', 
       {items.map((item) => <button key={item.id} type="button" className="finding-mobile-item" onClick={() => setSelected(item)}>
         <span className="finding-mobile-top"><strong>{item.cve_id}</strong><Tag color={vulnerabilitySeverityColors[item.severity]}>{vulnerabilitySeverityLabels[item.severity]}</Tag></span>
         <span>{item.title}</span><small>{item.asset_name} · {item.package_name}</small>
-        <span className="finding-mobile-bottom"><Tag color="gold">{dispositionLabels[item.disposition_status]}</Tag><small>{item.knowledge_version ?? '未发布'}</small></span>
+        <span className="finding-mobile-bottom"><Tag color="gold">{dispositionLabels[item.disposition_status]}</Tag><small className="version-ellipsis" title={item.knowledge_version ?? undefined}>{item.knowledge_version ?? '未发布'}</small></span>
       </button>)}
       {!loading && items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配漏洞" /> : null}
       {loading && <Skeleton active />}

@@ -152,7 +152,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
   return (
     <section className="assets-page">
       {contextHolder}
-      <div className="page-heading"><div><h1>资产管理</h1></div><Button type="primary" icon={<Plus size={17} />} onClick={openCreate}>新建资产</Button></div>
+      <div className="page-heading"><div><h1>服务器资产</h1><p className="page-subtitle">统一管理 SSH 接入资产，查看在线状态、系统信息与漏洞暴露。</p></div><Button type="primary" icon={<Plus size={17} />} onClick={openCreate}>新建资产</Button></div>
       <AssetMetrics items={data} />
       <div className="asset-toolbar">
         <Input allowClear prefix={<Search size={16} />} placeholder="搜索名称、地址、分组或标签"

@@ -107,7 +107,7 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
     { title: '格式', dataIndex: 'format', width: 80, render: (value: ReportFormat) => value.toUpperCase() },
     { title: '状态', dataIndex: 'status', width: 100, render: (value: ReportStatus) => <Tag color={statusColors[value]}>{statusLabels[value]}</Tag> },
     { title: '严重 / 高危', key: 'risk', width: 110, render: (_, item) => (item.vulnerability_summary.critical ?? 0) + ' / ' + (item.vulnerability_summary.high ?? 0) },
-    { title: '知识库版本', dataIndex: 'knowledge_version', width: 170, render: (value: string | null) => value ?? '未发布' },
+    { title: '知识库版本', dataIndex: 'knowledge_version', width: 170, render: (value: string | null) => value ? <Tooltip title={value}><span className="version-ellipsis">{value}</span></Tooltip> : '未发布' },
     { title: '生成时间', dataIndex: 'created_at', width: 170, render: formatDate },
     { title: '下载', dataIndex: 'download_count', width: 70 },
     { title: '操作', key: 'actions', width: 120, align: 'right', render: (_, item) => <div className="row-actions">
@@ -119,7 +119,7 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
   ];
 
   return <section className="reports-page">{contextHolder}
-    <div className="page-heading"><div><h1>报告中心</h1></div>{canCreate && <Button type="primary" disabled={denied || !history.data || pending.has('create')} icon={<FileOutput size={17} />} onClick={() => setCreateOpen(true)}>生成报告</Button>}</div>
+    <div className="page-heading"><div><h1>安全报告</h1><p className="page-subtitle">基于已完成的扫描生成可追溯报告，支持 PDF 与 Word 下载。</p></div>{canCreate && <Button type="primary" disabled={denied || !history.data || pending.has('create')} icon={<FileOutput size={17} />} onClick={() => setCreateOpen(true)}>生成报告</Button>}</div>
     <ResourceFailure title="报告数据" {...reports} retained={!!reports.data} />
     {reports.data && <ResourceFailure title="任务选项" {...history} retained={!!history.data} />}
     <div className={`reports-data-shell${loading ? ' is-loading' : ''}`} hidden={!reports.data && !!reports.error}>
