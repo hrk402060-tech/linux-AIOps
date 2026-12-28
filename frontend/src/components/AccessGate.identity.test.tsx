@@ -11,7 +11,6 @@ const user: AuthUser = {
   enabled: true, must_change_password: false, created_at: '', last_login_at: null,
 };
 vi.mock('../api/identitySources', () => ({ getIdentityOptions: vi.fn(), loginLdap: vi.fn() }));
-vi.mock('./LoginPlatformScene', () => ({ LoginPlatformScene: () => <span /> }));
 vi.mock('./IdentityMfaGate', () => ({
   IdentityMfaGate: ({ onAuthenticated, onCancel }: {
     onAuthenticated: (next: AuthUser) => void; onCancel: () => void;

@@ -10,12 +10,6 @@ vi.mock('../api/identitySources', () => ({
   getIdentityOptions: vi.fn(async () => ({ local_login_enabled: true, ldap_enabled: false, oidc_enabled: false })),
 }));
 
-vi.mock('./LoginPlatformScene', () => ({
-  LoginPlatformScene: ({ state }: { state: string }) => (
-    <div role="img" aria-label="平台架构示意" data-state={state} />
-  ),
-}));
-
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -28,10 +22,6 @@ function renderLogin(onAuthenticated = vi.fn()) {
 function enterCredentials(username = 'security-admin', password = 'Correct-Horse-Battery-2026') {
   fireEvent.change(screen.getByLabelText('用户名'), { target: { value: username } });
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: password } });
-}
-
-function platformScene() {
-  return screen.getByRole('img', { name: '平台架构示意' });
 }
 
 function delayWelcome() {
@@ -61,12 +51,15 @@ function acceptedLogin(mustChangePassword = false) {
   };
 }
 
-it('shows the approved light platform login without a decorative form card or fake live status', () => {
+it('shows the platform copy and login form without a scene or placeholder', () => {
   const { container } = renderLogin();
   expect(container.querySelector('.platform-login')).toBeInTheDocument();
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Linux 智能综合运维平台');
   expect(screen.getByRole('heading', { name: '登录工作台' })).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: '平台架构' })).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: '平台架构' })).not.toBeInTheDocument();
+  expect(container.querySelector('.pl-main')?.children).toHaveLength(2);
+  expect(container.querySelector('.pl-main canvas')).toBeNull();
+  expect(within(screen.getByRole('list', { name: '平台能力' })).getAllByRole('listitem')).toHaveLength(3);
   expect(container.querySelector('.access-terminal')).toBeNull();
   expect(container.querySelector('.login-companion')).toBeNull();
   expect(container.querySelector('.ant-card')).toBeNull();
@@ -90,7 +83,7 @@ it('keeps cookie authentication, trims only username, blocks duplicates and pres
   enterCredentials('  security-admin  ', ' Password-With-Spaces-2026 ');
   fireEvent.submit(container.querySelector('form')!);
   fireEvent.submit(container.querySelector('form')!);
-  await waitFor(() => expect(platformScene()).toHaveAttribute('data-state', 'success'));
+  await screen.findByText('验证成功，正在进入工作台');
   expect(fetch).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({
     method: 'POST', credentials: 'include',
@@ -99,9 +92,8 @@ it('keeps cookie authentication, trims only username, blocks duplicates and pres
   expect(screen.getByLabelText('用户名')).toBeDisabled();
   expect(screen.getByLabelText('密码')).toBeDisabled();
   expect(screen.getByRole('button', { name: '登录' })).toBeDisabled();
-  expect(screen.getByRole('status')).toHaveTextContent('验证成功，正在进入工作台');
   fireEvent.focus(screen.getByLabelText('密码'));
-  expect(platformScene()).toHaveAttribute('data-state', 'success');
+  expect(screen.getByRole('status')).toHaveTextContent('验证成功，正在进入工作台');
   expect(onAuthenticated).not.toHaveBeenCalled();
   finishWelcome();
   expect(onAuthenticated).toHaveBeenCalledWith(expect.objectContaining({ must_change_password: true }));
@@ -126,7 +118,7 @@ it.each(['123456', 'recovery-code-ABC123'])('requests MFA only when required and
   expect(fetch).toHaveBeenLastCalledWith('/api/v1/auth/login', expect.objectContaining({
     body: JSON.stringify({ username: 'security-admin', password: 'Correct-Horse-Battery-2026', otp_code: code }),
   }));
-  await waitFor(() => expect(platformScene()).toHaveAttribute('data-state', 'success'));
+  await screen.findByText('验证成功，正在进入工作台');
   finishWelcome();
   expect(onAuthenticated).toHaveBeenCalledOnce();
 });
@@ -201,25 +193,23 @@ it('keeps credentials disabled while loading and shows a readable error after fa
   const { onAuthenticated } = renderLogin();
   enterCredentials('operator', 'bad-password');
   fireEvent.click(screen.getByRole('button', { name: '登录' }));
-  await waitFor(() => expect(platformScene()).toHaveAttribute('data-state', 'loading'));
+  await screen.findByText('正在验证账号，请稍候');
   expect(screen.getByLabelText('用户名')).toBeDisabled();
   expect(screen.getByLabelText('密码')).toBeDisabled();
   expect(fetch).toHaveBeenCalledOnce();
   await act(async () => { finishLogin?.(); });
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('登录失败'));
-  expect(platformScene()).toHaveAttribute('data-state', 'failure');
+  expect(screen.queryByText('正在验证账号，请稍候')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '登录' })).toBeEnabled();
   expect(screen.queryByText('bad-password')).not.toBeInTheDocument();
   expect(onAuthenticated).not.toHaveBeenCalled();
 });
 
-it('passes input focus states to the platform scene', async () => {
+it('tabs from login help straight to the form without decorative controls', async () => {
   renderLogin();
-  expect(platformScene()).toHaveAttribute('data-state', 'idle');
-  await userEvent.click(screen.getByLabelText('用户名'));
-  expect(platformScene()).toHaveAttribute('data-state', 'input');
-  await userEvent.click(screen.getByLabelText('密码'));
-  expect(platformScene()).toHaveAttribute('data-state', 'closed');
+  screen.getByRole('button', { name: '登录帮助' }).focus();
+  await userEvent.tab();
+  expect(screen.getByLabelText('用户名')).toHaveFocus();
 });
 
 it('toggles password visibility using Chinese accessible commands without submitting', async () => {
@@ -269,7 +259,7 @@ it('clears the success timer on unmount before handing control to the app', asyn
   const { onAuthenticated, unmount } = renderLogin();
   enterCredentials();
   fireEvent.click(screen.getByRole('button', { name: '登录' }));
-  await waitFor(() => expect(platformScene()).toHaveAttribute('data-state', 'success'));
+  await screen.findByText('验证成功，正在进入工作台');
   unmount();
   expect(clearTimer).toHaveBeenCalledWith(123456);
   expect(onAuthenticated).not.toHaveBeenCalled();

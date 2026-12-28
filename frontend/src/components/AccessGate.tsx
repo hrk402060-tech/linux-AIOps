@@ -7,8 +7,6 @@ import {
   confirmMfaEnrollment, login, startMfaEnrollment,
   type AuthUser, type MfaEnrollmentSetup,
 } from '../api/auth';
-import type { PetState } from './LoginCompanion';
-import { LoginPlatformScene } from './LoginPlatformScene';
 import { BrandMark } from './BrandMark';
 import { getIdentityOptions, loginLdap, type IdentityOptions } from '../api/identitySources';
 import { IdentityMfaGate } from './IdentityMfaGate';
@@ -24,7 +22,7 @@ function publicSupportUrl(value?: string): string | undefined {
 
 export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUser) => void }) {
   const [loading, setLoading] = useState(false);
-  const [petState, setPetState] = useState<PetState>('idle');
+  const [authenticated, setAuthenticated] = useState(false);
   const [mfaRequired, setMfaRequired] = useState(false);
   const [enrollmentSetup, setEnrollmentSetup] = useState<MfaEnrollmentSetup | null>(null);
   const [enrollmentRecoveryCodes, setEnrollmentRecoveryCodes] = useState<string[] | null>(null);
@@ -65,35 +63,27 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
     if (loadingRef.current || successTimer.current !== undefined || enrollmentSetup || enrollmentRecoveryCodes) return;
     loadingRef.current = true;
     setLoading(true);
-    setPetState('loading');
     setErrorMessage('');
     try {
       const user = await (loginMethod === 'ldap' ? loginLdap : login)(username.trim(), password, otp_code);
-      setPetState('success');
-      successTimer.current = window.setTimeout(() => {
-        setPetState('welcome');
-        onAuthenticated(user);
-      }, 1300);
+      setAuthenticated(true);
+      successTimer.current = window.setTimeout(() => onAuthenticated(user), 1300);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'mfa_required') {
         setMfaRequired(true);
-        setPetState('idle');
       } else {
         if (error instanceof ApiError && error.code === 'mfa_setup_required') {
           setMfaRequired(false);
-          if (loginMethod === 'ldap') { setIdentityMfa(true); setPetState('idle'); return; }
+          if (loginMethod === 'ldap') { setIdentityMfa(true); return; }
           try {
             const setup = await startMfaEnrollment(username.trim(), password);
             setEnrollmentSetup(setup);
             setEnrollmentError('');
             setErrorMessage('');
-            setPetState('idle');
           } catch (enrollmentError) {
-            setPetState('failure');
             setErrorMessage(enrollmentError instanceof Error ? enrollmentError.message : 'MFA 绑定启动失败');
           }
         } else {
-          setPetState('failure');
           setErrorMessage(error instanceof Error ? error.message : '登录失败');
         }
       }
@@ -106,7 +96,7 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
   };
 
   return (
-    <main className="platform-login" data-state={petState}>
+    <main className="platform-login">
       <div className="pl-screen">
         <header className="pl-header">
           <div className="pl-brand">
@@ -128,9 +118,6 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
               <li>AI 辅助分析，关键操作始终由人确认</li>
             </ul>
           </section>
-          <section className="pl-architecture" aria-label="平台架构">
-            <LoginPlatformScene state={petState} />
-          </section>
           <section className="pl-auth" aria-labelledby="platform-login-heading">
             <div className="pl-auth-heading">
               <h2 id="platform-login-heading">登录工作台</h2>
@@ -145,9 +132,7 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
               <Form.Item name="username" label="用户名"
                 rules={[{ required: true, whitespace: true, message: '请输入用户名' }]}>
                 <Input size="large" prefix={<UserRound size={18} aria-hidden="true" />}
-                  autoComplete="username" maxLength={64} placeholder="请输入用户名" disabled={loading}
-                  onFocus={() => { if (!loadingRef.current) setPetState('input'); }}
-                  onBlur={() => { if (!loadingRef.current) setPetState('idle'); }} />
+                  autoComplete="username" maxLength={64} placeholder="请输入用户名" disabled={loading} />
               </Form.Item>
               <div className="pl-password-field">
                 <button className="pl-forgot" type="button" onClick={() => setHelp('password')}>忘记密码？</button>
@@ -159,9 +144,7 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
                       disabled={loading} onClick={() => setPasswordVisible((value) => !value)}>
                       {passwordVisible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                     </button>}
-                    autoComplete="current-password" maxLength={128} placeholder="请输入密码" disabled={loading}
-                    onFocus={() => { if (!loadingRef.current) setPetState('closed'); }}
-                    onBlur={() => { if (!loadingRef.current) setPetState('idle'); }} />
+                    autoComplete="current-password" maxLength={128} placeholder="请输入密码" disabled={loading} />
                 </Form.Item>
               </div>
               {mfaRequired ? <Form.Item name="otp_code" label="MFA 验证码"
@@ -171,7 +154,7 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
               </Form.Item> : null}
               <div className="pl-feedback">
                 {errorMessage ? <p className="pl-error" role="alert">{errorMessage}</p>
-                  : <p role="status" aria-live="polite">{petState === 'success'
+                  : <p role="status" aria-live="polite">{authenticated
                     ? '验证成功，正在进入工作台' : loading ? '正在验证账号，请稍候' : ''}</p>}
               </div>
               <Button className="pl-submit" block size="large" type="primary" htmlType="submit"
