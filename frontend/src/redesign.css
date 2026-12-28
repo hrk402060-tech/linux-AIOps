@@ -669,14 +669,11 @@ body .platform-login .pl-help-text { padding: 8px 0; color: #5d6978; font-size: 
 body .platform-login .pl-auth .ant-segmented { background: #f2f5fa; border-radius: 10px; }
 body .platform-login .ant-modal .ant-btn-primary { background: var(--ops-primary); border-color: var(--ops-primary); }
 
-/* Nudge only the copy left as desktop space opens up. */
-@media (min-width: 1101px) {
-  body .platform-login .pl-main {
-    grid-template-areas: ". identity auth";
-    grid-template-columns: minmax(0, 1fr) minmax(0, 480px) minmax(460px, 1fr);
-  }
-  body .platform-login .pl-identity { transform: translateX(clamp(-80px, 80px - 7.5vw, 0px)); }
-  body .platform-login .pl-auth { justify-self: end; }
+@media (min-width: 901px) {
+  body .platform-login .pl-identity { justify-self: start; text-align: left; }
+  body .platform-login .pl-eyebrow { justify-content: flex-start; }
+  body .platform-login .pl-eyebrow::after { display: none; }
+  body .platform-login .pl-highlights { margin-inline: 0; }
 }
 @media (min-width: 1280px) {
   body .platform-login .pl-screen { --login-gutter: max(4vw, 10vw - 80px, 50vw - 1060px); }
@@ -695,7 +692,7 @@ body .platform-login .ant-modal .ant-btn-primary { background: var(--ops-primary
 }
 @media (max-width: 1100px) {
   .app-layout .dashboard-preview-page .dash-deck-focus, .app-layout .dashboard-preview-page .dash-deck-ops, .app-layout .dashboard-preview-page .dash-deck-service { grid-template-columns: minmax(0, 1fr); }
-  body .platform-login .pl-main { grid-template-columns: minmax(0, 1.05fr) minmax(380px, 420px); column-gap: 36px; padding-inline: 36px; }
+  body .platform-login .pl-main { grid-template-columns: minmax(0, 1.05fr) minmax(380px, 420px); column-gap: 36px; padding-inline: 4vw 36px; }
   body .platform-login .pl-identity h1 { font-size: 40px; }
   body .platform-login .pl-auth { padding: 32px 28px 26px; }
 }
