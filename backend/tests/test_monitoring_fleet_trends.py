@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -173,21 +174,25 @@ def test_trends_get_never_writes_or_creates_monitoring_policy(
     make_snapshot(database_session, asset, datetime.now(timezone.utc), cpu_percent=25)
     database_session.commit()
     writes: list[str] = []
+    # The notification worker shares this engine, but not TestClient's request context.
+    measuring = ContextVar("measuring_trends", default=False)
 
     def capture(
         _connection: object, _cursor: object, statement: str, _parameters: object,
         _context: object, _executemany: bool,
     ) -> None:
-        if statement.lstrip().split(" ", 1)[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
+        if measuring.get() and statement.lstrip().split(" ", 1)[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
             writes.append(statement)
 
     engine = database_session.get_bind()
     event.listen(engine, "before_cursor_execute", capture)
+    token = measuring.set(True)
     try:
         response = client.get(
             "/api/v1/monitoring/fleet/trends", params={"asset_ids": asset.id},
         )
     finally:
+        measuring.reset(token)
         event.remove(engine, "before_cursor_execute", capture)
     assert response.status_code == 200, response.text
     assert not writes

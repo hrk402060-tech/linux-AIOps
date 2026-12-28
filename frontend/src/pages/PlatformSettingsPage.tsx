@@ -65,7 +65,7 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
   return (
     <section className="platform-settings-page">
       <div className="page-heading">
-        <h1>系统设置</h1>
+        <div><h1>系统设置</h1><p className="page-subtitle">配置平台外观、连接、通知、认证与安全策略。</p></div>
         <div className="settings-header-actions">
           <Button icon={<ArrowLeft size={16} />} onClick={onBack}>返回工作台</Button>
           <Button aria-label="刷新系统设置" icon={<RefreshCw size={16} />} loading={settings.loading || settings.refreshing} onClick={() => void settings.refresh()} />

@@ -21,7 +21,7 @@ export function SecurityChecksPage({ activeKey, onNavigate, currentUser }: {
 }) {
   const available = securityCheckTabs.filter(({ key }) => !currentUser || canAccessPage(currentUser, key));
   return <section className="scan-tasks-page security-checks-page">
-    <div className="page-heading"><h1>安全检查</h1></div>
+    <div className="page-heading"><div><h1>安全检查</h1><p className="page-subtitle">定时扫描、基线合规、暴露面检测与弱口令评估的统一入口。</p></div></div>
     <Tabs className="events-tabs" activeKey={activeKey} destroyOnHidden
       onChange={(key) => { if (isSecurityCheckPage(key)) onNavigate(key); }}
       items={available.map(({ key, label }) => {

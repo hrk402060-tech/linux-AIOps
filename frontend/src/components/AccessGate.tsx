@@ -9,6 +9,7 @@ import {
 } from '../api/auth';
 import type { PetState } from './LoginCompanion';
 import { LoginPlatformScene } from './LoginPlatformScene';
+import { BrandMark } from './BrandMark';
 import { getIdentityOptions, loginLdap, type IdentityOptions } from '../api/identitySources';
 import { IdentityMfaGate } from './IdentityMfaGate';
 import './AccessGate.css';
@@ -109,8 +110,8 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
       <div className="pl-screen">
         <header className="pl-header">
           <div className="pl-brand">
-            <span className="pl-mark" aria-hidden="true"><span /><span /><span /><span /></span>
-            <span>LINUX OPS</span>
+            <BrandMark size={21} />
+            <span className="pl-brand-copy"><strong>Linux 智能综合运维平台</strong><small>Operations Platform</small></span>
           </div>
           <button className="pl-header-help" type="button" aria-label="登录帮助" onClick={() => setHelp('account')}>
             <CircleHelp size={17} aria-hidden="true" /><span>登录帮助</span>
@@ -121,6 +122,11 @@ export function AccessGate({ onAuthenticated }: { onAuthenticated: (user: AuthUs
             <p className="pl-eyebrow">OPERATIONS PLATFORM</p>
             <h1 id="platform-login-title"><span>Linux 智能</span><span>综合运维平台</span></h1>
             <p className="pl-intro">连接资产、监控、自动化与安全治理。</p>
+            <ul className="pl-highlights" aria-label="平台能力">
+              <li>统一纳管服务器资产与运维凭据</li>
+              <li>只读巡检、告警研判、漏洞治理闭环</li>
+              <li>AI 辅助分析，关键操作始终由人确认</li>
+            </ul>
           </section>
           <section className="pl-architecture" aria-label="平台架构">
             <LoginPlatformScene state={petState} />

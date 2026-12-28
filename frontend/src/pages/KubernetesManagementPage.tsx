@@ -26,6 +26,7 @@ export function KubernetesManagementPage({ currentUser }: { currentUser: Pick<Au
   useEffect(() => { if (!entered && defaultTab) setEntered(defaultTab); }, [entered, defaultTab]);
   const tab = admin ? manualTab ?? entered ?? defaultTab : 'connections';
   return <div className="kubernetes-management">
+    <div className="page-heading"><div><h1>Kubernetes 管理</h1><p className="page-subtitle">接入集群、查看只读资源快照，并对变更进行预检与审批。</p></div></div>
     <Tabs activeKey={tab ?? ''} onChange={setManualTab} items={[
       { key: 'connections', label: '集群接入' }, { key: 'overview', label: '集群总览' },
       ...(admin ? [{ key: 'changes', label: '变更预检' }] : []),

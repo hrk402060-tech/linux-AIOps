@@ -75,7 +75,7 @@ function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
 
   return <section className={embedded ? 'user-security-settings' : 'system-page'} aria-label="个人 MFA">{holder}{modalHolder}
     {!embedded ? <div className="page-heading">
-      <div><h1>个人安全</h1></div>
+      <div><h1>个人安全</h1><p className="page-subtitle">管理个人 MFA 与账号安全状态，保护你的登录身份。</p></div>
       {refreshButton}
     </div> : null}
     <ResourceFailure title="个人安全设置" {...resource} retained={!!status} />

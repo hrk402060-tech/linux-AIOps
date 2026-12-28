@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, message, Modal, Select, Skeleton, Table, Tag, Tooltip } from 'antd';
+import { Button, Dropdown, Empty, Input, message, Modal, Select, Skeleton, Table, Tag, Tooltip } from 'antd';
+import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { Activity, Archive, FileWarning, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search, Server, SquareTerminal, Trash2 } from 'lucide-react';
+import { Activity, Archive, Ellipsis, FileWarning, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search, Server, SquareTerminal, Trash2 } from 'lucide-react';
 
 import { cleanupAsset, checkAsset, createAsset, getAssetCleanupPreview, updateAsset, updateAssetLifecycle } from '../api/assets';
 import { ApiError } from '../api/client';
@@ -137,7 +138,34 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
     finally { cleanupPending.current = false; setSubmitting(false); }
   };
 
-  const renderActions = (item: Asset) => <div className="row-actions"><Tooltip title="打开终端"><Button type="text" disabled={!item.credential_id || item.lifecycle_status !== 'enabled'} icon={<SquareTerminal size={17} />} aria-label={`打开 ${item.name} 终端`} onClick={() => onOpenTerminal?.(item.id)} /></Tooltip><Tooltip title="查看漏洞"><Button type="text" icon={<FileWarning size={17} />} aria-label={`查看 ${item.name} 漏洞`} onClick={() => onViewFindings?.(item.id)} /></Tooltip><Tooltip title="SSH 登录检查"><Button type="text" disabled={item.lifecycle_status !== 'enabled'} icon={<Activity size={17} />} aria-label={`检查 ${item.name}`} loading={checkingId === item.id} onClick={() => void check(item)} /></Tooltip><Tooltip title="编辑"><Button type="text" icon={<Pencil size={17} />} aria-label={`编辑 ${item.name}`} onClick={() => { setEditing(item); setDrawerOpen(true); }} /></Tooltip>{item.lifecycle_status === 'archived' ? <Tooltip title="恢复"><Button type="text" icon={<RotateCcw size={17} />} aria-label={`恢复 ${item.name}`} onClick={() => void changeLifecycle(item, 'enabled')} /></Tooltip> : <><Tooltip title={item.lifecycle_status === 'enabled' ? '停用' : '启用'}><Button type="text" icon={item.lifecycle_status === 'enabled' ? <PowerOff size={17} /> : <Power size={17} />} aria-label={`${item.lifecycle_status === 'enabled' ? '停用' : '启用'} ${item.name}`} onClick={() => void changeLifecycle(item, item.lifecycle_status === 'enabled' ? 'disabled' : 'enabled')} /></Tooltip><Tooltip title="归档，历史证据保留"><Button type="text" icon={<Archive size={17} />} aria-label={`归档 ${item.name}`} onClick={() => void changeLifecycle(item, 'archived')} /></Tooltip></>}{item.environment === 'test' ? <Tooltip title="清理测试数据"><Button type="text" danger icon={<Trash2 size={17} />} aria-label={`清理 ${item.name} 测试数据`} onClick={() => void openCleanup(item)} /></Tooltip> : null}</div>;
+  const renderActions = (item: Asset) => {
+    const archived = item.lifecycle_status === 'archived';
+    const enabled = item.lifecycle_status === 'enabled';
+    const moreItems: MenuProps['items'] = [
+      { key: 'findings', icon: <FileWarning size={16} />, label: `查看 ${item.name} 漏洞`, onClick: () => onViewFindings?.(item.id) },
+      { key: 'check', icon: <Activity size={16} />, label: `检查 ${item.name}`, disabled: !enabled || checkingId === item.id, onClick: () => void check(item) },
+      { type: 'divider' },
+      archived
+        ? { key: 'restore', icon: <RotateCcw size={16} />, label: `恢复 ${item.name}`, onClick: () => void changeLifecycle(item, 'enabled') }
+        : { key: 'lifecycle', icon: enabled ? <PowerOff size={16} /> : <Power size={16} />, label: `${enabled ? '停用' : '启用'} ${item.name}`, danger: enabled, onClick: () => void changeLifecycle(item, enabled ? 'disabled' : 'enabled') },
+      ...(archived ? [] : [{ key: 'archive', icon: <Archive size={16} />, label: `归档 ${item.name}`, onClick: () => void changeLifecycle(item, 'archived') }]),
+      ...(item.environment === 'test' ? [
+        { type: 'divider' as const },
+        { key: 'cleanup', icon: <Trash2 size={16} />, label: `清理 ${item.name} 测试数据`, danger: true, onClick: () => void openCleanup(item) },
+      ] : []),
+    ];
+    return <div className="row-actions asset-actions">
+      <Tooltip title={!item.credential_id || !enabled ? '需启用资产并绑定 SSH 凭据' : '打开终端'}>
+        <Button type="text" disabled={!item.credential_id || !enabled} icon={<SquareTerminal size={17} />} aria-label={`打开 ${item.name} 终端`} onClick={() => onOpenTerminal?.(item.id)} />
+      </Tooltip>
+      <Tooltip title="编辑">
+        <Button type="text" icon={<Pencil size={17} />} aria-label={`编辑 ${item.name}`} onClick={() => { setEditing(item); setDrawerOpen(true); }} />
+      </Tooltip>
+      <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreItems }}>
+        <Button type="text" className="row-more" icon={<Ellipsis size={17} />} aria-label={`更多操作 ${item.name}`}>更多</Button>
+      </Dropdown>
+    </div>;
+  };
 
   const columns: ColumnsType<Asset> = [
     { title: '资产', key: 'asset', render: (_, item) => <div className="asset-identity"><span><Server size={17} /></span><div><strong>{item.name}</strong><small>{item.host}:{item.ssh_port}</small><small className="asset-mobile-meta">{osLabels[item.os_family]} · {environmentLabels[item.environment]} · {item.group_name}{item.credential ? ` · SSH ${item.credential.username}` : ' · SSH 未配置'}</small></div></div> },
@@ -145,7 +173,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
     { title: '环境 / 分组', key: 'group', width: 170, responsive: ['md'], render: (_, item) => <div className="stacked-cell"><strong>{environmentLabels[item.environment]}</strong><small>{item.group_name}</small></div> },
     { title: 'SSH 登录', key: 'credential', width: 180, responsive: ['lg'], render: (_, item) => item.credential ? <div className="stacked-cell"><strong>{item.credential.username}</strong><small>已加密保存</small></div> : <span className="muted">未配置</span> },
     { title: '状态', key: 'status', width: 155, render: (_, item) => <div className="stacked-cell"><Tooltip title={item.check_message ?? '尚未检查'}><Tag color={statusColors[item.status]}>{statusLabels[item.status]}{item.latency_ms ? ` · ${item.latency_ms}ms` : ''}</Tag></Tooltip><small>{lifecycleLabels[item.lifecycle_status]}</small></div> },
-    { title: '操作', key: 'actions', width: 310, align: 'right', render: (_, item) => renderActions(item) },
+    { title: '操作', key: 'actions', width: 190, align: 'right', render: (_, item) => renderActions(item) },
   ];
 
   const openCreate = () => { setEditing(null); setDrawerOpen(true); };

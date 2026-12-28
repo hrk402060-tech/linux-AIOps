@@ -54,16 +54,9 @@ function Harness({ initialPage = 'dashboard', user = currentUser }: {
 }
 function menu() { return within(screen.getByRole('menu', { name: '主导航' })); }
 async function switchTo(label: string) {
-  fireEvent.click(screen.getByRole('button', { name: '切换工作台' }));
-  let popup: HTMLElement | undefined;
-  await waitFor(() => {
-    popup = Array.from(document.querySelectorAll<HTMLElement>('.workspace-switcher-dropdown'))
-      .find((node) => !node.classList.contains('ant-dropdown-hidden'));
-    expect(popup).toBeDefined();
-  });
-  const item = within(popup as HTMLElement).getByRole('menuitem', { name: new RegExp(`^${label}$`) });
-  fireEvent.click(item);
-  await waitFor(() => expect((popup as HTMLElement).classList.contains('ant-dropdown-hidden')).toBe(true));
+  const tabs = within(screen.getByRole('navigation', { name: '工作台切换' }));
+  fireEvent.click(tabs.getByRole('button', { name: label }));
+  await waitFor(() => expect(tabs.getByRole('button', { name: label })).toHaveAttribute('aria-current', 'page'));
 }
 
 beforeEach(() => { localStorage.clear(); });
@@ -103,23 +96,17 @@ describe('AppShell 工作台导航', () => {
     expect(screen.queryByText('AI 运维')).not.toBeInTheDocument();
   }, 30_000);
 
-  it('nav_popup: sidebar trigger opens the three operational workspaces and marks the current one', async () => {
+  it('workspace_tabs: topbar exposes the three operational workspaces and marks the current one', async () => {
     const { container } = render(<Harness />);
-    expect(container.querySelector('.topbar .workspace-switcher')).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /^监控告警$/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '切换工作台' }));
-    const popup = await waitFor(() => {
-      const node = document.querySelector<HTMLElement>('.workspace-switcher-dropdown:not(.ant-dropdown-hidden)');
-      expect(node).not.toBeNull();
-      return node as HTMLElement;
-    });
-    expect(popup).not.toBeNull();
-    expect(within(popup as HTMLElement).getAllByRole('menuitem').map((entry) => entry.textContent))
+    const tabs = within(container.querySelector<HTMLElement>('.topbar .workspace-tabs') as HTMLElement);
+    expect(tabs.getAllByRole('button').map((entry) => entry.textContent))
       .toEqual(switchableWorkspaces);
-    const item = within(popup as HTMLElement).getByRole('menuitem', { name: /^工作台$/ });
-    expect(item).toHaveClass('ant-dropdown-menu-item-selected');
-    fireEvent.click(item);
-    await waitFor(() => expect(item).not.toBeVisible());
+    expect(tabs.getByRole('button', { name: '工作台' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(tabs.getByRole('button', { name: '监控告警' }));
+    await waitFor(() => expect(tabs.getByRole('button', { name: '监控告警' })).toHaveAttribute('aria-current', 'page'));
+    expect(container.querySelector('.workspace-nav-heading strong')).toHaveTextContent('监控告警');
+    await switchTo('工作台');
     expect(screen.getByRole('status')).toHaveTextContent('dashboard');
   });
 
@@ -290,10 +277,11 @@ describe('AppShell 工作台导航', () => {
       .toMatchObject({ activePage: 'user-security', system: 'user-security' });
   });
 
-  it('nav_interaction: collapsed sidebar keeps the workspace switcher available', async () => {
+  it('nav_interaction: collapsed sidebar keeps workspace tabs available in the topbar', async () => {
     const { container } = render(<Harness initialPage="terminal" />);
     await userEvent.click(screen.getByRole('button', { name: '收起侧栏' }));
     expect(screen.getByRole('button', { name: '展开侧栏' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: '工作台切换' })).toBeInTheDocument();
     await switchTo('安全中心');
     expect(screen.getByRole('status')).toHaveTextContent('scans');
     expect(container.querySelector('.ant-menu-item-selected')).toHaveTextContent('漏洞扫描');

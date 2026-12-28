@@ -10,7 +10,7 @@ export const dashboardFixture: DashboardSnapshot = {
     stale_source_count: 0, failed_source_count: 0, never_synced_source_count: 0,
   },
   recent_scans: [], affected_assets: [], resource_alerts: { cpu: 0, memory: 0, disk: 0 },
-  monitoring_assets: [], resource_trends: [], active_alerts: [], attention_items: [],
+  monitoring_assets: [], resource_trends: [], active_alerts: [], attention_items: [], attention_total: 0,
   catalog: { businesses: 0, applications: 0, services: 0, apis: 0, linked_assets: 0, unlinked_assets: 0 },
   service_health: { summary: { total: 0, healthy: 0, degraded: 0, unavailable: 0, unobserved: 0 }, services: [] },
   operations: {

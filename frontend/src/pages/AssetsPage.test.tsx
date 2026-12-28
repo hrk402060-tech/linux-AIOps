@@ -36,13 +36,17 @@ const cleanupPreview = { asset_id: asset.id, allowed: true, reason: null,
   confirmation_phrase: 'DELETE asset-1', scan_tasks: 0, shared_scan_tasks: 0,
   vulnerability_findings: 0, vulnerability_cases: 0, reports: 0,
   monitoring_records: 0, terminal_sessions: 0, agent_recommendations: 0 };
+async function moreAction(assetName: string, action: string) {
+  fireEvent.click(await screen.findByRole('button', { name: `更多操作 ${assetName}` }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: action }));
+}
 async function showCleanup(overrides: Partial<typeof cleanupPreview> = {}) {
   const fetchMock = vi.fn().mockResolvedValueOnce(response([{ ...asset, environment: 'test' }]))
     .mockResolvedValueOnce(response({ ...cleanupPreview, ...overrides }));
   vi.stubGlobal('fetch', fetchMock);
   render(<ConfigProvider theme={{ token: { motion: false } }}><AssetsPage /></ConfigProvider>);
   await screen.findByText(asset.name);
-  fireEvent.click(screen.getByRole('button', { name: `清理 ${asset.name} 测试数据` }));
+  await moreAction(asset.name, `清理 ${asset.name} 测试数据`);
   const dialog = within(await screen.findByRole('dialog')); 
   await dialog.findByText('清理测试资产', { selector: 'strong' });
   return { dialog, fetchMock };
@@ -146,7 +150,7 @@ describe('AssetsPage', () => {
     render(<ConfigProvider><AssetsPage /></ConfigProvider>);
     await screen.findByText('openEuler 核心数据库');
 
-    await userEvent.click(screen.getByRole('button', { name: '检查 openEuler 核心数据库' }));
+    await moreAction('openEuler 核心数据库', '检查 openEuler 核心数据库');
 
     await waitFor(() => expect(screen.getByText('在线')).toBeInTheDocument());
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/assets/asset-1/check');
@@ -164,7 +168,7 @@ describe('AssetsPage', () => {
     render(<ConfigProvider><AssetsPage onViewFindings={onViewFindings} /></ConfigProvider>);
     await screen.findByText('openEuler 核心数据库');
 
-    await userEvent.click(screen.getByRole('button', { name: '查看 openEuler 核心数据库 漏洞' }));
+    await moreAction('openEuler 核心数据库', '查看 openEuler 核心数据库 漏洞');
 
     expect(onViewFindings).toHaveBeenCalledWith('asset-1');
   });
@@ -189,7 +193,7 @@ describe('AssetsPage', () => {
     render(<ConfigProvider><AssetsPage /></ConfigProvider>);
     await screen.findByText('openEuler 核心数据库');
 
-    await userEvent.click(screen.getByRole('button', { name: '归档 openEuler 核心数据库' }));
+    await moreAction('openEuler 核心数据库', '归档 openEuler 核心数据库');
 
     await waitFor(() => expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/assets/asset-1/lifecycle'));
   });
@@ -209,7 +213,7 @@ describe('AssetsPage', () => {
     render(<ConfigProvider><AssetsPage /></ConfigProvider>);
     await screen.findByText('openEuler 核心数据库');
 
-    await userEvent.click(screen.getByRole('button', { name: '清理 openEuler 核心数据库 测试数据' }));
+    await moreAction('openEuler 核心数据库', '清理 openEuler 核心数据库 测试数据');
     const dialog = await screen.findByRole('dialog');
     const confirmButton = within(dialog).getByRole('button', { name: '确认清理' });
     expect(within(dialog).getByText('清理测试资产', { selector: 'strong' })).toBeInTheDocument();
@@ -263,7 +267,7 @@ describe('AssetsPage', () => {
     fireEvent.click(dialog.getByRole('button', { name: /返\s*回/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     fetchMock.mockResolvedValueOnce(response(cleanupPreview));
-    fireEvent.click(screen.getByRole('button', { name: `清理 ${asset.name} 测试数据` }));
+    await moreAction(asset.name, `清理 ${asset.name} 测试数据`);
     const reopened = within(await screen.findByRole('dialog')); 
     expect(await reopened.findByLabelText('二次确认')).toHaveValue('');
     expect(reopened.getByLabelText('清理原因')).toHaveValue('');
@@ -293,10 +297,10 @@ describe('AssetsPage', () => {
       .mockResolvedValueOnce(response({ ...cleanupPreview, asset_id: other.id, confirmation_phrase: 'DELETE asset-2' }));
     vi.stubGlobal('fetch', fetchMock);
     render(<ConfigProvider theme={{ token: { motion: false } }}><AssetsPage /></ConfigProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: `清理 ${asset.name} 测试数据` }));
+    await moreAction(asset.name, `清理 ${asset.name} 测试数据`);
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /返\s*回/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: `清理 ${other.name} 测试数据` }));
+    await moreAction(other.name, `清理 ${other.name} 测试数据`);
     const dialog = within(await screen.findByRole('dialog'));
     await dialog.findByLabelText('清理原因');
     await act(async () => { finish(response(cleanupPreview)); });

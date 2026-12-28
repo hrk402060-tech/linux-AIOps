@@ -10,7 +10,7 @@ import {
 } from '../../api/alertNotifications';
 import './AlertNotifications.css';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 20;
 const statuses: Record<NotificationStatus, { label: string; color: string }> = {
   pending: { label: '待发送', color: 'blue' }, blocked: { label: '发送受阻', color: 'gold' },
   sending: { label: '发送中', color: 'processing' }, retry: { label: '等待重试', color: 'gold' },

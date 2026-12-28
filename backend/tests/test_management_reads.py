@@ -28,7 +28,7 @@ def selects(database_session: Session) -> Generator[list[str], None, None]:
         conn: object, cursor: object, statement: str,
         parameters: object, context: object, executemany: bool,
     ) -> None:
-        if measuring.get() and statement.lstrip().lower().startswith("select "):
+        if measuring.get() and statement.lstrip().lower().startswith(("select ", "with ")):
             queries.append(statement.lower())
 
     engine = database_session.get_bind()
@@ -42,7 +42,7 @@ def selects(database_session: Session) -> Generator[list[str], None, None]:
 
 
 @pytest.mark.parametrize("path", [
-    "/api/v1/dashboard", "/api/v1/assets", "/api/v1/alerts",
+    "/api/v1/dashboard", "/api/v1/dashboard/attention", "/api/v1/assets", "/api/v1/alerts",
     "/api/v1/events?page=1&page_size=20", "/api/v1/monitoring/summary", "/api/v1/incidents",
 ])
 def test_private_get_only_transfers_changed_payload(client: TestClient, path: str) -> None:

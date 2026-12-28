@@ -107,8 +107,7 @@ async function openAudit() {
 }
 
 async function openReports() {
-  await page.getByLabel('切换工作台').click();
-  await page.getByRole('menuitem', { name: '安全中心' }).click();
+  await page.getByRole('navigation', { name: '工作台切换' }).getByRole('button', { name: '安全中心' }).click();
   await page.getByLabel(`下载 ${scan.name}`).waitFor();
 }
 

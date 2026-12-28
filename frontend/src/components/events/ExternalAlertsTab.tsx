@@ -150,15 +150,15 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     <ResourceFailure title="外部告警" retained={!!data} error={error} updatedAt={updatedAt} refresh={load} />
     <div className="table-frame"><Table<AlertRow> rowKey="id" dataSource={data?.items}
       pagination={data ? { current: page, pageSize: PAGE_SIZE, total: data.total, showSizeChanger: false, onChange: setPage } : false}
-      scroll={{ x: 1220 }} locale={{ emptyText: cold ? <Skeleton active /> : data ? <Empty description="暂无符合条件的告警" /> : null }} columns={[
-      { title: '告警', width: 250, render: (_, item) => <div className="asset-identity"><div><strong>{item.title}</strong><small>{item.connector_name ?? `连接器 ${item.connector_id}`} · 累计 {item.occurrence_count ?? 1} 次</small></div></div> },
-      { title: '资产', dataIndex: 'asset_name', width: 150, render: (value: string, item) => value || item.asset_id },
-      { title: '级别', dataIndex: 'severity', width: 90, render: (value: AlertSeverity) => <Tag color={severityColors[value]}>{severityLabels[value]}</Tag> },
-      { title: '状态', dataIndex: 'status', width: 100, render: (value: AlertStatus) => <Tag>{statusLabels[value]}</Tag> },
-      { title: '只读诊断', width: 130, render: (_, item) => item.latest_job ? <DiagnosticJobTag job={item.latest_job} /> : <AnalysisTag status={item.latest_analysis?.status} errorCode={item.latest_analysis?.error_code} /> },
-      { title: '置信度', width: 100, render: () => <Typography.Text type="secondary">未提供</Typography.Text> },
-      { title: '接收时间', dataIndex: 'received_at', width: 170, render: (value: string) => formatPlatformDateTime(value) },
-      { title: '操作', fixed: 'right', width: readOnly ? 70 : 210, render: (_, item) => <Space size={4}><Button aria-label={`查看 ${item.title}`} icon={<Eye size={16} />} onClick={() => void showDetail(item)} />{!readOnly ? <><Button aria-label={`研判 ${item.title}`} disabled={loading || !authoritative || isActiveDiagnosticJob(item.latest_job)} icon={<Brain size={16} />} onClick={() => setDiagnosticTarget({ kind: 'enqueue', alert: item })} /><Button aria-label={`推进 ${item.title}`} disabled={!nextStatus[item.status]} icon={<StepForward size={16} />} onClick={() => { setAdvanceTarget(item); setNote(''); }} /><Button aria-label={`转为故障 ${item.title}`} disabled={Boolean(item.incident_id)} icon={<TicketCheck size={16} />} onClick={() => { setIncidentTarget(item); setNote(''); }} /></> : null}</Space> },
+      scroll={{ x: 1080 }} locale={{ emptyText: cold ? <Skeleton active /> : data ? <Empty description="暂无符合条件的告警" /> : null }} columns={[
+      { title: '告警', width: 230, render: (_, item) => <div className="asset-identity"><div><strong>{item.title}</strong><small>{item.connector_name ?? `连接器 ${item.connector_id}`} · 累计 {item.occurrence_count ?? 1} 次</small></div></div> },
+      { title: '资产', dataIndex: 'asset_name', width: 120, render: (value: string, item) => value || item.asset_id },
+      { title: '级别', dataIndex: 'severity', width: 76, render: (value: AlertSeverity) => <Tag color={severityColors[value]}>{severityLabels[value]}</Tag> },
+      { title: '状态', dataIndex: 'status', width: 82, render: (value: AlertStatus) => <Tag>{statusLabels[value]}</Tag> },
+      { title: '只读诊断', width: 120, render: (_, item) => item.latest_job ? <DiagnosticJobTag job={item.latest_job} /> : <AnalysisTag status={item.latest_analysis?.status} errorCode={item.latest_analysis?.error_code} /> },
+      { title: '置信度', width: 78, render: () => <Typography.Text type="secondary">未提供</Typography.Text> },
+      { title: '接收时间', dataIndex: 'received_at', width: 150, render: (value: string) => formatPlatformDateTime(value) },
+      { title: '操作', fixed: 'right', width: readOnly ? 70 : 190, render: (_, item) => <Space size={4}><Button aria-label={`查看 ${item.title}`} icon={<Eye size={16} />} onClick={() => void showDetail(item)} />{!readOnly ? <><Button aria-label={`研判 ${item.title}`} disabled={loading || !authoritative || isActiveDiagnosticJob(item.latest_job)} icon={<Brain size={16} />} onClick={() => setDiagnosticTarget({ kind: 'enqueue', alert: item })} /><Button aria-label={`推进 ${item.title}`} disabled={!nextStatus[item.status]} icon={<StepForward size={16} />} onClick={() => { setAdvanceTarget(item); setNote(''); }} /><Button aria-label={`转为故障 ${item.title}`} disabled={Boolean(item.incident_id)} icon={<TicketCheck size={16} />} onClick={() => { setIncidentTarget(item); setNote(''); }} /></> : null}</Space> },
     ]} /></div>
     <AlertDetailDrawer detail={detail} currentUser={currentUser} onClose={closeDetail}
       onOpenConfiguration={onOpenConfiguration}

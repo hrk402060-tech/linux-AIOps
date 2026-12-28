@@ -18,7 +18,7 @@ from test_user_asset_scope_alerts import _sign_in
 pytest_plugins = ("test_management_reads", "test_feature_permissions")
 PATH = "/api/v1/dashboard"
 SECTIONS = {
-    "operations": {"operations", "attention_items", "active_alerts"},
+    "operations": {"operations", "attention_items", "attention_total", "active_alerts"},
     "services": {"assets", "service_health", "catalog", "vulnerabilities", "resource_trends"},
     "history": {"knowledge", "recent_scans"},
 }
@@ -116,13 +116,13 @@ def test_history_limit_applies_after_scope_and_archive_checks(
     ]
 
 
-@pytest.mark.parametrize("section", SECTIONS)
+@pytest.mark.parametrize("suffix", [*(f"?section={key}" for key in SECTIONS), "/attention"])
 def test_section_validators_respect_scope_and_revocation(
-    client: TestClient, section: str, managed_user: tuple[TestClient, str],
+    client: TestClient, suffix: str, managed_user: tuple[TestClient, str],
 ) -> None:
     account, user_id = managed_user
     save_permissions(client, user_id, ["dashboard:read"])
-    path = f"{PATH}?section={section}"
+    path = f"{PATH}{suffix}"
     admin = client.get(path)
     result = account.get(path, headers={"If-None-Match": admin.headers["etag"]})
     assert result.status_code == 200
@@ -134,6 +134,54 @@ def test_section_validators_respect_scope_and_revocation(
     denied = account.get(path, headers=headers)
     assert denied.status_code == 403
     assert "etag" not in denied.headers
+
+
+def test_attention_paging_reads_only_requested_sources(
+    client: TestClient, database_session: Session, selects: list[str],
+) -> None:
+    asset = _asset("pager", "192.0.2.172")
+    now = datetime.now(timezone.utc)
+    database_session.add(asset)
+    database_session.add_all([
+        MonitoringAlertState(
+            id=f"alert-{i:03}", asset_id=asset.id, metric=f"metric_{i}",
+            status="triggered", last_value=99, threshold=85,
+            triggered_at=now if i < 26 else None,
+        ) for i in range(27)
+    ])
+    database_session.commit()
+    selects.clear()
+    page = client.get(f"{PATH}/attention?kind=monitoring&offset=20&limit=20")
+    print(f"monitoring page: {len(selects)} SELECT, {len(page.content)} bytes")
+    assert page.status_code == 200, page.text
+    assert page.json()["total"] == 27
+    assert len(page.json()["items"]) == 7
+    assert page.json()["items"][-1]["occurred_at"] is None
+    assert len(selects) == 1
+    assert "limit" in selects[0] and "offset" in selects[0]
+    assert not any(table in selects[0] for table in ("http_probes", "scan_tasks", "incidents"))
+    first = client.get(f"{PATH}/attention?limit=20").json()
+    operations = client.get(f"{PATH}?section=operations").json()
+    assert operations["attention_total"] == first["total"] == 27
+    assert operations["attention_items"] == first["items"][:12]
+    combined = first["items"] + page.json()["items"]
+    assert len(combined) == len({entry["id"] for entry in combined}) == 27
+    assert client.get(f"{PATH}/attention?offset=27").json() == {"total": 27, "items": []}
+
+
+def test_scoped_attention_avoids_unrelated_task_evidence(
+    client: TestClient, database_session: Session, selects: list[str],
+) -> None:
+    user, _, _ = _context(client, database_session)
+    _sign_in(client, user)
+    for kind in ("alert", "probe", "monitoring", "incident"):
+        selects.clear()
+        result = client.get(f"{PATH}/attention?kind={kind}")
+        assert result.json() == {"total": 0, "items": []}
+        forbidden = ["scan_schedules", "baseline_tasks", "exposure_tasks", "config_snapshot"]
+        if kind != "incident":
+            forbidden.append("scan_tasks")
+        assert not any(table in sql for sql in selects for table in forbidden)
 
 
 def test_dashboard_rejects_unknown_sections(client: TestClient) -> None:

@@ -1,10 +1,10 @@
 # 管理界面读取接口
 
-`GET /api/v1/dashboard`、`/api/v1/assets`、`/api/v1/events`、`/api/v1/alerts`、`/api/v1/monitoring/summary`、`/api/v1/incidents` 支持私有条件请求。
+`GET /api/v1/dashboard`、`/api/v1/dashboard/attention`、`/api/v1/assets`、`/api/v1/events`、`/api/v1/alerts`、`/api/v1/monitoring/summary`、`/api/v1/incidents` 支持私有条件请求。
 
 客户端可带上相同身份及完整 URL 上次收到的 `ETag` 作为 `If-None-Match`。服务端先校验身份、权限、资产范围和查询参数，再用身份、角色、有效权限、请求路径、查询串和响应内容计算标识。用户会话还绑定已验证的会话 ID、资产范围模式和授权版本。重新登录或授权范围变化后，即使结果仍为空，也会返回新的 `200` 响应。标识为摘要，不包含明文令牌。校验通过且标识匹配时返回 `304` 和空响应体。错误状态按原接口返回。响应设置 `Cache-Control: private, no-store`，并区分认证头与 Cookie。
 
-前端仅为上述接口中除原始 `/alerts` 外的五类读取暂存校验副本。最多保留 16 条，复用窗口为 60 秒。每条限制 512,000 字节，未声明长度或使用压缩时也按解压后的实际字节数限制。超限时停止复制，原响应继续交给页面。收到有效 `304` 才能复用该 URL 的副本。切换会话清空副本。条件请求减少重复传输，服务端依然要处理查询和鉴权。记录级变化由前端合并。
+前端仅为上述接口中除原始 `/alerts` 和 `/dashboard/attention` 外的五类读取暂存校验副本。最多保留 16 条，复用窗口为 60 秒。每条限制 512,000 字节，未声明长度或使用压缩时也按解压后的实际字节数限制。超限时停止复制，原响应继续交给页面。收到有效 `304` 才能复用该 URL 的副本。切换会话清空副本。条件请求减少重复传输，服务端依然要处理查询和鉴权。记录级变化由前端合并。
 
 故障列表支持 `query` 标题筛选，最大 160 字符，可与 `status`、`severity`、`asset_id`、`offset` 和 `limit` 组合。`limit` 允许 1 至 100，默认 50，管理页面每次取 20 条。服务端在授权范围内完成筛选，`total` 统计所有匹配记录，`items` 只返回当前页。
 
@@ -26,11 +26,15 @@
 
 | 查询参数 | 响应字段 |
 | --- | --- |
-| `section=operations` | `operations`、`attention_items`、`active_alerts` |
+| `section=operations` | `operations`、`attention_total`、`attention_items`、`active_alerts` |
 | `section=services` | `assets`、`service_health`、`catalog`、`vulnerabilities`、`resource_trends` |
 | `section=history` | `knowledge`、`recent_scans` |
 
-`backend/tests/test_dashboard_sections.py` 的独立 SQLite 样本含 103 台资产、一个失败任务、一条漏洞、一次采样和一条资源告警。完整响应为 31 次 SELECT、33,765 字节。三次分区响应依次为 17、6、4 次 SELECT，939、539、431 字节。总计 27 次 SELECT、1,909 字节，不含请求和响应头。分区减少了未展示的监控明细，增加了两次 HTTP 请求。这组数据仅用于同一测试夹具的对照，不代表生产时延或并发容量。
+`backend/tests/test_dashboard_sections.py` 的独立 SQLite 样本含 103 台资产、一个失败任务、一条漏洞、一次采样和一条资源告警。完整响应为 22 次读取、33,785 字节。三次分区响应依次为 8、6、4 次读取，959、539、431 字节。总计 18 次读取、1,929 字节，不含请求和响应头。分区减少了未展示的监控明细，增加了两次 HTTP 请求。这组数据仅用于同一测试夹具的对照，不代表生产时延或并发容量。
+
+完整总览及 `section=operations` 中的 `attention_total` 为授权范围内全部待办数，`attention_items` 是同一查询的前 12 条预览。`GET /api/v1/dashboard/attention?offset=0&limit=20` 返回 `{items,total}`。`offset` 默认 0，`limit` 默认 50、范围 1 至 100。`kind` 省略表示全部，可选 `alert`、`monitoring`、`incident`、`task`、`probe`，传入时 `total` 为分类总数。超出末页返回空数组及实际总数。参数无效返回 422。
+
+待办要求 `dashboard:read`，资产范围、任务证据和拨测历史权限与总览一致。同一资产和指标已转为平台活动告警时，不再把原始触发状态重复计入 `monitoring`。外部告警独立计数。拨测仅计启用目标最近一次可见结果异常的记录，未执行不计入待办。预览和列表均先按严重程度（严重、高危、中危、低危、其他），再按时间倒序（空值在后）、来源及 ID 排序。单次请求的总数和明细共用数据库快照；不同请求之间新增、关闭或更新事项可能改变分页位置。
 
 `GET /api/v1/monitoring/overview` 批量读取可见资产、监控策略、最新快照和已触发的告警计数。缺少策略时与 `/monitoring/fleet` 共用默认值，`updated_at` 为 `null`，读取不会创建策略或提交事务。资产列表只关联凭据摘要，查询不取密文和随机数。
 

@@ -10,7 +10,7 @@ from src.schemas.monitoring import MonitoringPolicyResponse
 from src.services.dashboard_queries import (
     get_finding_counts, get_latest_active_findings, get_latest_snapshots,
 )
-from src.services.dashboard_platform import ACTIVE_WORKFLOW_STATUSES
+from src.services.dashboard_access import ACTIVE_WORKFLOW_STATUSES
 from src.services.monitoring_rules import aware, is_current, metric_value, resource_statuses
 from src.services.observability import freshness_threshold_seconds
 

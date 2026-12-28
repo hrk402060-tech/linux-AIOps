@@ -46,7 +46,7 @@ def require_context(
 
 def scope_context(
     statement: Select[tuple[ProbeRecord]], model: type[ProbeRecord],
-    visible_asset_ids: set[str] | None,
+    visible_asset_ids: set[str] | Select[tuple[str]] | None,
 ) -> Select[tuple[ProbeRecord]]:
     if visible_asset_ids is None:
         return statement

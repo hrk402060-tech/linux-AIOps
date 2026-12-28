@@ -10,7 +10,7 @@ from src.auth import AuthPrincipal
 
 
 PRIVATE_READS = frozenset({
-    "/api/v1/dashboard", "/api/v1/assets", "/api/v1/alerts",
+    "/api/v1/dashboard", "/api/v1/dashboard/attention", "/api/v1/assets", "/api/v1/alerts",
     "/api/v1/events", "/api/v1/monitoring/summary", "/api/v1/incidents",
 })
 

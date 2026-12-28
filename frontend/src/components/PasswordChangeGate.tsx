@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Alert, Button, Form, Input, message } from 'antd';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { KeyRound } from 'lucide-react';
 
 import { changePassword, type AuthUser } from '../api/auth';
 import { PASSWORD_POLICY_MESSAGE, validatePassword } from '../passwordPolicy';
+import { BrandMark } from './BrandMark';
 
 interface PasswordValues {
   currentPassword: string;
@@ -26,9 +27,12 @@ export function PasswordChangeGate({ onChanged }: {
       setLoading(false);
     }
   };
-  return <main className="access-gate">{holder}<section className="access-panel">
-    <span className="access-mark"><ShieldCheck size={26} /></span>
-    <p>账号安全</p><h1>首次登录修改密码</h1>
+  return <main className="access-gate password-change-page">{holder}<section className="password-change-card">
+    <div className="password-change-brand">
+      <BrandMark size={20} />
+      <span><strong>Linux 智能综合运维平台</strong><small>Operations Platform</small></span>
+    </div>
+    <p className="password-change-eyebrow">账号安全</p><h1>首次登录修改密码</h1>
     <Alert type="warning" showIcon message="当前密码为临时密码，修改后才能进入控制台。" />
     <Form<PasswordValues> layout="vertical" onFinish={(values) => void submit(values)} style={{ marginTop: 18 }}>
       <Form.Item name="currentPassword" label="当前密码" rules={[{ required: true, min: 8, message: '请输入当前密码' }]}>

@@ -86,7 +86,7 @@ export function CredentialsPage() {
   return (
     <section className="credentials-page">
       {contextHolder}
-      <div className="page-heading"><div><h1>凭据管理</h1></div><Button type="primary" disabled={denied} icon={<Plus size={17} />} onClick={() => { setEditing(null); setDrawerOpen(true); }}>新建凭据</Button></div>
+      <div className="page-heading"><div><h1>连接凭据</h1><p className="page-subtitle">管理 SSH 登录凭据与加密版本，按资产或用户名快速检索。</p></div><Button type="primary" disabled={denied} icon={<Plus size={17} />} onClick={() => { setEditing(null); setDrawerOpen(true); }}>新建凭据</Button></div>
       <div className="metric-band">
         <div><span>凭据总数</span><strong>{items?.length ?? '—'}</strong></div>
         <div><span>密码认证</span><strong>{passwordCount ?? '—'}</strong></div>

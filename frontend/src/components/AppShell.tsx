@@ -14,7 +14,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
-  ArrowLeftRight,
   CircleHelp,
   ScanSearch,
   Server,
@@ -37,6 +36,7 @@ import type { SearchTarget } from './GlobalSearch';
 import { requestedPlatformPage, userDocsHref } from '../utils/userDocsNavigation';
 import { usePlatformPreferences } from '../hooks/usePlatformPreferences';
 import { warmPage } from '../hooks/navigationData';
+import { BrandMark } from './BrandMark';
 
 const { Header, Sider, Content } = Layout;
 
@@ -141,16 +141,31 @@ function writeNavigationMemory(userId: string, memory: NavigationMemory) {
   }
 }
 
-function Navigation({ currentUser, selectedPage, onNavigate, onSwitchWorkspace, collapsed = false, platformName, available }: {
+function WorkspaceTabs({ available, activeKey, onSwitch, mobile = false }: {
+  available: WorkspaceDefinition[];
+  activeKey: WorkspaceKey;
+  onSwitch: (workspace: WorkspaceDefinition) => void;
+  mobile?: boolean;
+}) {
+  const selectable = available.filter((workspace) => workspace.key !== 'system' && workspace.children.length > 0);
+  if (!selectable.length) return null;
+  return <nav className={`workspace-tabs${mobile ? ' workspace-tabs-mobile' : ''}`} aria-label="工作台切换">
+    {selectable.map((workspace) => <button key={workspace.key} type="button"
+      className={`workspace-tab${workspace.key === activeKey ? ' is-active' : ''}`}
+      aria-current={workspace.key === activeKey ? 'page' : undefined}
+      onClick={() => onSwitch(workspace)}>
+      {workspace.icon}<span>{workspace.label}</span>
+    </button>)}
+  </nav>;
+}
+
+function Navigation({ currentUser, selectedPage, onNavigate, collapsed = false, available }: {
   currentUser: AuthUser;
   selectedPage: PageKey; onNavigate: (page: PageKey) => void;
-  onSwitchWorkspace: (workspace: WorkspaceDefinition) => void;
   collapsed?: boolean;
-  platformName: string;
   available: WorkspaceDefinition[];
 }) {
   const activeWorkspace = available.find((workspace) => workspace.key === pageWorkspaces[selectedPage]) ?? available[0];
-  const selectable = available.filter((workspace) => workspace.key !== 'system' && workspace.children.length > 0);
   const items = (activeWorkspace.key === 'system' ? [] : activeWorkspace.children)
     .map((entry) => {
       const warm = () => { if (selectedPage !== entry.key) void warmPage(entry.key, currentUser); };
@@ -160,28 +175,9 @@ function Navigation({ currentUser, selectedPage, onNavigate, onSwitchWorkspace, 
     ? activeWorkspace.children.find((entry) => entry.label === '安全检查')?.key ?? selectedPage : selectedPage;
   return (
     <div className="nav-content">
-      <div className="brand" aria-label={platformName}>
-        <span className="brand-mark"><ShieldCheck size={22} /></span>
-        <span><strong>{platformName}</strong><small>Operations Platform</small></span>
-      </div>
       <div className="workspace-nav-heading">
         <strong>{activeWorkspace.label}</strong>
-        {selectable.length > 0 ? <Dropdown
-          trigger={['click']}
-          overlayClassName="workspace-switcher-dropdown"
-          placement="bottomLeft"
-          menu={{
-            selectable: true,
-            selectedKeys: [activeWorkspace.key],
-            items: selectable.map((workspace) => ({
-              key: workspace.key, icon: workspace.icon, label: workspace.label,
-              onClick: () => onSwitchWorkspace(workspace),
-            })),
-          }}
-        >
-          <Button type="text" className="workspace-switcher" aria-label="切换工作台"
-            title="切换工作台" icon={<ArrowLeftRight size={18} />} />
-        </Dropdown> : null}
+        <small>{activeWorkspace.description}</small>
       </div>
       <Menu
         aria-label="主导航"
@@ -194,12 +190,12 @@ function Navigation({ currentUser, selectedPage, onNavigate, onSwitchWorkspace, 
         onClick={({ key }) => { if (Object.hasOwn(pageWorkspaces, key)) onNavigate(key as PageKey); }}
       />
       <div className="nav-footer">
-        <div className="nav-status"><Radar size={16} /><span><strong>{activeWorkspace.label}</strong><small>{activeWorkspace.description}</small></span></div>
         <a className="nav-help" aria-label="打开使用文档" href={userDocsHref()}
           target="_blank" rel="noopener noreferrer">
           <CircleHelp size={16} />
           <span><strong>使用文档</strong><small>功能说明 · 准备条件 · 操作命令</small></span>
         </a>
+        <p className="nav-footnote">只读优先 · 关键操作人工确认</p>
       </div>
     </div>
   );
@@ -257,31 +253,24 @@ export function AppShell({ children, currentUser, onLogout, selectedPage, onNavi
   return (
     <ConfigProvider componentSize={platform.display_density === 'compact' ? 'small' : 'middle'}>
     <Layout data-density={platform.display_density} className={`app-layout${collapsed ? ' sidebar-collapsed' : ''}${hideNavigation ? ' app-layout-settings' : ''}`}>
-      {!hideNavigation ? <Sider width={232} collapsedWidth={72} collapsed={collapsed} trigger={null} className="desktop-sider"><Navigation currentUser={currentUser} available={available} platformName={platform.platform_name} collapsed={collapsed} selectedPage={selectedPage} onNavigate={onNavigate} onSwitchWorkspace={switchWorkspace} /><Tooltip title={collapsed ? '展开侧栏' : '收起侧栏'}><Button className="sidebar-collapse" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'} icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />} onClick={() => setCollapsed((value) => !value)} /></Tooltip></Sider> : null}
-      {!hideNavigation ? <Drawer
-        className="mobile-navigation"
-        placement="left"
-        open={mobileOpen}
-        onClose={() => setMobileOpen(false)}
-        width={300}
-        closable={false}
-      >
-        <Navigation currentUser={currentUser} available={available} platformName={platform.platform_name} selectedPage={selectedPage} onNavigate={(page) => { onNavigate(page); setMobileOpen(false); }} onSwitchWorkspace={switchWorkspace} />
-      </Drawer> : null}
-      <Layout>
-        <Header className="topbar">
-          {!hideNavigation ? <Tooltip title="打开导航">
-            <Button
-              className="mobile-menu-button"
-              type="text"
-              icon={<MenuIcon size={20} />}
-              aria-label="打开导航"
-              onClick={() => setMobileOpen(true)}
-            />
-          </Tooltip> : null}
-          <div className="topbar-context"><span>{activeWorkspace.label}</span><strong>{pageLabels[selectedPage]}</strong></div>
-          {!isPolicyManaged(currentUser) ? <GlobalSearch key={currentUser.id} onNavigate={onNavigate} onSearchNavigate={onSearchNavigate} /> : null}
-          <div className="topbar-account-actions">
+      <Header className="topbar">
+        {!hideNavigation ? <Tooltip title="打开导航">
+          <Button
+            className="mobile-menu-button"
+            type="text"
+            icon={<MenuIcon size={20} />}
+            aria-label="打开导航"
+            onClick={() => setMobileOpen(true)}
+          />
+        </Tooltip> : null}
+        <div className="brand" aria-label={platform.platform_name}>
+          <BrandMark size={20} />
+          <span><strong>{platform.platform_name}</strong><small>Operations Platform</small></span>
+        </div>
+        {!hideNavigation ? <WorkspaceTabs available={available} activeKey={activeWorkspace.key} onSwitch={switchWorkspace} /> : null}
+        <div className="topbar-context" aria-live="polite"><span>{activeWorkspace.label}</span><strong>{pageLabels[selectedPage]}</strong></div>
+        {!isPolicyManaged(currentUser) ? <GlobalSearch key={currentUser.id} onNavigate={onNavigate} onSearchNavigate={onSearchNavigate} /> : null}
+        <div className="topbar-account-actions">
           {currentUser.role === 'admin' ? <Tooltip title="系统设置"><Button type="text" className="settings-gear" aria-label="打开系统设置" icon={<Settings size={18} />} onClick={() => onNavigate('settings')} /></Tooltip> : null}
           <Dropdown
             trigger={['click']}
@@ -306,8 +295,30 @@ export function AppShell({ children, currentUser, onLogout, selectedPage, onNavi
               <span className="operator-avatar" aria-hidden="true">{currentUser.username.slice(0, 2).toUpperCase()}</span>
             </button>
           </Dropdown>
+        </div>
+      </Header>
+      <Layout className="app-body">
+        {!hideNavigation ? <Sider width={232} collapsedWidth={72} collapsed={collapsed} trigger={null} className="desktop-sider">
+          <Navigation currentUser={currentUser} available={available} collapsed={collapsed} selectedPage={selectedPage} onNavigate={onNavigate} />
+          <Tooltip title={collapsed ? '展开侧栏' : '收起侧栏'}>
+            <Button className="sidebar-collapse" type="text" aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+              icon={collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+              onClick={() => setCollapsed((value) => !value)} />
+          </Tooltip>
+        </Sider> : null}
+        {!hideNavigation ? <Drawer
+          className="mobile-navigation"
+          placement="left"
+          open={mobileOpen}
+          onClose={() => setMobileOpen(false)}
+          width={300}
+          closable={false}
+        >
+          <div className="mobile-nav-drawer">
+            <WorkspaceTabs available={available} activeKey={activeWorkspace.key} onSwitch={switchWorkspace} mobile />
+            <Navigation currentUser={currentUser} available={available} selectedPage={selectedPage} onNavigate={(page) => { onNavigate(page); setMobileOpen(false); }} />
           </div>
-        </Header>
+        </Drawer> : null}
         <Content className="workspace">{children}</Content>
       </Layout>
     </Layout>

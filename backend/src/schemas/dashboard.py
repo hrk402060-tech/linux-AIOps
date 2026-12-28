@@ -166,7 +166,13 @@ class MonitoringSummaryResponse(BaseModel):
 class DashboardOperationsResponse(BaseModel):
     operations: DashboardOperations
     attention_items: list[DashboardAttentionItem]
+    attention_total: int
     active_alerts: list[DashboardActiveAlert]
+
+
+class DashboardAttentionListResponse(BaseModel):
+    items: list[DashboardAttentionItem]
+    total: int
 
 
 class DashboardServicesResponse(BaseModel):
@@ -194,3 +200,4 @@ class DashboardResponse(MonitoringSummaryResponse):
     service_health: DashboardServiceHealth
     operations: DashboardOperations
     attention_items: list[DashboardAttentionItem]
+    attention_total: int

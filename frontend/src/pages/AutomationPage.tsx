@@ -92,7 +92,7 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
 
   return <section className="automation-page automation-workbench">
     <div className="page-heading">
-      <h1>自动化任务</h1>
+      <div><h1>自动化任务</h1><p className="page-subtitle">统一查看定时扫描、基线、暴露面、弱口令与补丁建议的待办。</p></div>
       <div className="automation-heading-actions">
         <Button aria-label="刷新自动化任务" icon={<RefreshCw size={16} />} onClick={load}>刷新</Button>
         {writableModules.length ? <Dropdown trigger={['click']} menu={{ items: writableModules.map((entry) => ({

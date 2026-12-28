@@ -19,7 +19,7 @@ const snapshot: DashboardSnapshot = {
   active_alerts: [], catalog: { businesses: 0, applications: 0, services: 0, apis: 0, linked_assets: 0, unlinked_assets: 0 },
   service_health: { summary: { total: 0, healthy: 0, degraded: 0, unavailable: 0, unobserved: 0 }, services: [] },
   operations: { active_alerts: 0, severe_alerts: 0, active_incidents: 0, severe_incidents: 0, running_tasks: 0, failed_tasks: 0, enabled_schedules: 0, active_probes: 0, failing_probes: 0, unobserved_probes: 0, pending_verification: 0 },
-  attention_items: [], monitoring_mode: 'ssh_agentless_near_realtime',
+  attention_items: [], attention_total: 0, monitoring_mode: 'ssh_agentless_near_realtime',
 };
 
 beforeEach(() => {

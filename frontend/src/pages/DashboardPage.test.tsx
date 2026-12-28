@@ -63,7 +63,12 @@ const snapshot = {
 
 beforeEach(() => {
   sessionStorage.setItem('sentinel_admin_token', 'test-token');
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => snapshot }));
+  vi.stubGlobal('fetch', vi.fn((input: unknown) => Promise.resolve({
+    ok: true,
+    json: async () => String(input).includes('/api/v1/dashboard/attention')
+      ? { items: snapshot.attention_items, total: snapshot.attention_items.length }
+      : snapshot,
+  })));
 });
 
 describe('DashboardPage', () => {
@@ -92,10 +97,12 @@ describe('DashboardPage', () => {
     await screen.findByText('生产环境巡检');
 
     fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('全部待办')).toBeInTheDocument();
+    expect(onNavigate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '进入漏洞治理' }));
 
-    expect(onNavigate).toHaveBeenNthCalledWith(1, 'alerts');
-    expect(onNavigate).toHaveBeenNthCalledWith(2, 'findings');
+    expect(onNavigate).toHaveBeenCalledWith('findings');
   });
 
   it('keeps asset actions out of the overview after removing server monitoring', async () => {

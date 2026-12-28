@@ -331,8 +331,8 @@ describe('App navigation authentication boundary', () => {
   it('nav_alert: keeps the alert page open until the inline fallback is selected', async () => {
     render(<ConfigProvider theme={{ token: { motion: false } }}><App /></ConfigProvider>);
     await screen.findByText('总览测试页');
-    await userEvent.click(screen.getByRole('button', { name: '切换工作台' }));
-    await userEvent.click(await screen.findByRole('menuitem', { name: '监控告警' }));
+    const workspaceTabs = within(screen.getByRole('navigation', { name: '工作台切换' }));
+    await userEvent.click(workspaceTabs.getByRole('button', { name: '监控告警' }));
     await userEvent.click(screen.getByRole('menuitem', { name: '活动告警' }));
     await userEvent.click(await screen.findByRole('button', { name: '告警资产 SSH 跳转' }));
     expect(screen.queryByText('终端测试页 alert-asset-88')).not.toBeInTheDocument();

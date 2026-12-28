@@ -75,5 +75,7 @@ export interface DashboardSnapshot {
   service_health: DashboardServiceHealth;
   operations: DashboardOperations;
   attention_items: DashboardAttentionItem[];
+  /** Exact number of open attention items. `attention_items` is a limited preview. */
+  attention_total: number;
   monitoring_mode: 'ssh_agentless_near_realtime';
 }

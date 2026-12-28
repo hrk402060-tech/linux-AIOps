@@ -157,15 +157,15 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     try { await createProbe({ ...payload, api_id: payload.api_id ?? null }); setOpen(false); form.resetFields(); }
     catch (value) { fail(value); } finally { setSaving(false); }
   };
-  return <section>{contextHolder}{error && <Alert type="error" showIcon message={error} closable onClose={() => setError('')} />}
-    <div className="page-heading"><div><h1>服务/API 拨测</h1></div><Space>{isAdmin && policyReady ? <Button size="small" icon={<Settings2 size={15} />} onClick={() => setPolicyOpen(true)}>批准网段</Button> : null}<Tooltip title="刷新"><Button aria-label="刷新拨测" icon={<RefreshCw size={16} />} loading={list.loading || list.refreshing} onClick={() => void list.refresh()} /></Tooltip><Button icon={<Plus size={16} />} disabled={readOnly || !canProbe} onClick={() => { form.resetFields(); setOpen(true); }}>新增目标</Button></Space></div>
+  return <section className="probes-page">{contextHolder}{error && <Alert type="error" showIcon message={error} closable onClose={() => setError('')} />}
+    <div className="page-heading"><div><h1>API 拨测</h1><p className="page-subtitle">对业务端点执行只读连通性检查，记录每次执行结果与证据。</p></div><Space>{isAdmin && policyReady ? <Button size="small" icon={<Settings2 size={15} />} onClick={() => setPolicyOpen(true)}>批准网段</Button> : null}<Tooltip title="刷新"><Button aria-label="刷新拨测" icon={<RefreshCw size={16} />} loading={list.loading || list.refreshing} onClick={() => void list.refresh()} /></Tooltip><Button icon={<Plus size={16} />} disabled={readOnly || !canProbe} onClick={() => { form.resetFields(); setOpen(true); }}>新增目标</Button></Space></div>
     {onBackToService ? <Button type="link" onClick={onBackToService}>返回原服务</Button> : null}
     {policyError ? <Alert type="error" showIcon message="批准网段读取失败" description={<>{policyError}<Button type="link" aria-label="重试读取批准网段" onClick={() => void loadPolicy()}>重试</Button></>} /> : null}
     <Space style={{ margin: '16px 0' }}><Select aria-label="筛选服务" style={{ width: 240 }} allowClear placeholder="全部服务" value={filter} onChange={(value) => { setFilter(value); setPage(1); }} options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Space>
     <ResourceFailure title="服务目录" {...catalog} retained={!!catalog.data} />
     <ResourceFailure title="拨测目标" {...list} error={denied ? new Error('无权查看拨测数据') : list.error} retained={!!list.data} />
     {list.loading && <Skeleton active aria-label="正在读取拨测目标" />}
-    {list.data ? <Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1210 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
+    {list.data ? <div className="table-frame probes-table-frame"><Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1210 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
       { title: '目标 / 服务', width: 200, render: (_, item: ProbeRow) => <div><strong>{item.name}</strong><div>{item.service_name} · {item.asset_name}</div></div> },
       { title: '地址', dataIndex: 'url', width: 300, render: (value: string) => <span style={{ overflowWrap: 'anywhere' }}>{value}</span> },
       { title: '规则', width: 110, render: (_, item) => `${item.method} → ${item.expected_status}` },
@@ -173,7 +173,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
       { title: '最近一次执行结果', width: 160, render: (_, item) => historicalResult(item.latest_result) },
       { title: '执行时间', width: 170, render: (_, item) => item.latest_result ? time(item.latest_result.checked_at) : '—' },
       { title: '操作', width: 170, render: (_, item) => <Space><Tooltip title="人工检查"><Button aria-label={`检查 ${item.name}`} icon={<Play size={15} />} loading={busy === item.id} disabled={readOnly || !canProbe || !item.enabled || Boolean(busy)} onClick={() => void run(item)} /></Tooltip><Tooltip title="检查历史"><Button aria-label={`历史 ${item.name}`} icon={<History size={15} />} onClick={() => void readHistory(item)} /></Tooltip><Button size="small" disabled={readOnly || Boolean(busy)} onClick={() => void toggle(item)}>{item.enabled ? '停用' : '启用'}</Button></Space> },
-    ]} /> : null}
+    ]} /></div> : null}
     <Modal title="新增拨测目标" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
       <Form form={form} layout="vertical" initialValues={{ method: 'HEAD', expected_status: 200, timeout_seconds: 5 }} onFinish={(payload) => void save(payload)}>
         <Form.Item name="name" label="目标名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>

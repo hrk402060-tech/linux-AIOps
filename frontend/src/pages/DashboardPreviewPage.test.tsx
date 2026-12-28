@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -104,9 +104,117 @@ describe('DashboardPreviewPage', () => {
     expect(screen.getAllByText(/服务器离线/).length).toBeGreaterThan(0);
     expect(screen.queryByText(/availability|0\.0 \/ 1\.0/)).not.toBeInTheDocument();
     expect(screen.getByText(/1 条严重或高危/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /告警中心|查看全部|进入服务监控|业务服务|进入漏洞治理|扫描|集群总览/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /告警中心|进入服务监控|业务服务|进入漏洞治理|扫描|集群总览/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '查看全部' })).toBeInTheDocument();
     fireEvent.click(screen.getByText('生产环境巡检'));
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('shows the true total and labels the five actually visible attention items', async () => {
+    const preview = Array.from({ length: 12 }, (_, index) => ({
+      ...snapshot.attention_items[0], id: `todo-${index + 1}`, title: `待办 ${index + 1}`,
+      severity: index < 5 ? 'critical' : 'high',
+      occurred_at: new Date(Date.UTC(2026, 8, 3, 8, 0, 30 - index)).toISOString(),
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input);
+      if (url.includes('/api/v1/dashboard/attention')) return { ok: true, status: 200, json: async () => ({ items: [], total: 27 }) };
+      if (url.includes('section=operations')) return { ok: true, status: 200, json: async () => ({ ...snapshot, attention_items: preview, attention_total: 27 }) };
+      return { ok: true, status: 200, json: async () => snapshot };
+    }));
+    render(<DashboardPreviewPage onNavigate={vi.fn()} />);
+    await screen.findByText('待办 1');
+    const kpi = screen.getByRole('button', { name: /当前待办/ });
+    expect(within(kpi).getByText('27')).toBeInTheDocument();
+    expect(within(kpi).getByText(/当前展示 5 条/)).toBeInTheDocument();
+    expect(screen.getByText('待办 5')).toBeInTheDocument();
+    expect(screen.queryByText('待办 6')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '还有 22 项待办，查看全部' })).toBeInTheDocument();
+  });
+
+  it('orders attention by severity and then newest first', async () => {
+    const base = snapshot.attention_items[0];
+    const items = [
+      { ...base, id: 'medium-new', title: '中危最新', severity: 'medium', occurred_at: '2026-09-03T10:00:00Z' },
+      { ...base, id: 'critical-old', title: '严重较旧', severity: 'critical', occurred_at: '2026-09-03T08:00:00Z' },
+      { ...base, id: 'critical-new', title: '严重最新', severity: 'critical', occurred_at: '2026-09-03T09:00:00Z' },
+      { ...base, id: 'high-new', title: '高危较新', severity: 'high', occurred_at: '2026-09-03T09:30:00Z' },
+      { ...base, id: 'high-old', title: '高危较旧', severity: 'high', occurred_at: '2026-09-03T08:30:00Z' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ...snapshot, attention_items: items, attention_total: items.length }) })));
+    render(<DashboardPreviewPage onNavigate={vi.fn()} />);
+    await screen.findByText('严重较旧');
+    const order = [...document.querySelectorAll('.preview-todo-list .preview-todo-row strong')].map((node) => node.textContent);
+    expect(order).toEqual(['严重最新', '严重较旧', '高危较新', '高危较旧', '中危最新']);
+  });
+
+  it('keeps the previous attention page on failure, retries locally, filters by kind and jumps to incidents and probes', async () => {
+    const kinds = ['incident', 'probe', 'alert', 'monitoring', 'task'] as const;
+    const targets: Record<string, string> = { alert: 'alerts', incident: 'incidents', monitoring: 'observability', task: 'automation', probe: 'probes' };
+    const statuses: Record<string, string> = { incident: 'in_progress', probe: 'error', alert: 'open', monitoring: 'triggered', task: 'failed' };
+    const items = Array.from({ length: 27 }, (_, index) => {
+      const kind = kinds[index % kinds.length];
+      return {
+        ...snapshot.attention_items[0], id: `item-${index + 1}`, kind, title: `待办 ${String(index + 1).padStart(2, '0')}`,
+        target: targets[kind], status: statuses[kind], severity: ['critical', 'high', 'medium'][index % 3],
+        occurred_at: new Date(Date.UTC(2026, 8, 3, 8, 0, 0) - index * 60_000).toISOString(),
+      };
+    });
+    let failPageTwo = true;
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const url = new URL(String(input), 'http://test.local');
+      if (url.pathname === '/api/v1/dashboard/attention') {
+        const kind = url.searchParams.get('kind') ?? 'all';
+        const offset = Number(url.searchParams.get('offset') ?? 0);
+        const limit = Number(url.searchParams.get('limit') ?? 20);
+        if (kind === 'all' && offset === 20 && failPageTwo) {
+          failPageTwo = false;
+          return { ok: false, status: 503, json: async () => ({ detail: '分页读取失败' }) };
+        }
+        const filtered = kind === 'all' ? items : items.filter((item) => item.kind === kind);
+        return { ok: true, status: 200, json: async () => ({ items: filtered.slice(offset, offset + limit), total: filtered.length }) };
+      }
+      if (url.pathname === '/api/v1/dashboard' && url.searchParams.get('section') === 'operations') {
+        return { ok: true, status: 200, json: async () => ({ ...snapshot, attention_items: items.slice(0, 12), attention_total: 27 }) };
+      }
+      return { ok: true, status: 200, json: async () => snapshot };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const navigate = vi.fn();
+    render(<DashboardPreviewPage onNavigate={navigate} />);
+    await screen.findByText('待办 01');
+
+    fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
+    let drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('共 27 项')).toBeInTheDocument();
+    expect(within(drawer).getByText('待办 01')).toBeInTheDocument();
+    expect((drawer.querySelector('.attention-drawer-row') as HTMLElement).textContent).toContain('待办 01');
+
+    const pageTwo = drawer.querySelector<HTMLElement>('.ant-pagination-item-2');
+    expect(pageTwo).not.toBeNull();
+    fireEvent.click(pageTwo as HTMLElement);
+    await waitFor(() => expect(within(drawer).getByRole('alert')).toHaveTextContent('全部待办刷新失败'));
+    expect(within(drawer).getByText('待办 01')).toBeInTheDocument();
+    expect(within(drawer).queryByText('待办 21')).not.toBeInTheDocument();
+
+    fireEvent.click(within(drawer).getByRole('button', { name: /重\s*试/ }));
+    expect(await within(drawer).findByText('待办 21')).toBeInTheDocument();
+    await waitFor(() => expect(within(drawer).queryByText('待办 01')).not.toBeInTheDocument());
+
+    fireEvent.click(within(drawer).getByRole('radio', { name: '故障' }));
+    expect(await within(drawer).findByText('待办 06')).toBeInTheDocument();
+    expect(within(drawer).queryByText('待办 02')).not.toBeInTheDocument();
+    expect(within(drawer).getByText('共 6 项')).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: /待办 01/ }));
+    expect(navigate).toHaveBeenLastCalledWith('incidents');
+
+    fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
+    drawer = await screen.findByRole('dialog');
+    fireEvent.click(within(drawer).getByRole('radio', { name: '拨测' }));
+    expect(await within(drawer).findByText('待办 02')).toBeInTheDocument();
+    expect(within(drawer).queryByText('待办 01')).not.toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole('button', { name: /待办 02/ }));
+    expect(navigate).toHaveBeenLastCalledWith('probes');
   });
 
   it('keeps an active non-severe alert from showing an all-clear badge', async () => {

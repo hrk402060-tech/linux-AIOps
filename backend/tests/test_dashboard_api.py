@@ -53,6 +53,7 @@ def test_dashboard_returns_empty_operational_snapshot(client: TestClient) -> Non
         "pending_verification": 0,
     }
     assert body["attention_items"] == []
+    assert body["attention_total"] == 0
 
 
 def test_dashboard_aggregates_risk_and_recent_activity(
@@ -360,6 +361,56 @@ def test_dashboard_excludes_disabled_asset_from_current_operations(
     assert body["monitoring_assets"][0]["active_alerts"] == 0
     assert body["resource_alerts"] == {"cpu": 0, "memory": 0, "disk": 0}
     assert body["attention_items"] == []
+
+
+def test_dashboard_reports_attention_total_and_paginates_full_list(
+    client: TestClient, database_session: Session,
+) -> None:
+    now = datetime.now(timezone.utc)
+    asset, business, application, service = _probe_context("attention-page")
+    incident = Incident(
+        id=str(uuid4()), title="支付接口不可用", description="探测连续失败",
+        severity="high", status="in_progress", asset_id=asset.id,
+        asset_name=asset.name, operator="admin", trace_id=str(uuid4()),
+        created_at=now - timedelta(hours=2), updated_at=now - timedelta(hours=2),
+    )
+    database_session.add_all([
+        asset, business, application, service, incident,
+        *[
+            MonitoringAlertState(
+                id=str(uuid4()), asset_id=asset.id, metric=f"metric_{index}",
+                status="triggered", last_value=91, threshold=85,
+                triggered_at=now - timedelta(minutes=index),
+            )
+            for index in range(14)
+        ],
+    ])
+    database_session.commit()
+
+    operations = client.get("/api/v1/dashboard", params={"section": "operations"}).json()
+    assert operations["attention_total"] == 15
+    assert len(operations["attention_items"]) == 12
+    assert operations["attention_items"][0]["id"] == incident.id
+
+    first = client.get("/api/v1/dashboard/attention", params={"offset": 0, "limit": 10})
+    assert first.status_code == 200
+    assert first.json()["total"] == 15
+    assert len(first.json()["items"]) == 10
+
+    rest = client.get("/api/v1/dashboard/attention", params={"offset": 10, "limit": 10}).json()
+    assert rest["total"] == 15
+    assert len(rest["items"]) == 5
+    combined = first.json()["items"] + rest["items"]
+    assert operations["attention_items"] == combined[:12]
+    assert combined[0]["kind"] == "incident"
+    assert combined[1]["detail"] == "91.0 / 85.0"
+    assert combined[-1]["title"] == f"{asset.name} · metric_13"
+    all_ids = {item["id"] for item in first.json()["items"]} | {item["id"] for item in rest["items"]}
+    assert len(all_ids) == 15
+
+    incidents = client.get("/api/v1/dashboard/attention", params={"kind": "incident"}).json()
+    assert incidents["total"] == 1
+    assert [item["id"] for item in incidents["items"]] == [incident.id]
 
 
 def _probe_context(
