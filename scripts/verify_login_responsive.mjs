@@ -28,7 +28,8 @@ async function geometry(page) {
     const left = main.left + parseFloat(style.paddingLeft);
     const right = w <= 900 ? main.right - parseFloat(style.paddingRight) : panel.left - parseFloat(style.columnGap);
     const centerX = intro.left + intro.width / 2;
-    const expectedX = w <= 1100 ? (left + right) / 2 : Math.min(w / 2, right - intro.width / 2);
+    const shift = Math.min(80, Math.max(0, w * 0.075 - 80));
+    const expectedX = w <= 1100 ? (left + right) / 2 : Math.min(w / 2, right - intro.width / 2) - shift;
     const centered = [...document.querySelectorAll('.pl-identity h1 span, .pl-intro')].every(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -38,6 +39,7 @@ async function geometry(page) {
     return {
       centered: centered && Math.abs(centerX - expectedX) < 2,
       centerX: Math.round(centerX), card: Math.round(panel.width),
+      formAtRight: Math.abs(main.right - parseFloat(style.paddingRight) - panel.right) < 1,
       aligned: Math.abs(intro.top + intro.height / 2 - panel.top - panel.height / 2) < 2,
       separate: w <= 900 ? intro.bottom <= panel.top : intro.right <= panel.left,
       overflow: document.documentElement.scrollWidth - w, scroll: document.documentElement.scrollHeight - innerHeight,
@@ -65,7 +67,9 @@ try {
     assert.equal(info.scene, false, name + ': unexpected scene or placeholder');
     assert.equal(info.overflow, 0, name + ': horizontal overflow');
     assert.ok(info.centered && (width <= 900 || info.aligned), name + ': off-center text');
-    if (width >= 1745) assert.ok(Math.abs(info.centerX - width / 2) < 1, name + ': title not at viewport center');
+    if (width > 1100) assert.ok(info.formAtRight, name + ': login form moved');
+    if (width >= 1920) assert.ok(width / 2 - info.centerX >= 64 && width / 2 - info.centerX <= 80,
+      name + ': wide title offset');
     assert.ok(info.formInside && info.separate, name + ': overlapping content');
     if (width >= 1280 && height >= 720) assert.equal(info.scroll, 0, name + ': unnecessary vertical scroll');
     if (width >= 1280) assert.equal(info.card, 460, name + ': card width');
