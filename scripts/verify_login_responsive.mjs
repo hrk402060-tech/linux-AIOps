@@ -30,6 +30,11 @@ async function modelBounds(page) {
     const context = sample.getContext('2d');
     context.drawImage(canvas, 0, 0, sample.width, sample.height);
     const pixels = context.getImageData(0, 0, sample.width, sample.height).data;
+    const stage = canvas.getBoundingClientRect();
+    const label = canvas.closest('.pl-scene').querySelector('.pl-core-label').getBoundingClientRect();
+    const centerX = label.left + label.width / 2 - stage.left;
+    const centerY = label.top + label.height / 2 - stage.top;
+    let white = 0, coreBlue = 0;
     let left = sample.width, right = 0, top = sample.height, bottom = 0, count = 0;
     for (let i = 3; i < pixels.length; i += 4) {
       if (pixels[i] < 190) continue;
@@ -38,9 +43,13 @@ async function modelBounds(page) {
       right = Math.max(right, x);
       top = Math.min(top, y);
       bottom = Math.max(bottom, y);
+      const r = pixels[i - 3], g = pixels[i - 2], b = pixels[i - 1];
+      if (Math.min(r, g, b) >= 245) white++;
+      if (Math.abs(x - centerX) < sample.height * 0.21 && Math.abs(y - centerY) < sample.height * 0.17
+          && b > 140 && b - r > 85 && b - g > 35) coreBlue++;
       count++;
     }
-    return { left, right, top, bottom, count };
+    return { left, right, top, bottom, count, white, coreBlue };
   });
 }
 
@@ -85,6 +94,62 @@ async function geometry(page) {
   });
 }
 
+/** @param {import('playwright').Page} page */
+async function afterRender(page) {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+/**
+ * Verify the projected center stays readable and the scene remains interactive.
+ * @param {import('playwright').Page} page
+ * @param {string} name
+ * @param {Awaited<ReturnType<typeof geometry>>} info
+ */
+async function checkScene(page, name, info) {
+  const canvas = page.locator('.pl-scene-canvas');
+  const box = await modelBounds(page);
+  console.log(name, 'model', box);
+  assert.ok(box.count > 10000 && box.left > 0 && box.right < info.stage[0] - 1
+    && box.top > 0 && box.bottom < info.stage[1] - 1, name + ': canvas blank or clipped');
+  assert.ok(box.white < box.count * 0.3, name + ': overexposed platform');
+  assert.ok(box.coreBlue > box.count * 0.09, name + ': central hub lacks contrast');
+  if (info.stage[0] > 1200) assert.ok(box.right - box.left >= 380, name + ': model too small');
+  await page.locator('.pl-scene').screenshot({ path: output + '/' + name + '-scene.png' });
+  const previous = await page.locator('.pl-label-assets').evaluate(node => node.style.left);
+  await canvas.press('ArrowLeft');
+  await page.waitForFunction((x) => document.querySelector('.pl-label-assets').style.left !== x,
+    previous, { timeout: 3000 });
+  assert.notDeepEqual(await modelBounds(page), box, name + ': rotation');
+  await canvas.press('Home');
+  if (name !== 'desktop') return;
+  await afterRender(page);
+  const stage = await canvas.boundingBox();
+  const x = stage.x + stage.width * 0.12, y = stage.y + stage.height * 0.5;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 85, y, { steps: 5 });
+  await page.mouse.up();
+  await afterRender(page);
+  const rotated = await modelBounds(page);
+  assert.notDeepEqual(rotated, box, 'drag must rotate the scene');
+  await canvas.press('-');
+  await afterRender(page);
+  const smaller = await modelBounds(page);
+  assert.ok(smaller.count < rotated.count, 'zoom out');
+  await page.mouse.wheel(0, -100);
+  await afterRender(page);
+  assert.ok((await modelBounds(page)).count > smaller.count, 'zoom in with mouse wheel');
+  for (const label of await page.locator('.pl-scene-label').all()) {
+    await label.click();
+    assert.equal(await label.getAttribute('aria-pressed'), 'true');
+    assert.ok((await geometry(page)).separate, 'overlap after choosing a domain');
+  }
+  await page.mouse.dblclick(x, y);
+  await page.waitForFunction(() => !document.querySelector('.pl-scene-label[aria-pressed=true]'));
+  await afterRender(page);
+  assert.ok(Math.abs((await modelBounds(page)).count - box.count) < box.count * 0.015, 'reset framing');
+}
+
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   const errors = [];
@@ -94,7 +159,7 @@ try {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => window.scrollTo(0, 0));
     if (width > 900) await page.locator('.pl-scene[data-ready=true]').waitFor({ timeout: 10000 });
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await afterRender(page);
     const info = await geometry(page);
     console.log(name, JSON.stringify(info));
     assert.equal(info.overflow, 0, name + ': horizontal overflow');
@@ -108,18 +173,7 @@ try {
     if (width <= 900) assert.equal(info.stage[0], 0, name + ': scene hidden on mobile');
     await page.screenshot({ path: output + '/' + name + '.png', fullPage: true });
     if (['capture', 'scaled', 'desktop', 'laptop'].includes(name)) {
-      const box = await modelBounds(page);
-      console.log(name, 'model', box);
-      assert.ok(box.count > 10000 && box.left > 0 && box.right < info.stage[0] - 1
-        && box.top > 0 && box.bottom < info.stage[1] - 1, name + ': canvas blank or clipped');
-      if (width >= 2200) assert.ok(box.right - box.left >= 380, name + ': model too small');
-      const canvas = page.locator('.pl-scene-canvas');
-      const previous = await page.locator('.pl-label-assets').evaluate(node => node.style.left);
-      await canvas.press('ArrowLeft');
-      await page.waitForFunction((x) => document.querySelector('.pl-label-assets').style.left !== x,
-        previous, { timeout: 3000 });
-      assert.notDeepEqual(await modelBounds(page), box, name + ': rotation');
-      await canvas.press('Home');
+      await checkScene(page, name, info);
     }
   }
   assert.deepEqual(errors, []);

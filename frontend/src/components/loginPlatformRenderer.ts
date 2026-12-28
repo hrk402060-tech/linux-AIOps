@@ -32,7 +32,7 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60);
   const target = new THREE.Vector3(0, -0.12, 0.65);
-  const initialScale = 1.06;
+  const initialScale = 1.03;
   const initialDirection = new THREE.Vector3(0.43, 0.6, 0.67).normalize();
   camera.position.copy(target).addScaledVector(initialDirection, 10);
   const controls = new OrbitControls(camera, canvas);
@@ -44,8 +44,8 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
   controls.dampingFactor = 0.12;
   controls.update();
   controls.saveState();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8f9ba9, 1.05));
-  const sun = new THREE.DirectionalLight(0xfff9f1, 3.6);
+  scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x07111f, 0.62));
+  const sun = new THREE.DirectionalLight(0xeaf3ff, 2.45);
   sun.position.set(-3, 7, 5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -54,14 +54,17 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
   sun.shadow.normalBias = 0.04;
   sun.shadow.radius = 3;
   scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xe0ecff, 1.1);
+  const fill = new THREE.DirectionalLight(0x4c9cff, 0.6);
   fill.position.set(6, 5, -5);
   scene.add(fill);
+  const rimLight = new THREE.DirectionalLight(0x45d8ff, 0.35);
+  rimLight.position.set(-5, 3.5, -4);
+  scene.add(rimLight);
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(18, 18), new THREE.ShadowMaterial({ opacity: 0.19 }),
+    new THREE.PlaneGeometry(18, 18), new THREE.ShadowMaterial({ opacity: 0.26 }),
   );
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.24;
+  ground.position.y = -0.28;
   ground.receiveShadow = true;
   scene.add(ground);
   const { structure, domains } = buildPlatformModel();
@@ -100,7 +103,7 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
   }
 
   function positionLabels(): void {
-    const center = project(structure.localToWorld(new THREE.Vector3(0, 0.76, 0)));
+    const center = project(structure.localToWorld(new THREE.Vector3(0, 0.88, 0)));
     coreLabel.style.left = `${center.x}px`;
     coreLabel.style.top = `${center.y}px`;
     const occupied = [{ left: center.x - coreLabel.offsetWidth / 2 - 5,
@@ -114,7 +117,8 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
       const point = project(domain.group.localToWorld(anchor), front ? 25 : -2);
       const half = element.offsetWidth / 2 + 5;
       const height = element.offsetHeight + 6;
-      const x = THREE.MathUtils.clamp(point.x, half, stage.clientWidth - half);
+      const side = !front && point.y < height ? Math.sign(point.x - center.x) : 0;
+      const x = THREE.MathUtils.clamp(point.x + side * (half + stage.clientHeight * 0.08), half, stage.clientWidth - half);
       const desired = THREE.MathUtils.clamp(point.y, height, stage.clientHeight - 4);
       const candidates = [desired];
       for (let y = height; y <= stage.clientHeight - 4; y += 6) candidates.push(y);
@@ -131,7 +135,7 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
   function fittedDistance(direction: THREE.Vector3): number {
     const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
     const up = new THREE.Vector3().crossVectors(direction, right);
-    const vertical = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.94;
+    const vertical = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 0.965;
     let distance = 1;
     for (const point of fitPoints) {
       const depth = point.dot(direction);
@@ -177,6 +181,18 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
 
   function schedule(): void {
     if (!frame && !disposed) frame = window.requestAnimationFrame(animate);
+  }
+
+  function select(domain: PlatformDomain | null): void {
+    selected = domain;
+    for (const node of domains) {
+      const dimmed = selected !== null && node.id !== selected;
+      const surface = node.route.material;
+      surface.color.setHex(dimmed ? 0x27506f : node.color);
+      surface.emissive.setHex(dimmed ? 0x0b2236 : node.color);
+      surface.emissiveIntensity = selected === null ? 0.34 : dimmed ? 0.16 : 0.7;
+    }
+    schedule();
   }
 
   function resize(): void {
@@ -243,9 +259,8 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
       controls.update();
       schedule();
     },
-    zoom,
+    zoom, select,
     reset(): void {
-      selected = null;
       controls.enableDamping = false;
       controls.reset();
       const distance = fittedDistance(initialDirection);
@@ -254,18 +269,8 @@ export function createPlatformRenderer(options: PlatformRendererOptions): Platfo
       camera.position.copy(target).addScaledVector(initialDirection, distance * initialScale);
       controls.update();
       controls.enableDamping = !reducedMotion.matches;
-      for (const domain of domains) {
-        domain.group.position.y = 0.16;
-        domain.route.material.color.setHex(0xb5c8df);
-      }
-      schedule();
-    },
-    select(domain): void {
-      selected = domain;
-      for (const node of domains) {
-        node.route.material.color.setHex(node.id === selected ? node.color : 0xb5c8df);
-      }
-      schedule();
+      for (const domain of domains) domain.group.position.y = 0.16;
+      select(null);
     },
     dispose(): void {
       disposed = true;

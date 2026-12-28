@@ -634,15 +634,15 @@ body .platform-login .pl-highlights li { display: flex; align-items: center; gap
 body .platform-login .pl-highlights li::before { display: grid; flex: 0 0 18px; place-items: center; width: 18px; height: 18px; color: #7dd3fc; font-size: 10px; font-weight: 700; content: '✓'; background: rgb(59 130 246 / 18%); border: 1px solid rgb(125 211 252 / 25%); border-radius: 50%; }
 body .platform-login .pl-architecture { grid-area: architecture; align-self: center; min-width: 0; padding-top: 0; container-type: inline-size; }
 body .platform-login .pl-scene { position: relative; width: 100%; height: clamp(280px, min(40cqi, calc(100dvh - 430px)), 520px); min-width: 0; }
-body .platform-login .pl-scene-label { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 10px; color: #dbeafe; font-size: 12.5px; background: rgb(15 28 52 / 72%); border: 1px solid rgb(147 197 253 / 18%); border-radius: 10px; backdrop-filter: blur(12px); box-shadow: 0 8px 20px rgb(0 0 0 / 20%); }
+body .platform-login .pl-scene-label { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 11px; color: #e7f4ff; font-size: 12.5px; font-weight: 600; background: rgb(7 20 40 / 84%); border: 1px solid rgb(103 186 255 / 32%); border-radius: 8px; backdrop-filter: blur(12px); box-shadow: 0 6px 16px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 6%); }
 body .platform-login .pl-scene-label svg { color: var(--domain-accent); }
-body .platform-login .pl-scene-label:hover, body .platform-login .pl-scene-label[aria-pressed="true"] { color: #fff; background: rgb(37 99 235 / 35%); box-shadow: 0 0 0 1px rgb(96 165 250 / 50%), 0 8px 24px rgb(0 0 0 / 30%); }
+body .platform-login .pl-scene-label:hover, body .platform-login .pl-scene-label[aria-pressed="true"] { color: #fff; background: rgb(30 84 170 / 82%); border-color: rgb(155 211 255 / 70%); box-shadow: 0 0 0 1px rgb(96 165 250 / 35%), 0 6px 16px rgb(0 0 0 / 32%); }
 body .platform-login .pl-scene-label:focus-visible { outline: 2px solid #60a5fa; outline-offset: 3px; }
 body .platform-login .pl-label-assets { --domain-accent: #60a5fa; }
 body .platform-login .pl-label-monitoring { --domain-accent: #22d3ee; }
 body .platform-login .pl-label-automation { --domain-accent: #a78bfa; }
 body .platform-login .pl-label-governance { --domain-accent: #f472b6; }
-body .platform-login .pl-core-label { color: #fff; font-size: 12px; font-weight: 500; }
+body .platform-login .pl-core-label { padding: 4px 11px; color: #f4fbff; font-size: 14px; font-weight: 650; line-height: 1.45; letter-spacing: 0; white-space: nowrap; background: rgb(2 14 32 / 58%); border: 1px solid rgb(121 199 255 / 35%); border-radius: 7px; text-shadow: 0 1px 2px rgb(0 0 0 / 45%); }
 body .platform-login .pl-fallback-base { background: rgb(30 58 138 / 35%); border-color: rgb(147 197 253 / 25%); box-shadow: 0 8px 0 rgb(15 23 42 / 35%); }
 body .platform-login .pl-fallback-base::before, body .platform-login .pl-fallback-base::after { background: rgb(147 197 253 / 30%); }
 body .platform-login .pl-fallback-core { color: #fff; background: #2563eb; border-radius: 8px; box-shadow: 0 7px 0 #1e40af; }
