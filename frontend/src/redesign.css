@@ -685,6 +685,23 @@ body .platform-login .ant-modal .ant-btn-primary { background: var(--ops-primary
 @media (min-width: 1920px) {
   body .platform-login .pl-identity h1 { font-size: 66px; }
 }
+/* Wide screens: use ~88vw for the login composition, give the extra width to
+   the architecture stage, and keep the login card at its normal 460px width. */
+@media (min-width: 1600px) {
+  body .platform-login .pl-main {
+    max-width: clamp(1440px, 88vw, 2280px);
+    grid-template-columns: minmax(0, 1fr) minmax(420px, 460px);
+    column-gap: clamp(40px, 5vw, 96px);
+  }
+  body .platform-login .pl-identity { max-width: 680px; }
+  body .platform-login .pl-scene {
+    height: clamp(280px, min(42cqi, calc(100dvh - 560px)), 640px);
+  }
+  body .platform-login .pl-header,
+  body .platform-login .pl-footer {
+    padding-inline: max(clamp(24px, 4vw, 56px), calc((100vw - min(88vw, 2280px)) / 2 + 64px));
+  }
+}
 @media (max-width: 1100px) {
   .app-layout .dashboard-preview-page .dash-deck-focus, .app-layout .dashboard-preview-page .dash-deck-ops, .app-layout .dashboard-preview-page .dash-deck-service { grid-template-columns: minmax(0, 1fr); }
   body .platform-login .pl-main { grid-template-columns: minmax(0, 1.05fr) minmax(380px, 420px); column-gap: 36px; padding-inline: 36px; }

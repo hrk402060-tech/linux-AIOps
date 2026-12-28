@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const output = process.env.VISUAL_OUTPUT || '/tmp/sentinel-login-responsive';
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 const sizes = [
-  ['wide', 2560, 1440], ['desktop', 1920, 1080], ['zoom110', 1745, 900],
+  ['wide', 2560, 1440], ['capture', 2543, 1246], ['scaled', 2260, 1108],
+  ['desktop', 1920, 1080], ['zoom110', 1745, 900], ['edge', 1600, 900],
   ['laptop', 1440, 900], ['short', 1366, 768], ['compact', 1280, 720],
   ['zoom150', 1280, 640], ['tablet-landscape', 1024, 768],
   ['tablet', 768, 1024], ['mobile', 390, 844], ['small', 320, 568],
@@ -18,71 +20,107 @@ const sizes = [
   ['break600', 600, 800], ['break601', 601, 801],
   ['break1250', 1250, 800], ['break1251', 1251, 801],
 ];
+
+/** Sample the visible Three.js model, not just the canvas element's dimensions. */
+async function modelBounds(page) {
+  return page.locator('.pl-scene-canvas').evaluate((canvas) => {
+    const sample = document.createElement('canvas');
+    sample.width = canvas.clientWidth;
+    sample.height = canvas.clientHeight;
+    const context = sample.getContext('2d');
+    context.drawImage(canvas, 0, 0, sample.width, sample.height);
+    const pixels = context.getImageData(0, 0, sample.width, sample.height).data;
+    let left = sample.width, right = 0, top = sample.height, bottom = 0, count = 0;
+    for (let i = 3; i < pixels.length; i += 4) {
+      if (pixels[i] < 190) continue;
+      const x = (i >> 2) % sample.width, y = Math.floor((i >> 2) / sample.width);
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      count++;
+    }
+    return { left, right, top, bottom, count };
+  });
+}
+
+/** Test the built bundle offline by default. Never submit a real login. */
+async function openLogin(page) {
+  const url = process.env.APP_URL || 'http://login.test/';
+  const dist = new URL('../frontend/dist/', import.meta.url);
+  await page.route('**/*', (route) => {
+    const request = route.request();
+    const { pathname, origin } = new URL(request.url());
+    if (request.method() !== 'GET' || origin !== new URL(url).origin) return route.abort();
+    if (process.env.APP_URL) return route.continue();
+    if (pathname === '/api/v1/auth/identity/options') return route.fulfill({
+      json: { local_login_enabled: true, ldap_enabled: false, oidc_enabled: false },
+    });
+    if (pathname.startsWith('/api/')) return route.fulfill({ status: 401, json: {} });
+    if (pathname !== '/' && !/^\/assets\/[\w.-]+$/.test(pathname)) return route.abort();
+    return route.fulfill({ path: fileURLToPath(new URL(pathname === '/' ? 'index.html' : pathname.slice(1), dist)) });
+  });
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.locator('.pl-auth input[autocomplete=username]').waitFor();
+}
+
+/** @param {import('playwright').Page} page */
+async function geometry(page) {
+  return page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const panel = rect('.pl-auth'), intro = rect('.pl-identity'), stage = rect('.pl-scene');
+    const form = rect('.pl-auth form'), button = rect('.pl-submit');
+    const w = document.documentElement.clientWidth;
+    const labels = [...document.querySelectorAll('.pl-scene-label, .pl-core-label')].map((el) => el.getBoundingClientRect());
+    const separate = labels.every((a, i) => labels.slice(i + 1).every((b) =>
+      a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top));
+    return {
+      left: Math.round(intro.left), right: Math.round(w - panel.right), card: Math.round(panel.width),
+      stage: [Math.round(stage.width), Math.round(stage.height)],
+      overflow: document.documentElement.scrollWidth - w, scroll: document.documentElement.scrollHeight - innerHeight,
+      formInside: form.left >= panel.left && form.right <= panel.right,
+      separate: stage.width ? separate && stage.right <= panel.left && intro.bottom <= stage.top : intro.bottom <= panel.top,
+      buttonVisible: button.top >= 0 && button.bottom <= innerHeight,
+    };
+  });
+}
+
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  // Authentication is stubbed: layout checks must never create real login attempts.
-  await page.route('**/api/v1/auth/login', (route) => route.fulfill({
-    status: 401, json: { detail: 'Visual validation only' },
-  }));
-  await page.goto(process.env.APP_URL || 'http://localhost:8088', { waitUntil: 'networkidle' });
+  await openLogin(page);
   for (const [name, width, height] of sizes) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForTimeout(200);
-    const geometry = await page.evaluate(() => {
-      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
-      const panel = rect('.access-panel');
-      const form = rect('.access-panel form');
-      const intro = rect('.access-intro');
-      const title = rect('.access-intro h1');
-      const scene = rect('.access-scene');
-      const copy = rect('.access-capabilities');
-      const button = rect('.access-submit');
-      return {
-        overflow: document.documentElement.scrollWidth > innerWidth,
-        fullHeight: rect('.access-layout').height >= innerHeight,
-        formWidth: form.width, formInside: form.left >= panel.left && form.right <= panel.right,
-        titleInside: title.left >= intro.left && title.right <= intro.right,
-        separate: scene.width > 0 && (scene.right + 20 <= copy.left || scene.bottom + 20 <= copy.top),
-        buttonVisible: button.top >= 0 && button.bottom <= innerHeight,
-        formFirst: panel.top === 0 && intro.top >= panel.bottom,
-      };
-    });
-    assert.equal(geometry.overflow, false, name + ': horizontal overflow');
-    assert.ok(geometry.fullHeight, name + ': must fill browser');
-    assert.ok(geometry.formWidth <= 440 && geometry.formInside, name + ': form bounds');
-    assert.ok(geometry.titleInside && geometry.separate, name + ': composition overlap');
-    if (height >= 568) assert.ok(geometry.buttonVisible, name + ': login below first viewport');
-    if (width <= 1000) assert.ok(geometry.formFirst, name + ': small screens must prioritize login');
-    for (const state of ['idle', 'input', 'closed', 'loading', 'failure', 'success', 'welcome', 'wave']) {
-      await page.locator('.login-companion').evaluate((node, next) => {
-        node.className = 'login-companion pet-' + next;
-        node.dataset.state = next;
-      }, state);
-      await page.mouse.move(width - 10, height / 2);
-      for (const delay of [350, 500, 650]) {
-        await page.waitForTimeout(delay);
-        assert.ok(await page.locator('.access-scene').evaluate((node) => {
-          const box = node.getBoundingClientRect();
-          const terminal = node.querySelector('.access-terminal').getBoundingClientRect();
-          return [...node.querySelectorAll('.character-head, .character-body, .character-hand')].every((part) => {
-            const bounds = part.getBoundingClientRect();
-            return bounds.left >= box.left - 1 && bounds.right <= box.right + 1 && bounds.top >= terminal.bottom + 8;
-          });
-        }), name + ': animated character outside scene in ' + state);
-      }
+    if (width > 900) await page.locator('.pl-scene[data-ready=true]').waitFor({ timeout: 10000 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const info = await geometry(page);
+    console.log(name, JSON.stringify(info));
+    assert.equal(info.overflow, 0, name + ': horizontal overflow');
+    assert.ok(info.formInside && info.separate, name + ': overlapping content');
+    if (width >= 1600) {
+      assert.equal(info.card, 460, name + ': card width');
+      assert.ok(Math.abs(info.left - info.right) <= 1 && info.left < width * 0.12, name + ': wide gutters');
+      if (height >= 900) assert.equal(info.scroll, 0, name + ': unnecessary vertical scroll');
     }
-    await page.locator('.login-companion').evaluate((node) => {
-      node.className = 'login-companion pet-idle';
-      node.dataset.state = 'idle';
-    });
+    if (height >= 760) assert.ok(info.buttonVisible, name + ': login below fold');
+    if (width <= 900) assert.equal(info.stage[0], 0, name + ': scene hidden on mobile');
     await page.screenshot({ path: output + '/' + name + '.png', fullPage: true });
-    await page.getByLabel('密码', { exact: true }).fill('visual-only');
-    await page.getByRole('button', { name: /登\s*录/ }).scrollIntoViewIfNeeded();
-    assert.ok(await page.getByRole('button', { name: /登\s*录/ }).isVisible());
-    console.log(name + ': responsive layout and animation bounds passed');
+    if (['capture', 'scaled', 'desktop', 'laptop'].includes(name)) {
+      const box = await modelBounds(page);
+      console.log(name, 'model', box);
+      assert.ok(box.count > 10000 && box.left > 0 && box.right < info.stage[0] - 1
+        && box.top > 0 && box.bottom < info.stage[1] - 1, name + ': canvas blank or clipped');
+      if (width >= 2200) assert.ok(box.right - box.left >= 380, name + ': model too small');
+      const canvas = page.locator('.pl-scene-canvas');
+      const previous = await page.locator('.pl-label-assets').evaluate(node => node.style.left);
+      await canvas.press('ArrowLeft');
+      await page.waitForFunction((x) => document.querySelector('.pl-label-assets').style.left !== x,
+        previous, { timeout: 3000 });
+      assert.notDeepEqual(await modelBounds(page), box, name + ': rotation');
+      await canvas.press('Home');
+    }
   }
   assert.deepEqual(errors, []);
 } finally {
