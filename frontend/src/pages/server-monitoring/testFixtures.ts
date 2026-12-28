@@ -17,9 +17,10 @@ export function assetFixture(asset_id: string, metrics: Record<string, unknown> 
     resource_statuses: { cpu: 'normal', memory: 'normal', disk: 'normal', load: 'normal' } };
 }
 export function fleetFixture(): FleetOverview {
-  return { generated_at: new Date().toISOString(), stale_after_seconds: 900,
+  return { stale_after_seconds: 900,
     assets: [assetFixture('a', { cpu_count: 8, cpu_percent: 20, memory_percent: 45, disk_percent: 30, load_1m: 1.2 }),
-      { ...assetFixture('b', { cpu_percent: 5 }), latest_snapshot: { ...snapshotFixture('b'), status: 'offline' } }] };
+      { ...assetFixture('b', { cpu_percent: 5 }), latest_snapshot: { ...snapshotFixture('b'), status: 'offline' } }],
+    generated_at: new Date().toISOString() };
 }
 export const trendsFixture: FleetTrends = {
   generated_at: new Date().toISOString(), bucket_seconds: 3600, stale_after_seconds: 900,

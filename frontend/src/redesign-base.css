@@ -191,8 +191,6 @@ button, input, select, textarea { font-family: inherit; }
 .app-layout .fleet-kpi.is-warning > span { color: #b77909; background: #fff7e6; }
 .app-layout .fleet-kpi.is-critical > span { color: #d7434d; background: #fff0f1; }
 .app-layout .fleet-neutral-badge { padding: 5px 12px; color: #6c8378; font-size: 12px; background: #fff; border: 1px solid #e2ebe6; border-radius: 999px; }
-.app-layout .fleet-distribution-bar { height: 9px; gap: 4px; background: #edf2ef; border-radius: 999px; }
-.app-layout .fleet-distribution-bar i { border-radius: 999px; }
 .app-layout .fleet-card { overflow: hidden; background: #fff; border: 1px solid #e2ebe6; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); transition: border-color .16s ease, box-shadow .16s ease; }
 .app-layout .fleet-card:hover { border-color: #a9d5c3; box-shadow: 0 2px 4px rgb(15 43 31 / 4%), 0 24px 38px -28px rgb(15 62 45 / 40%); }
 .app-layout .fleet-card.is-selected { border-color: var(--ops-primary); box-shadow: 0 0 0 1px var(--ops-primary), var(--ops-shadow-card); }

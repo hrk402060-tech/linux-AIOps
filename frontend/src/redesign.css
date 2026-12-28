@@ -296,11 +296,6 @@ button, input, select, textarea { font-family: inherit; }
 .app-layout .fleet-kpi.is-warning > span { color: #d97706; background: #fff7e6; }
 .app-layout .fleet-kpi.is-critical > span { color: #e5484d; background: #fff1f0; }
 .app-layout .fleet-kpi.is-neutral > span { color: #64748b; background: #f1f5f9; }
-.app-layout .fleet-distribution-bar { height: 8px; gap: 4px; background: #e9eff7; border-radius: 999px; }
-.app-layout .fleet-distribution-bar i { border-radius: 999px; }
-.app-layout .fleet-distribution i.is-online { background: #12b76a; }
-.app-layout .fleet-distribution i.is-offline, .app-layout .fleet-distribution i.is-failed { background: #f04438; }
-.app-layout .fleet-distribution i.is-stale { background: #f79009; }
 .app-layout .fleet-neutral-badge { padding: 5px 12px; color: #64748b; font-size: 12px; background: #f8fafc; border: 1px solid #e4ebf3; border-radius: 999px; }
 .app-layout .fleet-card { overflow: hidden; background: #fff; border: 1px solid #e3ebf3; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); transition: border-color .16s ease, box-shadow .16s ease; }
 .app-layout .fleet-card:hover { border-color: #bcd4fa; box-shadow: 0 2px 4px rgb(15 23 42 / 4%), 0 20px 36px -24px rgb(37 99 235 / 36%); }

@@ -49,6 +49,10 @@ describe('server monitoring preview', () => {
     expect(screen.getByRole('status', { name: '正在加载服务器监控' })).toBeInTheDocument();
     expect(screen.queryByText('0')).not.toBeInTheDocument();
     await screen.findByText('GitLab');
+    expect(screen.queryByLabelText('服务器状态分布')).not.toBeInTheDocument();
+    expect(screen.queryByText('连接与采集')).not.toBeInTheDocument();
+    expect(screen.getByText('在线服务器')).toBeInTheDocument();
+    expect(within(screen.getByTestId('server-a')).getByText('在线')).toBeInTheDocument();
     const offline = within(screen.getByTestId('server-b'));
     expect(offline.getByText('离线')).toBeInTheDocument();
     expect(offline.getAllByText('—')).toHaveLength(4);

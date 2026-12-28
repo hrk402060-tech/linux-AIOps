@@ -26,20 +26,15 @@
 .fleet-kpi.is-normal > span { color: #0f8d7f; background: #eaf8f3; }
 .fleet-kpi.is-warning > span { color: #b77909; background: #fff7e6; }
 .fleet-kpi.is-critical > span { color: #d7434d; background: #fff0f1; }
-.fleet-distribution { display: flex; align-items: center; gap: 20px; padding: 18px 0; font-size: 12px; flex-wrap: wrap; }
-.fleet-distribution strong { font-weight: 500; white-space: nowrap; }
-.fleet-distribution-bar { display: flex; height: 7px; flex: 1; min-width: 140px; background: #dce2e9; border-radius: 3px; overflow: hidden; gap: 3px; }
-.fleet-distribution-labels { display: flex; flex-wrap: wrap; gap: 13px; color: #6d7b90; }
-.fleet-distribution-labels > span, .fleet-connection { display: inline-flex; gap: 6px; align-items: center; }
-.fleet-distribution-labels i, .fleet-connection i { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
-.fleet-distribution i.is-online, .fleet-connection.is-online i { background: #0d9488; }
-.fleet-distribution i.is-offline, .fleet-distribution i.is-failed, .fleet-connection.is-offline i, .fleet-connection.is-failed i { background: #dc3545; }
-.fleet-distribution i.is-stale, .fleet-connection.is-stale i { background: #c58a14; }
-.fleet-distribution i.is-disabled, .fleet-distribution i.is-uncollected { background: #a5afbc; }
-.fleet-connection { font-size: 12px; color: #6c7c90; white-space: nowrap; }
+.fleet-connection { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: #6c7c90; white-space: nowrap; }
+.fleet-connection i { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
+.fleet-connection.is-online i { background: #0d9488; }
+.fleet-connection.is-offline i, .fleet-connection.is-failed i { background: #dc3545; }
+.fleet-connection.is-stale i { background: #c58a14; }
 .fleet-connection.is-online { color: #0f897b; }
 .fleet-connection.is-offline, .fleet-connection.is-failed { color: #ce3d4c; }
 .fleet-connection.is-stale { color: #b77909; }
+.fleet-kpis + .fleet-list-heading { margin-top: 16px; }
 .fleet-list-heading { padding: 1px 0 12px; }
 .fleet-list-heading h2, .fleet-section-heading h2 { font-size: 16px; font-weight: 650; }
 .fleet-list-heading h2 span { color: #8b96a5; font-size: 13px; font-weight: 400; padding-left: 6px; }
@@ -164,8 +159,6 @@
   .fleet-updated { margin-left: 0; font-size: 10px; }
   .fleet-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fleet-kpi { min-height: 72px; }
-  .fleet-distribution { gap: 10px; }
-  .fleet-distribution-labels { width: 100%; gap: 10px; font-size: 11px; }
   .fleet-card-button { padding: 14px; }
   .fleet-card-heading { gap: 8px; }
   .fleet-card-title small span { display: block; }
