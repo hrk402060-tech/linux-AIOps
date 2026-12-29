@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, expect, it, vi } from 'vitest';
 import { ActiveEventsTab } from './ActiveEventsTab';
 import type { SecurityEvent } from '../../api/events';
+import { applyPlatformPreferences, defaultPlatformPreferences } from '../../utils/platformPreferences';
 
 const row: SecurityEvent = {
   id: 'knowledge:1', source: 'knowledge', title: '知识库同步失败', severity: 'high',
@@ -22,7 +23,127 @@ function setup(items = events, role: 'admin' | 'auditor' | 'operator' = 'admin',
   render(<ActiveEventsTab currentUser={{ role, permissions }} />);
   return request;
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  applyPlatformPreferences(defaultPlatformPreferences);
+});
+
+async function openPolicy() {
+  applyPlatformPreferences({ ...defaultPlatformPreferences, timezone: 'Asia/Kathmandu' });
+  const request = setup([row]);
+  await screen.findByText(row.title);
+  function asset(id: string, start: string | null, end: string | null) {
+    return { asset_id: id, asset_name: `服务器 ${id}`, policy: {
+      asset_id: id, cpu_threshold: 85, memory_threshold: 85, swap_threshold: 80,
+      disk_threshold: 85, inode_threshold: 85, load_threshold: 8, duration_minutes: 5,
+      recovery_notify: true, maintenance_start: start, maintenance_end: end, severity_rules: { cpu: {} },
+    } };
+  }
+  const assets = [
+    asset('A', '2026-12-01T20:30:00', '2026-12-01T21:00:00Z'),
+    asset('B', '2026-12-13T12:00:00+08:00', '2026-12-13T13:00:00+08:00'),
+    asset('C', null, null),
+  ];
+  request.mockResolvedValueOnce(await response({ assets }));
+  fireEvent.click(screen.getByRole('button', { name: '告警策略' }));
+  const modal = await screen.findByRole('dialog', { name: '服务器告警策略' });
+  const dialog = within(modal);
+  const select = async (id: string) => {
+    fireEvent.mouseDown(dialog.getByRole('combobox', { name: '策略服务器' }));
+    fireEvent.click(await screen.findByText(`服务器 ${id}`, { selector: '.ant-select-item-option-content' }));
+  };
+  const values = () => Array.from(modal.querySelectorAll<HTMLInputElement>('.ant-picker input'), input => input.value);
+  const patches = () => request.mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+  await select('A');
+  return { request, assets, dialog, modal, select, values, patches };
+}
+
+it('binds persisted maintenance windows to the selected host in the platform timezone', async () => {
+  const { select, values, patches } = await openPolicy();
+  expect(screen.getByText(/维护窗口.*Asia\/Kathmandu/)).toBeVisible();
+  expect(values()).toEqual(['2026-12-02 02:15:00', '2026-12-02 02:45:00']);
+  await select('B');
+  expect(values()).toEqual(['2026-12-13 09:45:00', '2026-12-13 10:45:00']);
+  await select('C');
+  expect(values()).toEqual(['', '']);
+  expect(patches()).toEqual([]);
+});
+
+it('converts changes to one maintenance boundary back to UTC without shifting the other', async () => {
+  const { dialog, modal, patches } = await openPolicy();
+  const [start, end] = modal.querySelectorAll<HTMLInputElement>('.ant-picker input');
+  fireEvent.focus(end);
+  fireEvent.change(end, { target: { value: '2026-12-02 02:55:00' } });
+  fireEvent.keyDown(end, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  fireEvent.focus(start);
+  fireEvent.keyDown(start, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  const save = dialog.getByRole('button', { name: /OK|确\s*定/ });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  await screen.findByText('告警策略已更新');
+  expect(patches()).toEqual([['/api/v1/monitoring/assets/A/policy', {
+    maintenance_start: '2026-12-01T20:30:00.000Z', maintenance_end: '2026-12-01T21:10:00.000Z',
+  }]]);
+});
+
+it('blocks policy writes during incomplete input and allows reverting that input', async () => {
+  const { dialog, modal, patches, values } = await openPolicy();
+  const save = dialog.getByRole('button', { name: /OK|确\s*定/ });
+  fireEvent.click(dialog.getByRole('switch'));
+  expect(save).toBeEnabled();
+  const start = modal.querySelector<HTMLInputElement>('.ant-picker input')!;
+  fireEvent.change(start, { target: { value: '2026-12-' } });
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
+  expect(patches()).toEqual([]);
+  fireEvent.click(dialog.getByRole('button', { name: '撤销未确认时间' }));
+  expect(values()).toEqual(['2026-12-02 02:15:00', '2026-12-02 02:45:00']);
+  expect(save).toBeEnabled();
+});
+
+it('drops unsaved changes when the selected host leaves the authorized list', async () => {
+  const { request, dialog, values, patches } = await openPolicy();
+  fireEvent.click(dialog.getByRole('switch'));
+  request.mockResolvedValueOnce(await response({ assets: [] }));
+  fireEvent.focus(window);
+  await waitFor(() => expect(values()).toEqual([]));
+  const save = dialog.getByRole('button', { name: /OK|确\s*定/ });
+  expect(save).toBeDisabled();
+  fireEvent.click(save);
+  expect(patches()).toEqual([]);
+});
+
+it('clears only the selected window and retains the cleared draft for retry on save failure', async () => {
+  const { request, dialog, modal, values, patches, select } = await openPolicy();
+  await select('B');
+  fireEvent.click(modal.querySelector('.ant-picker-clear')!);
+  expect(values()).toEqual(['', '']);
+  request.mockResolvedValueOnce({ ok: false, json: async () => ({}) });
+  const save = dialog.getByRole('button', { name: /OK|确\s*定/ });
+  fireEvent.click(save);
+  await screen.findByText('事件请求失败，请检查权限或重试');
+  expect(values()).toEqual(['', '']);
+  const patch = ['/api/v1/monitoring/assets/B/policy', { maintenance_start: null, maintenance_end: null }];
+  expect(patches()).toEqual([patch]);
+  fireEvent.click(save);
+  await screen.findByText('告警策略已更新');
+  expect(patches()).toEqual([patch, patch]);
+});
+
+it('overlays local policy edits on renewed windows without submitting unrelated fields', async () => {
+  const { request, assets, dialog, values, patches } = await openPolicy();
+  fireEvent.click(dialog.getByRole('switch'));
+  request.mockResolvedValueOnce(await response({ assets: [{ ...assets[0], policy: {
+    ...assets[0].policy, maintenance_start: '2026-12-01T20:45:00Z',
+  } }] }));
+  fireEvent.focus(window);
+  await waitFor(() => expect(values()).toEqual(['2026-12-02 02:30:00', '2026-12-02 02:45:00']));
+  expect(dialog.getByRole('switch')).not.toBeChecked();
+  fireEvent.click(dialog.getByRole('button', { name: /OK|确\s*定/ }));
+  await screen.findByText('告警策略已更新');
+  expect(patches()).toEqual([['/api/v1/monitoring/assets/A/policy', { recovery_notify: false }]]);
+});
 
 it('groups only equivalent records on the current page and targets the exact child on submit', async () => {
   const request = setup([...events, ...[

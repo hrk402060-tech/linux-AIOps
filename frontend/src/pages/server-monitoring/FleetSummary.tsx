@@ -14,6 +14,7 @@ export function FleetSummary({ counts, filter, onChange }: {
   ] as const;
   return <div className="fleet-kpis" role="group" aria-label="服务器快捷筛选">
     {values.map(({ key, name, icon: Icon, tone, unit }) => <button type="button" key={key}
+      title={key === 'attention' && counts.maintenance ? `维护中 ${counts.maintenance} 台未计入` : undefined}
       className={`fleet-kpi is-${counts[key] ? tone : 'neutral'}`} aria-pressed={filter === key}
       onClick={() => onChange(filter === key ? 'all' : key)}>
       <span><Icon size={19} /></span>

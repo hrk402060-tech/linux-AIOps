@@ -5,6 +5,8 @@ import re
 import time
 from typing import TYPE_CHECKING
 
+from paramiko import SSHException
+
 from src.models.asset import Asset
 from src.models.credential import Credential
 from src.services.scan_engine import ScanCollectionError, _connect, _execute
@@ -57,6 +59,9 @@ def collect_metrics(
                 "docker ps --format '{{.Names}}\t{{.Image}}\t{{.Status}}' | head -n 101",
             )),
         }
+    except (EOFError, OSError, SSHException, ValueError, IndexError, OverflowError) as exc:
+        # The SSH session was established; a failed command is not proof of an outage.
+        raise ScanCollectionError("监控指标采集失败") from exc
     finally:
         client.close()
 

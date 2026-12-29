@@ -126,7 +126,7 @@ def test_fleet_classifies_only_recorded_failures_without_changing_snapshots(
     auth = ScanCollectionError(_connection_error_message(AuthenticationException("private-marker")))
     timeout = ScanCollectionError(_connection_error_message(TimeoutError("private-marker")))
     cases = {
-        "auth": ("offline", _failure_message(auth), "ssh"),
+        "auth": ("offline", _failure_message(auth), "authentication"),
         "timeout": ("offline", _failure_message(timeout), "ssh"),
         "interrupted": ("offline", _failure_message(EOFError("private-marker")), "ssh"),
         "metrics": ("offline", _failure_message(ScanCollectionError("private-marker")), "collection"),

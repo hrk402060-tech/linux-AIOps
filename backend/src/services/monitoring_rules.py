@@ -4,6 +4,14 @@ from math import isfinite
 from src.models.monitoring import MonitoringSnapshot
 from src.schemas.monitoring_rules import MonitoringSeverityRules, SeverityThresholds
 
+METRICS = {
+    "cpu_percent": ("cpu_threshold", "CPU 使用率"),
+    "memory_percent": ("memory_threshold", "内存使用率"),
+    "swap_percent": ("swap_threshold", "Swap 使用率"),
+    "disk_percent": ("disk_threshold", "磁盘使用率"),
+    "inode_percent": ("inode_threshold", "inode 使用率"),
+    "load_1m": ("load_threshold", "1 分钟负载"),
+}
 METRIC_KEYS = {
     "cpu": "cpu_percent", "memory": "memory_percent",
     "disk": "disk_percent", "load": "load_1m",
@@ -26,10 +34,27 @@ def valid_number(value: object, maximum: float | None = None) -> float | None:
     return number
 
 
-def metric_value(metrics: dict[str, object], resource: str) -> float | None:
-    value = valid_number(metrics.get(METRIC_KEYS[resource]), None if resource == "load" else 100)
-    if resource == "disk" and metrics.get("disk_observed") is False:
+def observed_value(metrics: dict[str, object], metric: str) -> float | None:
+    # Older snapshots lack observation flags; newer collectors mark placeholder zeros.
+    if metrics.get(f"{metric.removesuffix('_percent')}_observed", True) is not True:
         return None
+    return valid_number(metrics.get(metric), None if metric == "load_1m" else 100)
+
+
+def alert_value(metrics: dict[str, object], metric: str, threshold: float) -> float | None:
+    value = observed_value(metrics, metric)
+    # A partial maximum can prove a breach, but cannot prove every partition recovered.
+    if metric == "inode_percent" and value is not None and value <= threshold:
+        disks = metrics.get("disks")
+        if isinstance(disks, list) and any(
+            not isinstance(disk, dict) or observed_value(disk, metric) is None for disk in disks
+        ):
+            return None
+    return value
+
+
+def metric_value(metrics: dict[str, object], resource: str) -> float | None:
+    value = observed_value(metrics, METRIC_KEYS[resource])
     if value is None or resource != "load":
         return value
     cores = valid_number(metrics.get("cpu_count"))

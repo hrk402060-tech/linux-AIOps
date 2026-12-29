@@ -31,7 +31,10 @@ export function ServerCard({ asset, expanded, onToggle }: { asset: FleetAsset; e
       aria-label={`${expanded ? '收起' : '查看'} ${asset.asset_name} 监控详情`} onClick={onToggle}>
       <div className="fleet-card-heading"><span className="fleet-server-icon"><Server size={22} /></span>
         <div className="fleet-card-title"><strong>{asset.asset_name}</strong><small>{asset.host} <span>· {asset.group_name || '未分组'}</span></small></div>
-        <span className={`fleet-connection is-${status}`}><i />{connectionLabels[status]}</span>
+        <span className="fleet-statuses">
+          <span className={`fleet-connection is-${status}`}><i />{connectionLabels[status]}</span>
+          {asset.inMaintenance && <span className="fleet-maintenance">维护中</span>}
+        </span>
         <ChevronDown className="fleet-expand-icon" size={18} />
       </div>
       <div className="fleet-card-resources">{metrics.map(({ key, field, name, icon: Icon }) => <div key={key}>

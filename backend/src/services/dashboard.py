@@ -83,7 +83,7 @@ def _asset_summary(rows: DashboardRows) -> dict[str, int]:
         "total": len(assets),
         "online": sum(latest.get(item.id) is not None and latest[item.id].status == "online" for item in enabled),
         "offline": sum(latest.get(item.id) is not None and latest[item.id].status == "offline" for item in enabled),
-        "unknown": sum(item.id not in latest for item in enabled),
+        "unknown": sum(item.id not in latest or latest[item.id].status not in {"online", "offline"} for item in enabled),
         "disabled": sum(item.lifecycle_status == AssetLifecycleStatus.DISABLED for item in assets),
     }
 

@@ -7,7 +7,7 @@ export const stateLabels: Record<ResourceState, string> = {
 };
 export const connectionLabels: Record<string, string> = {
   online: '在线', ssh: 'SSH 连接失败', failed: '采集失败', offline: '离线', stale: '数据过期',
-  disabled: '停用', uncollected: '未采集',
+  authentication: 'SSH 认证失败', disabled: '停用', uncollected: '未采集',
 };
 export function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -21,9 +21,13 @@ export function connection(asset: FleetAsset): string {
   if (!asset.latest_snapshot) return 'uncollected';
   if (asset.stale) return 'stale';
   if (asset.latest_snapshot.status === 'online') return 'online';
-  if (asset.failure_kind === 'ssh') return 'ssh';
+  if (asset.failure_kind === 'ssh' || asset.failure_kind === 'authentication') return asset.failure_kind;
   if (asset.failure_kind === 'collection') return 'failed';
   return asset.latest_snapshot.status === 'offline' ? 'offline' : 'failed';
+}
+export function matchesFleetStatus(asset: FleetAsset, status?: string): boolean {
+  if (status === 'maintenance') return !!asset.inMaintenance;
+  return !status || connection(asset) === status;
 }
 export function metric(asset: FleetAsset, key: string): number | null {
   if (key === 'disk_percent' && asset.latest_snapshot?.metrics.disk_observed === false) return null;

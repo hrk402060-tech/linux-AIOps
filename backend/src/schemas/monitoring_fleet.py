@@ -8,7 +8,7 @@ from src.schemas.monitoring import MonitoringPolicyResponse, MonitoringSnapshotR
 ResourceStatus = Literal[
     "unknown", "normal", "pending_warning", "warning", "pending_critical", "critical",
 ]
-FailureKind = Literal["ssh", "collection"]
+FailureKind = Literal["ssh", "authentication", "collection"]
 
 
 class MonitoringResourceStatuses(BaseModel):

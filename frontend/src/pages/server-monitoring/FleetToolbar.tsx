@@ -14,7 +14,8 @@ export function useFleetFilters() {
   const [hours, setHours] = usePageState('monitoring:hours', 24);
   const [filter, setFilter] = usePageState<FleetFilter>('monitoring:shortcut', 'all');
   const changeStatus = (value: string | undefined) => {
-    if (value && ((filter === 'online' && value !== 'online') || (filter === 'attention' && value === 'disabled'))) {
+    if (value && ((filter === 'online' && value !== 'online')
+      || (filter === 'attention' && (value === 'disabled' || value === 'maintenance')))) {
       setFilter('all');
     }
     setStatus(value);
@@ -54,7 +55,7 @@ export function FleetToolbar({ filters, groups, updatedAt, busy, onRefresh }: {
         <Select aria-label="服务器分组" placeholder="全部分组" allowClear value={group} onChange={setGroup}
           options={groups.map((value) => ({ value, label: value }))} />
         <Select aria-label="服务器状态" placeholder="全部状态" allowClear value={status} onChange={setStatus}
-          options={Object.entries(connectionLabels).map(([value, label]) => ({ value, label }))} />
+          options={Object.entries({ ...connectionLabels, maintenance: '维护中' }).map(([value, label]) => ({ value, label }))} />
         <Select aria-label="趋势时间范围" value={hours} onChange={setHours}
           options={[1, 6, 24].map((value) => ({ value, label: `最近 ${value} 小时` }))} />
       </div>

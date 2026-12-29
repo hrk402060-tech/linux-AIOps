@@ -18,8 +18,8 @@ from test_feature_permissions import save_permissions
 from test_user_asset_scope_alerts import _sign_in, _user
 
 
-@pytest.fixture
-def selects(database_session: Session) -> Generator[list[str], None, None]:
+@pytest.fixture(name="selects")
+def capture_selects(database_session: Session) -> Generator[list[str], None, None]:
     queries: list[str] = []
     # TestClient propagates the current context to requests, but not to pre-existing schedulers.
     measuring = ContextVar("measuring", default=False)

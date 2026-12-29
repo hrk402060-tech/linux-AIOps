@@ -37,7 +37,9 @@ export function ServerDetails({ asset, hours, revision, gapSeconds, canManage, o
         <Tooltip trigger={['hover', 'click', 'focus']} title={`持续 ${rule.duration_minutes} 分钟的有效采样才确认状态，采集中断重新计时。${cores === null
           ? '核数未知，负载不判定。' : `每核负载关注 ≥ ${rule.load.warning}，超限 ≥ ${rule.load.critical}。`}`}>
           <Button type="text" size="small" aria-label="资源判定规则" icon={<Info size={15} />} />
-        </Tooltip></p></div>
+        </Tooltip></p>
+      {asset.inMaintenance && <p><span className="fleet-maintenance">维护中</span> {timestamp(asset.policy.maintenance_start)} 至 {timestamp(asset.policy.maintenance_end)}</p>}
+    </div>
       <div className="fleet-detail-actions">
         {canManage ? <><Button icon={<Settings2 size={15} />} onClick={onEditRules}>资源规则</Button>
           <Button icon={<RefreshCw size={15} />} loading={collection.busy} disabled={asset.lifecycle_status !== 'enabled'} onClick={() => void collect()}>重新采集</Button></> : null}

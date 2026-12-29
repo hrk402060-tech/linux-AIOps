@@ -12,10 +12,11 @@ from test_asset_scope_dashboard import _context
 from test_dashboard_api import _finding, _task
 from test_dashboard_platform import _asset
 from test_feature_permissions import save_permissions
+from test_management_reads import capture_selects as capture_selects
 from test_user_asset_scope_alerts import _sign_in
 
 
-pytest_plugins = ("test_management_reads", "test_feature_permissions")
+pytest_plugins = ("test_feature_permissions",)
 PATH = "/api/v1/dashboard"
 SECTIONS = {
     "operations": {"operations", "attention_items", "attention_total", "active_alerts"},

@@ -167,7 +167,7 @@ def test_collection_failure_does_not_return_sensitive_exception_text(client: Tes
     ):
         response = client.post(f"/api/v1/monitoring/assets/{asset_id}/collect")
     assert response.status_code == 201, response.text
-    assert response.json()["status"] == "offline"
+    assert response.json()["status"] == "failed"
     assert sensitive_marker not in response.text
     assert "remote error" not in response.text
 

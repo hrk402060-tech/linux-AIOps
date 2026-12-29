@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from src.services.scan_engine import ScanCollectionError
 
 
 METRICS = {
@@ -23,11 +22,12 @@ def _asset(client: TestClient) -> str:
         "name": "Monitor reader", "credential_type": "password",
         "username": "readonly", "secret": "never-return-monitor-secret",
     }).json()
-    response = client.post("/api/v1/assets", json={
-        "name": "monitor-node-01", "host": "10.0.0.21", "ssh_port": 22,
-        "os_family": "openeuler", "environment": "production",
-        "group_name": "核心业务", "credential_id": credential["id"], "labels": [],
-    })
+    with patch("src.services.assets.open_client"):
+        response = client.post("/api/v1/assets", json={
+            "name": "monitor-node-01", "host": "10.0.0.21", "ssh_port": 22,
+            "os_family": "openeuler", "environment": "production",
+            "group_name": "核心业务", "credential_id": credential["id"], "labels": [],
+        })
     return response.json()["id"]
 
 
@@ -92,8 +92,7 @@ def test_offline_state_is_audited_and_recovers(client: TestClient) -> None:
         json={"duration_minutes": 0, "recovery_notify": True},
     )
     with patch(
-        "src.services.monitoring.monitor_collector.collect_metrics",
-        side_effect=ScanCollectionError("connection failed"),
+        "src.services.scan_engine.open_client", side_effect=TimeoutError("connection failed"),
     ):
         response = client.post(f"/api/v1/monitoring/assets/{asset_id}/collect")
     assert response.status_code == 201

@@ -8,10 +8,34 @@ import { useFleetFreshness } from './useFleetFreshness';
 import { useMonitoringAction } from './useMonitoringAction';
 import { TrendChart } from './TrendChart';
 import { GlobalTrends } from './GlobalTrends';
+import { selectFleet } from './fleetSelection';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('monitoring review regressions', () => {
+  it('uses inclusive server-time maintenance windows without muting alerts or metric readings', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2040-01-01T00:00:00Z'));
+    const fleet = fleetFixture();
+    fleet.generated_at = '2026-11-10T12:00:00Z';
+    const host = fleet.assets[0];
+    host.latest_snapshot!.collected_at = fleet.generated_at;
+    host.active_alerts = 3;
+    host.policy.maintenance_start = '2026-11-10T20:00:05+08:00';
+    host.policy.maintenance_end = '2026-11-10T12:00:10';
+    const { result } = renderHook(() => useFleetFreshness(fleet));
+    const attention = () => selectFleet(result.current!.assets, 'attention');
+    expect(attention().counts.attention).toBe(2);
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(attention().assets.map(row => row.asset_id)).toEqual(['b']);
+    expect(attention().counts).toMatchObject({ attention: 1, alerts: 3, online: 1 });
+    expect(metric(result.current!.assets[0], 'cpu_percent')).toBe(20);
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(attention().counts.attention).toBe(1);
+    act(() => vi.advanceTimersByTime(5_000));
+    expect(attention().counts.attention).toBe(2);
+  });
+
   it('includes time spent away from the module in the age of a cached fleet', () => {
     const cached = fleetFixture();
     cached.stale_after_seconds = 60;

@@ -31,10 +31,12 @@
 .fleet-connection { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: #6c7c90; white-space: nowrap; }
 .fleet-connection i { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
 .fleet-connection.is-online i { background: #0d9488; }
-.fleet-connection:is(.is-ssh, .is-offline, .is-failed) i { background: #dc3545; }
+.fleet-connection:is(.is-ssh, .is-authentication, .is-offline, .is-failed) i { background: #dc3545; }
 .fleet-connection.is-stale i { background: #c58a14; }
 .fleet-connection.is-online { color: #0f897b; }
-.fleet-connection:is(.is-ssh, .is-offline, .is-failed) { color: #ce3d4c; }
+.fleet-connection:is(.is-ssh, .is-authentication, .is-offline, .is-failed) { color: #ce3d4c; }
+.fleet-statuses { display: grid; justify-items: end; gap: 4px; }
+.fleet-maintenance { font-size: 12px; line-height: 18px; background: #edf2f5; color: #435567; border-radius: 4px; padding: 0 5px; white-space: nowrap; }
 .fleet-connection.is-stale { color: #b77909; }
 .fleet-kpis + .fleet-list-heading { margin-top: 16px; }
 .fleet-list-heading { padding: 1px 0 12px; }

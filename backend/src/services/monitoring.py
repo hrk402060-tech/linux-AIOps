@@ -17,20 +17,14 @@ from src.models.monitoring import (
 from src.schemas.monitoring import MonitoringPolicyResponse, MonitoringPolicyUpdate
 from src.services import monitor_collector, monitoring_alert_bridge
 from src.services.dashboard_queries import get_latest_snapshots
+from src.services.monitoring_failures import TRANSPORT, failure_message as _failure_message
 from src.services.monitoring_fleet import read_policies
+from src.services.monitoring_rules import METRICS, alert_value
 from src.services.platform_settings import connection_policy
 from src.services.crypto import CredentialCryptoError, CredentialVault
 from src.services.scan_engine import ScanCollectionError
 
 LOGGER = logging.getLogger(__name__)
-METRICS = {
-    "cpu_percent": ("cpu_threshold", "CPU 使用率"),
-    "memory_percent": ("memory_threshold", "内存使用率"),
-    "swap_percent": ("swap_threshold", "Swap 使用率"),
-    "disk_percent": ("disk_threshold", "磁盘使用率"),
-    "inode_percent": ("inode_threshold", "inode 使用率"),
-    "load_1m": ("load_threshold", "1 分钟负载"),
-}
 
 
 class MonitoringError(ValueError):
@@ -56,22 +50,12 @@ def ensure_policy(session: Session, asset_id: str) -> MonitoringPolicy:
     return policy
 
 
-def _failure_message(error: Exception) -> str:
-    if isinstance(error, (EOFError, OSError, SSHException)):
-        return "SSH 连接中断，未取得本次监控指标"
-    if isinstance(error, ScanCollectionError) and str(error).startswith((
-        "SSH 登录认证失败", "SSH 端口无法连接", "SSH 连接超时",
-        "SSH 网络连接失败", "SSH 连接失败", "SSH 私钥格式无效",
-    )):
-        return str(error)[:255]
-    return f"只读 SSH 采集失败：{type(error).__name__}"
-
-
 def collect_asset(session: Session, asset: Asset, vault: CredentialVault) -> MonitoringSnapshot:
     if asset.lifecycle_status != AssetLifecycleStatus.ENABLED:
         raise MonitoringError("已停用或归档资产不能执行监控采集")
     now = _now()
     credential = asset.credential
+    online: bool | None
     try:
         if credential is None:
             raise MonitoringError("资产未绑定 SSH 凭据")
@@ -86,23 +70,28 @@ def collect_asset(session: Session, asset: Asset, vault: CredentialVault) -> Mon
     ) as exc:
         LOGGER.warning("Monitoring collection failed for asset %s: %s", asset.id, type(exc).__name__)
         metrics = {}
-        error_message = _failure_message(exc)
-        asset.status = AssetStatus.OFFLINE
+        error_message = "SSH 凭据不可用，资产未绑定凭据" if credential is None else _failure_message(exc)
+        online = False if error_message.startswith(TRANSPORT) else None
+        asset.status = AssetStatus.OFFLINE if online is False else AssetStatus.UNKNOWN
         asset.check_message = error_message
-        _availability(session, asset, ensure_policy(session, asset.id), False, now)
     else:
+        online = True
         error_message = None
         asset.status = AssetStatus.ONLINE
         asset.check_message = "只读 SSH 监控采集成功"
         credential.last_used_at = now
-        policy = ensure_policy(session, asset.id)
-        _availability(session, asset, policy, True, now)
+    policy = ensure_policy(session, asset.id)
+    # Both evaluators query state; keep the current batch pending until the bridge sees it.
+    with session.no_autoflush:
+        _availability(session, asset, policy, online, now)
         _evaluate(session, asset, policy, metrics, now)
+        events = [item for item in session.new if isinstance(item, MonitoringEvent) and item.asset_id == asset.id]
     monitoring_alert_bridge.sync_events(
-        session, asset, [item for item in session.new if isinstance(item, MonitoringEvent)], vault,
+        session, asset, events, vault, recovery_notify=policy.recovery_notify,
     )
     snapshot = MonitoringSnapshot(
-        id=str(uuid4()), asset_id=asset.id, status=asset.status.value, metrics=metrics,
+        id=str(uuid4()), asset_id=asset.id, status=asset.status.value if online is not None else "failed",
+        metrics=metrics,
         error_message=error_message, read_only=True, collected_at=now,
     )
     asset.last_checked_at = now
@@ -117,45 +106,44 @@ def _in_maintenance(policy: MonitoringPolicy | MonitoringPolicyResponse, now: da
     return bool(start and end and start <= now <= end)
 
 
+def _interrupt_pending(state: MonitoringAlertState | None) -> None:
+    if state is not None and state.status == "pending":
+        state.status, state.exceeded_since, state.triggered_at = "normal", None, None
+
+
 def _availability(
-    session: Session, asset: Asset, policy: MonitoringPolicy, online: bool, now: datetime
+    session: Session, asset: Asset, policy: MonitoringPolicy, online: bool | None, now: datetime
 ) -> None:
     state = session.scalar(select(MonitoringAlertState).where(
         MonitoringAlertState.asset_id == asset.id,
         MonitoringAlertState.metric == "availability",
     ))
+    if online is None:
+        _interrupt_pending(state)
+        return
     if state is None:
         state = MonitoringAlertState(
             id=str(uuid4()), asset_id=asset.id, metric="availability", status="normal",
             last_value=float(online), threshold=1,
         )
         session.add(state)
-    state.last_value = float(online)
-    if online:
-        if state.status == "triggered" and policy.recovery_notify:
-            _event(session, asset, "availability", "recovered", 1, 1, "服务器连接已恢复", now)
-        state.status, state.exceeded_since, state.triggered_at = "normal", None, None
-        return
-    if _in_maintenance(policy, now):
-        if state.status != "suppressed":
-            _event(session, asset, "availability", "suppressed", 0, 1, "服务器离线，维护窗口内已抑制", now)
-        state.status, state.exceeded_since, state.triggered_at = "suppressed", None, None
-        return
-    if state.status in {"normal", "suppressed"}:
-        state.status, state.exceeded_since = "pending", now
-    exceeded_since = _aware(state.exceeded_since) or now
-    if state.status == "pending" and now - exceeded_since >= timedelta(minutes=policy.duration_minutes):
-        state.status, state.triggered_at = "triggered", now
-        _event(session, asset, "availability", "triggered", 0, 1, "服务器持续离线", now)
+    _transition(session, asset, policy, state, "服务器连接", float(online), 1, now)
 
 
 def _evaluate(
     session: Session, asset: Asset, policy: MonitoringPolicy, metrics: dict[str, object], now: datetime
 ) -> None:
+    rows = session.scalars(select(MonitoringAlertState).where(
+        MonitoringAlertState.asset_id == asset.id, MonitoringAlertState.metric.in_(METRICS),
+    ))
+    states = {row.metric: row for row in rows}
     for metric, (field, label) in METRICS.items():
-        value = float(metrics.get(metric, 0))
+        state = states.get(metric)
         threshold = float(getattr(policy, field))
-        state = session.scalar(select(MonitoringAlertState).where(MonitoringAlertState.asset_id == asset.id, MonitoringAlertState.metric == metric))
+        value = alert_value(metrics, metric, threshold)
+        if value is None:
+            _interrupt_pending(state)
+            continue
         if state is None:
             state = MonitoringAlertState(id=str(uuid4()), asset_id=asset.id, metric=metric, status="normal", last_value=value, threshold=threshold)
             session.add(state)
@@ -167,14 +155,19 @@ def _transition(
     label: str, value: float, threshold: float, now: datetime,
 ) -> None:
     state.last_value, state.threshold = value, threshold
-    if value <= threshold:
-        if state.status == "triggered" and policy.recovery_notify:
+    connection = state.metric == "availability"
+    healthy = value >= threshold if connection else value <= threshold
+    if healthy:
+        if state.status == "triggered":
             _event(session, asset, state.metric, "recovered", value, threshold, f"{label}已恢复", now)
         state.status, state.exceeded_since, state.triggered_at = "normal", None, None
         return
+    if state.status == "triggered":
+        return
     if _in_maintenance(policy, now):
         if state.status != "suppressed":
-            _event(session, asset, state.metric, "suppressed", value, threshold, f"{label}超限，维护窗口内已抑制", now)
+            reason = "服务器离线" if connection else f"{label}超限"
+            _event(session, asset, state.metric, "suppressed", value, threshold, f"{reason}，维护窗口内已抑制", now)
         state.status, state.exceeded_since, state.triggered_at = "suppressed", None, None
         return
     if state.status in {"normal", "suppressed"}:
@@ -182,7 +175,8 @@ def _transition(
     exceeded_since = _aware(state.exceeded_since) or now
     if state.status == "pending" and now - exceeded_since >= timedelta(minutes=policy.duration_minutes):
         state.status, state.triggered_at = "triggered", now
-        _event(session, asset, state.metric, "triggered", value, threshold, f"{label}持续超限", now)
+        reason = "服务器持续离线" if connection else f"{label}持续超限"
+        _event(session, asset, state.metric, "triggered", value, threshold, reason, now)
 
 
 def _event(
@@ -196,11 +190,15 @@ def update_policy(
     session: Session, asset: Asset, payload: MonitoringPolicyUpdate
 ) -> MonitoringPolicy:
     policy = ensure_policy(session, asset.id)
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(policy, field, value)
-    start, end = _aware(policy.maintenance_start), _aware(policy.maintenance_end)
+    changes = payload.model_dump(exclude_unset=True)
+    start = _aware(changes.get("maintenance_start", policy.maintenance_start))
+    end = _aware(changes.get("maintenance_end", policy.maintenance_end))
+    if changes.keys() & {"maintenance_start", "maintenance_end"} and (start is None) != (end is None):
+        raise MonitoringError("请同时设置或清空维护开始和结束时间")
     if start and end and end <= start:
         raise MonitoringError("维护结束时间必须晚于开始时间")
+    for field, value in changes.items():
+        setattr(policy, field, value)
     session.commit()
     session.refresh(policy)
     return policy

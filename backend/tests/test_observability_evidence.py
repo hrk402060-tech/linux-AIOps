@@ -226,6 +226,18 @@ def test_invalid_runtime_metrics_do_not_become_current_evidence(
     assert row["status"] != "healthy"
 
 
+def test_service_peak_excludes_unobserved_disk_but_keeps_zero_cpu(
+    client: TestClient, database_session: Session,
+) -> None:
+    seed(database_session)
+    snapshot = database_session.scalar(select(MonitoringSnapshot))
+    snapshot.metrics = {"cpu_percent": 0, "disk_percent": 0, "disk_observed": False}
+    database_session.commit()
+    peaks = read(client)["resource_peaks"]
+    assert peaks["cpu_percent"] == 0
+    assert peaks["disk_percent"] is None
+
+
 def test_alert_bridge_is_counted_once_and_response_is_read_only(
     client: TestClient, database_session: Session,
 ) -> None:

@@ -40,7 +40,13 @@
 
 监控采集遇到 SSH 握手中断时关闭连接并按既有失败格式记录快照，`status` 为 `offline`，`metrics` 为空对象。该状态表示本次 SSH 采集无法取得指标，不能据此认定机器已经关机。定时任务按资产隔离异常。单台资产发生意外错误时，未提交的事务随会话关闭回滚，日志仅记录资产 ID 和异常类型。同轮其余资产与下一轮仍可执行。停机与取消信号保持有效。
 
-`GET /api/v1/monitoring/fleet` 在每个资产行返回 `failure_kind`：`ssh` 表示 SSH 连接或认证失败，`collection` 表示只读采集失败，`null` 表示无失败或缺少可判定的标准错误。该字段描述最近快照，不覆盖停用、未采集及过期状态。页面的上次刷新取成功读取时间，主机的最近采集取 `latest_snapshot.collected_at`，刷新不会执行 SSH 采集。
+`GET /api/v1/monitoring/fleet` 在每个资产行返回 `failure_kind`：`ssh` 表示 SSH 连接失败，`authentication` 表示凭据不可用或认证失败，`collection` 表示只读采集失败，`null` 表示无失败或缺少可判定的标准错误。该字段描述最近快照，不覆盖停用、未采集及过期状态。页面的上次刷新取成功读取时间，主机的最近采集取 `latest_snapshot.collected_at`，刷新不会执行 SSH 采集。
+
+新监控快照仅在端口、超时、网络不可达或握手连接中断时以 `offline` 计入持续离线。认证、密钥、其他 SSH 协议及连接后命令错误以 `failed` 记录，资产可用性为 `unknown`。这类样本打断待确认时长，不触发或解除已有离线告警。历史快照不重写。
+
+监控指标缺失、非法或未观测时，不使用占位零值判断告警或恢复。部分分区未观测到 inode 时，已知超限可触发，但不足以确认整体恢复。有效采样确认恢复后，`recovery_notify=false` 只关闭恢复通知投递；保留恢复事件、时间线及原有人工处置流程。
+
+`PATCH /api/v1/monitoring/assets/{asset_id}/policy` 可只提交变更字段。维护窗口 `maintenance_start` 和 `maintenance_end` 合并后需同时有值或同时为空，结束必须晚于开始；传两个 `null` 取消窗口。时间转换为 UTC，无偏移按 UTC 解释，起止均包含。维护期抑制新告警，不删除已有告警。服务器监控按 `generated_at` 加接收后经过的时间判断维护状态，不将维护中的主机计入“需要关注”；仍可按“维护中”筛选并查看实际指标和活动告警。
 
 `GET /api/v1/monitoring/fleet/trends` 使用筛选后的资产 ID，按当前启用、在线、有有效 CPU 或内存数据的服务器聚合。每台在每个时段只取末次采样，CPU、内存分别按有效值等权平均；末次离线或缺值不向前补值、不补零。实际参与台数以每个时段的 `cpu_asset_count`、`memory_asset_count` 为准。
 

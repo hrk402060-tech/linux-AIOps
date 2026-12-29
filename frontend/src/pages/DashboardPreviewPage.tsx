@@ -157,7 +157,7 @@ const DashboardContent = memo(function DashboardContent({
           </> : <><SectionPlaceholder title="活动告警" loading={loadingActivity} compact />
             <SectionPlaceholder title="当前待办" loading={loadingActivity} compact /></>}
           {resources && assets && summary ? <><Kpi icon={<Server size={19} />} label="服务器状态" value={assets.total}
-            detail={`${assets.online} 在线 · ${assets.offline} 离线 · ${assets.unknown} 未采集 · ${assets.disabled} 停用`}
+            detail={`${assets.online} 在线 · ${assets.offline} 离线 · ${assets.unknown} 未知 · ${assets.disabled} 停用`}
             tone={assets.offline ? 'danger' : assets.unknown || !assets.online ? 'neutral' : 'safe'} onClick={shortcut('server-monitoring')} />
           <Kpi icon={<Network size={19} />} label="业务服务健康" value={resources.catalog.services}
             detail={`${summary.healthy} 健康 · ${summary.degraded} 降级 · ${summary.unavailable} 不可用 · ${summary.unobserved} 未观测`}

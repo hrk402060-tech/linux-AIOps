@@ -24,13 +24,19 @@ export interface FleetAsset {
   group_name: string;
   lifecycle_status: string;
   latest_snapshot: MonitorSnapshot | null;
-  failure_kind?: 'ssh' | 'collection' | null;
+  failure_kind?: 'ssh' | 'authentication' | 'collection' | null;
+  inMaintenance?: boolean;
   stale: boolean;
   active_alerts: number;
   pending_vulnerabilities: number;
   critical: number;
   high: number;
-  policy: { severity_rules: SeverityRules; [key: string]: unknown };
+  policy: {
+    severity_rules: SeverityRules;
+    maintenance_start?: string | null;
+    maintenance_end?: string | null;
+    [key: string]: unknown;
+  };
   resource_statuses: Record<ResourceKey, ResourceState>;
 }
 export interface FleetOverview {

@@ -26,6 +26,36 @@ async function select(label: string, option: string) {
 }
 
 describe('server monitoring preview', () => {
+  it('shows maintenance independently of authentication failure and filters without hiding real alerts', async () => {
+    const fleet = fleetFixture();
+    const host = fleet.assets[1];
+    host.policy.maintenance_start = new Date(Date.now() - 60_000).toISOString();
+    host.policy.maintenance_end = new Date(Date.now() + 60_000).toISOString();
+    host.active_alerts = 2;
+    host.failure_kind = 'authentication';
+    host.latest_snapshot!.status = 'failed';
+    host.latest_snapshot!.error_message = 'SSH 登录认证失败：请检查用户名、密码或私钥';
+    vi.mocked(api.getFleet).mockResolvedValue(fleet);
+    page();
+    const card = await screen.findByTestId('server-b');
+    expect(within(card).getByText('维护中')).toBeVisible();
+    expect(within(card).getByText('SSH 认证失败')).toBeVisible();
+    expect(screen.getByRole('button', { name: /活动告警/ })).toHaveTextContent('2');
+    const attention = screen.getByRole('button', { name: /需要关注/ });
+    expect(attention).toHaveTextContent('0');
+    fireEvent.click(attention);
+    expect(screen.queryByTestId('server-b')).toBeNull();
+    await select('服务器状态', '维护中');
+    expect(screen.getByTestId('server-b')).toBeVisible();
+    expect(screen.queryByTestId('server-a')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '查看 Jenkins 监控详情' }));
+    const detail = await screen.findByRole('region', { name: 'Jenkins 监控详情' });
+    expect(detail).toHaveTextContent('维护中');
+    expect(detail).toHaveTextContent(host.latest_snapshot!.error_message!);
+    await select('服务器状态', 'SSH 认证失败');
+    expect(screen.getByTestId('server-b')).toBeVisible();
+  });
+
   it('keeps the draft if a recovered host leaves the filter, but drops it when that host is no longer visible', async () => {
     const initial = fleetFixture();
     initial.assets[0].active_alerts = 1;

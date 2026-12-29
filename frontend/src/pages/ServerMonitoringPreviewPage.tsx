@@ -13,7 +13,7 @@ import { GlobalTrends } from './server-monitoring/GlobalTrends';
 import { usePageState, useResource } from '../hooks/useResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { useFleetFreshness } from './server-monitoring/useFleetFreshness';
-import { connection } from './server-monitoring/values';
+import { matchesFleetStatus } from './server-monitoring/values';
 import './server-monitoring/fleet.css';
 
 export function ServerMonitoringPreviewPage({ canManage = false }: { canManage?: boolean }) {
@@ -27,7 +27,7 @@ export function ServerMonitoringPreviewPage({ canManage = false }: { canManage?:
     const search = query.trim().toLocaleLowerCase();
     const scope = (fleet?.assets ?? []).filter(asset =>
       `${asset.asset_name} ${asset.host}`.toLocaleLowerCase().includes(search)
-      && (!group || (asset.group_name || '未分组') === group) && (!status || connection(asset) === status));
+      && (!group || (asset.group_name || '未分组') === group) && matchesFleetStatus(asset, status));
     return selectFleet(scope, filter);
   }, [fleet, query, group, status, filter]);
   const groups = [...new Set((result.data?.assets ?? []).map((asset) => asset.group_name || '未分组'))].sort();

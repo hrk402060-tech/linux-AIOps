@@ -60,6 +60,15 @@
 .ops-event-context { background: #f4f8f6; border-radius: 4px; padding: 12px; margin: 10px 0 16px; }
 .ops-audit-row { border-top: 1px solid #e1e9e5; }
 .ops-audit-row p { margin: 8px 0 0; }
+@media (max-width: 440px) {
+  .event-policy-form .ant-picker-range { padding-inline: 6px; }
+  .event-policy-form .ant-picker-range .ant-picker-range-separator { padding-inline: 3px; }
+  .event-policy-form .ant-picker-range .ant-picker-input > input { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .event-policy-form .ant-picker-range .ant-picker-input > input { font-size: 11px; }
+  .event-policy-form .ant-picker-range .ant-picker-suffix { display: none; }
+}
 @container (max-width: 1010px) {
   .ops-filter-bar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .ops-filter-bar .ant-picker { grid-column: span 2; }

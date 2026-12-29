@@ -7,7 +7,7 @@ from src.models.asset import Asset, AssetLifecycleStatus
 from src.models.alert import Alert
 from src.models.monitoring import MonitoringPolicy, MonitoringSnapshot
 from src.schemas.monitoring import MonitoringPolicyResponse
-from src.schemas.monitoring_fleet import FailureKind
+from src.services.monitoring_failures import failure_kind
 from src.services.dashboard_queries import (
     get_finding_counts, get_latest_active_findings, get_latest_snapshots,
 )
@@ -179,22 +179,6 @@ def _alert_counts(session: Session, asset_ids: list[str]) -> dict[str, int]:
     ).all())
 
 
-def _failure_kind(snapshot: MonitoringSnapshot | None) -> FailureKind | None:
-    # Only classify known, sanitized messages from monitoring._failure_message.
-    # The legacy offline flag alone does not identify which step failed.
-    if snapshot is None or snapshot.status not in {"offline", "failed"}:
-        return None
-    message = snapshot.error_message or ""
-    if message.startswith((
-        "SSH 登录认证失败：", "SSH 端口无法连接：", "SSH 连接超时：",
-        "SSH 网络连接失败：", "SSH 连接失败：", "SSH 私钥格式无效，", "SSH 连接中断，",
-    )):
-        return "ssh"
-    if message.startswith("只读 SSH 采集失败："):
-        return "collection"
-    return None
-
-
 def _asset_row(
     asset: Asset, snapshot: MonitoringSnapshot | None, policy: MonitoringPolicyResponse,
     history: list[MonitoringSnapshot], alerts: int, findings: dict[str, object],
@@ -203,7 +187,9 @@ def _asset_row(
     return {
         "asset_id": asset.id, "asset_name": asset.name, "host": asset.host,
         "group_name": asset.group_name, "lifecycle_status": asset.lifecycle_status.value,
-        "latest_snapshot": snapshot, "failure_kind": _failure_kind(snapshot),
+        "latest_snapshot": snapshot,
+        "failure_kind": failure_kind(snapshot.error_message)
+        if snapshot and snapshot.status in {"offline", "failed"} else None,
         "stale": bool(snapshot and not 0 <= (
             now - aware(snapshot.collected_at)
         ).total_seconds() <= stale_after),

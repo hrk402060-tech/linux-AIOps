@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-from math import isfinite
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +11,7 @@ from src.models.cmdb import (
 from src.services.dashboard_queries import (
     DashboardRows, get_finding_counts, get_latest_active_findings, get_latest_snapshots,
 )
+from src.services.monitoring_rules import observed_value
 from src.services.observability_evidence import get_alerts, get_probe_evidence, is_stale
 from src.services.observability_health import apply_health
 
@@ -162,9 +162,9 @@ def _append_asset(
     if snapshot is not None and freshness == "fresh" and status == "online":
         metrics = row["metric_values"]
         for name in ("cpu_percent", "memory_percent", "disk_percent"):
-            value = snapshot.metrics.get(name)  # type: ignore[union-attr]
-            if isinstance(value, int | float) and not isinstance(value, bool) and isfinite(value) and 0 <= value <= 100:
-                metrics.setdefault(name, []).append(float(value))  # type: ignore[union-attr]
+            value = observed_value(snapshot.metrics, name)  # type: ignore[union-attr]
+            if value is not None:
+                metrics.setdefault(name, []).append(value)  # type: ignore[union-attr]
 
 
 def _finalize(row: dict[str, object]) -> dict[str, object]:

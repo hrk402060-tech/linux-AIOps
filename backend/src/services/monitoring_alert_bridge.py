@@ -27,6 +27,8 @@ def sync_events(
     asset: Asset,
     events: Iterable[MonitoringEvent],
     vault: CredentialVault,
+    *,
+    recovery_notify: bool = True,
 ) -> None:
     """Create one alert per active metric and record recovery evidence."""
     relevant = [
@@ -40,7 +42,7 @@ def sync_events(
         if event.event_type == "triggered":
             _open_alert(session, connector, asset, event)
         else:
-            _recover_alert(session, asset, event)
+            _recover_alert(session, asset, event, recovery_notify=recovery_notify)
 
 
 def _ensure_connector(session: Session, vault: CredentialVault) -> AlertConnector:
@@ -118,7 +120,9 @@ def _open_alert(
         _timeline(session, alert, "diagnostic_queue_failed", "只读诊断排队失败，需人工处理", "system")
 
 
-def _recover_alert(session: Session, asset: Asset, event: MonitoringEvent) -> None:
+def _recover_alert(
+    session: Session, asset: Asset, event: MonitoringEvent, *, recovery_notify: bool,
+) -> None:
     alert = _current_alert(session, _source_key(asset.id, event.metric))
     if alert is None:
         return
@@ -134,6 +138,8 @@ def _recover_alert(session: Session, asset: Asset, event: MonitoringEvent) -> No
         "system",
         previous=previous,
     )
+    if not recovery_notify:
+        return
     alert_notifications.enqueue(
         session,
         f"monitoring-recovery:{event.id}",
