@@ -1,25 +1,23 @@
 import { Activity, Bell, Server, ShieldAlert, TriangleAlert } from 'lucide-react';
 
-import type { FleetAsset } from '../../types/monitoring';
-import { connection, displayState } from './values';
+import type { FleetCounts, FleetFilter } from './fleetSelection';
 
-export function FleetSummary({ assets }: { assets: FleetAsset[] }) {
-  const online = assets.filter((a) => connection(a) === 'online').length;
-  const attention = assets.filter((a) => connection(a) !== 'disabled' && (connection(a) !== 'online'
-    || Object.keys(a.resource_statuses).some((key) => {
-      const state = displayState(a, key as keyof typeof a.resource_statuses);
-      return state !== 'normal' && state !== 'unknown';
-    }) || a.active_alerts > 0)).length;
+export function FleetSummary({ counts, filter, onChange }: {
+  counts: FleetCounts; filter: FleetFilter; onChange: (value: FleetFilter) => void;
+}) {
   const values = [
-    { name: '范围内服务器', count: assets.length, icon: Server, tone: 'neutral' },
-    { name: '在线服务器', count: online, icon: Activity, tone: 'normal' },
-    { name: '需要关注', count: attention, icon: TriangleAlert, tone: attention ? 'warning' : 'normal' },
-    { name: '活动告警', count: assets.reduce((sum, a) => sum + a.active_alerts, 0), icon: Bell, tone: 'critical' },
-    { name: '待处理漏洞', count: assets.reduce((sum, a) => sum + a.pending_vulnerabilities, 0), icon: ShieldAlert, tone: 'warning' },
-  ];
-  return <div className="fleet-kpis">
-    {values.map(({ name, count, icon: Icon, tone }) => <div className={`fleet-kpi is-${tone}`} key={name}>
-      <span><Icon size={19} /></span><div><small>{name}</small><strong>{count}</strong></div>
-    </div>)}
+    { key: 'all', name: '范围内服务器', icon: Server, tone: 'neutral', unit: '台' },
+    { key: 'online', name: '在线服务器', icon: Activity, tone: 'normal', unit: '台' },
+    { key: 'attention', name: '需要关注', icon: TriangleAlert, tone: 'warning', unit: '台' },
+    { key: 'alerts', name: '活动告警', icon: Bell, tone: 'critical', unit: '条' },
+    { key: 'vulnerabilities', name: '待处理漏洞', icon: ShieldAlert, tone: 'warning', unit: '项' },
+  ] as const;
+  return <div className="fleet-kpis" role="group" aria-label="服务器快捷筛选">
+    {values.map(({ key, name, icon: Icon, tone, unit }) => <button type="button" key={key}
+      className={`fleet-kpi is-${counts[key] ? tone : 'neutral'}`} aria-pressed={filter === key}
+      onClick={() => onChange(filter === key ? 'all' : key)}>
+      <span><Icon size={19} /></span>
+      <span className="fleet-count"><small>{name}</small><strong>{counts[key]}<em>{unit}</em></strong></span>
+    </button>)}
   </div>;
 }

@@ -6,7 +6,7 @@ export const stateLabels: Record<ResourceState, string> = {
   warning: '关注', pending_critical: '超限 · 持续确认中', critical: '超限',
 };
 export const connectionLabels: Record<string, string> = {
-  online: '在线', offline: '离线', failed: '采集失败', stale: '数据过期',
+  online: '在线', ssh: 'SSH 连接失败', failed: '采集失败', offline: '离线', stale: '数据过期',
   disabled: '停用', uncollected: '未采集',
 };
 export function record(value: unknown): Record<string, unknown> | null {
@@ -19,9 +19,11 @@ export function numeric(value: unknown, max = Infinity): number | null {
 export function connection(asset: FleetAsset): string {
   if (asset.lifecycle_status !== 'enabled') return 'disabled';
   if (!asset.latest_snapshot) return 'uncollected';
-  if (asset.latest_snapshot.status === 'offline') return 'offline';
-  if (asset.latest_snapshot.status !== 'online') return 'failed';
-  return asset.stale ? 'stale' : 'online';
+  if (asset.stale) return 'stale';
+  if (asset.latest_snapshot.status === 'online') return 'online';
+  if (asset.failure_kind === 'ssh') return 'ssh';
+  if (asset.failure_kind === 'collection') return 'failed';
+  return asset.latest_snapshot.status === 'offline' ? 'offline' : 'failed';
 }
 export function metric(asset: FleetAsset, key: string): number | null {
   if (key === 'disk_percent' && asset.latest_snapshot?.metrics.disk_observed === false) return null;

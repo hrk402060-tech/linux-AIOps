@@ -40,6 +40,10 @@
 
 监控采集遇到 SSH 握手中断时关闭连接并按既有失败格式记录快照，`status` 为 `offline`，`metrics` 为空对象。该状态表示本次 SSH 采集无法取得指标，不能据此认定机器已经关机。定时任务按资产隔离异常。单台资产发生意外错误时，未提交的事务随会话关闭回滚，日志仅记录资产 ID 和异常类型。同轮其余资产与下一轮仍可执行。停机与取消信号保持有效。
 
+`GET /api/v1/monitoring/fleet` 在每个资产行返回 `failure_kind`：`ssh` 表示 SSH 连接或认证失败，`collection` 表示只读采集失败，`null` 表示无失败或缺少可判定的标准错误。该字段描述最近快照，不覆盖停用、未采集及过期状态。页面的上次刷新取成功读取时间，主机的最近采集取 `latest_snapshot.collected_at`，刷新不会执行 SSH 采集。
+
+`GET /api/v1/monitoring/fleet/trends` 使用筛选后的资产 ID，按当前启用、在线、有有效 CPU 或内存数据的服务器聚合。每台在每个时段只取末次采样，CPU、内存分别按有效值等权平均；末次离线或缺值不向前补值、不补零。实际参与台数以每个时段的 `cpu_asset_count`、`memory_asset_count` 为准。
+
 ## 本地回归
 
 在 `backend` 目录运行 `python -m pytest -q -s tests/test_management_reads.py`。测试使用 SQLite 和本地 TestClient，以测试管理员令牌统计请求期间的 `SELECT`。授权会话另有身份和权限查询。

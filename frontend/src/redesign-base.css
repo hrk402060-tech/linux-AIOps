@@ -181,16 +181,15 @@ button, input, select, textarea { font-family: inherit; }
 .app-layout .fleet-filterbar { padding: 12px 14px; background: #fff; border: 1px solid #e2ebe6; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); }
 .app-layout .fleet-kpis { gap: 14px; }
 .app-layout .fleet-kpi { padding: 16px 18px; background: linear-gradient(158deg, #fff 55%, #f4faf7); border: 1px solid #e2ebe6; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); }
-.app-layout .fleet-kpi > span { width: 42px; height: 42px; border-radius: 12px; }
+.app-layout .fleet-kpi > span:first-child { width: 42px; height: 42px; border-radius: 12px; }
 .app-layout .fleet-kpi small { color: #71877b; font-size: 12px; }
-.app-layout .fleet-kpi strong { color: #12271f; font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; }
+.app-layout .fleet-kpi strong { color: #12271f; font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: 0; }
 .app-layout .fleet-kpi.is-neutral { background: linear-gradient(158deg, #fff 55%, #f4f8f6); }
 .app-layout .fleet-kpi.is-warning { background: linear-gradient(158deg, #fff 55%, #fffaf1); }
 .app-layout .fleet-kpi.is-critical { background: linear-gradient(158deg, #fff 55%, #fff4f1); }
-.app-layout .fleet-kpi.is-normal > span { color: #0f8d7f; background: #e9f7f2; }
-.app-layout .fleet-kpi.is-warning > span { color: #b77909; background: #fff7e6; }
-.app-layout .fleet-kpi.is-critical > span { color: #d7434d; background: #fff0f1; }
-.app-layout .fleet-neutral-badge { padding: 5px 12px; color: #6c8378; font-size: 12px; background: #fff; border: 1px solid #e2ebe6; border-radius: 999px; }
+.app-layout .fleet-kpi.is-normal > span:first-child { color: #0f8d7f; background: #e9f7f2; }
+.app-layout .fleet-kpi.is-warning > span:first-child { color: #b77909; background: #fff7e6; }
+.app-layout .fleet-kpi.is-critical > span:first-child { color: #d7434d; background: #fff0f1; }
 .app-layout .fleet-card { overflow: hidden; background: #fff; border: 1px solid #e2ebe6; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); transition: border-color .16s ease, box-shadow .16s ease; }
 .app-layout .fleet-card:hover { border-color: #a9d5c3; box-shadow: 0 2px 4px rgb(15 43 31 / 4%), 0 24px 38px -28px rgb(15 62 45 / 40%); }
 .app-layout .fleet-card.is-selected { border-color: var(--ops-primary); box-shadow: 0 0 0 1px var(--ops-primary), var(--ops-shadow-card); }

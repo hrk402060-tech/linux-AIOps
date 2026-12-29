@@ -8,6 +8,7 @@ from src.schemas.monitoring import MonitoringPolicyResponse, MonitoringSnapshotR
 ResourceStatus = Literal[
     "unknown", "normal", "pending_warning", "warning", "pending_critical", "critical",
 ]
+FailureKind = Literal["ssh", "collection"]
 
 
 class MonitoringResourceStatuses(BaseModel):
@@ -24,6 +25,7 @@ class MonitoringFleetAsset(BaseModel):
     group_name: str
     lifecycle_status: str
     latest_snapshot: MonitoringSnapshotResponse | None
+    failure_kind: FailureKind | None = None
     stale: bool
     active_alerts: int
     pending_vulnerabilities: int

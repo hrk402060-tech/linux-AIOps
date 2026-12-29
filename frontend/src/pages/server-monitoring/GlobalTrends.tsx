@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { Skeleton } from 'antd';
+import { Button, Skeleton, Tooltip } from 'antd';
+import { Info } from 'lucide-react';
 
 import { getFleetTrends } from '../../api/monitoring';
 import { ResourceFailure } from '../../components/ResourceFailure';
@@ -17,9 +18,14 @@ export function GlobalTrends({ assets, hours, revision }: { assets: FleetAsset[]
   const cpuCount = assets.filter((asset) => metric(asset, 'cpu_percent') !== null).length;
   const memoryCount = assets.filter((asset) => metric(asset, 'memory_percent') !== null).length;
   return <section className="fleet-section fleet-global-trends" aria-label="全局资源趋势">
-    <div className="fleet-section-heading"><div><h2>全局资源趋势</h2><p>当前筛选范围 · {assets.length} 台服务器 · 最近 {hours} 小时</p></div>
-      <span className="fleet-neutral-badge">CPU {cpuCount} 台有效 / 内存 {memoryCount} 台有效</span></div>
-    <p className="fleet-method">CPU、内存分别按有效服务器等权平均；每台服务器每个时间桶取最后有效值，离线、过期及缺失值不补 0。悬浮查看各时间桶实际参与台数。</p>
+    <div className="fleet-section-heading">
+      <h2>全局资源趋势
+        <Tooltip trigger={['hover', 'focus', 'click']} title="仅纳入当前在线、采集有效且有 CPU 或内存数据的服务器。每个时段取每台服务器最后一次采样，分别对有效的 CPU 和内存值等权平均。末次采样失败或缺值时不向前补值，也不计为 0。">
+          <Button type="text" size="small" aria-label="趋势统计口径" icon={<Info size={15} />} />
+        </Tooltip>
+      </h2>
+      <small>最近 {hours} 小时 · 当前有效：CPU {cpuCount} 台 / 内存 {memoryCount} 台</small>
+    </div>
     <ResourceFailure title="资源趋势" {...result} retained={!!result.data} />
     {result.loading ? <Skeleton active paragraph={{ rows: 4 }} title={false} /> : null}
     {result.data && <TrendChart title="当前筛选范围 CPU 和内存趋势" unit="%" maximum={100}

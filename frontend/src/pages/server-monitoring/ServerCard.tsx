@@ -43,7 +43,7 @@ export function ServerCard({ asset, expanded, onToggle }: { asset: FleetAsset; e
       <div className="fleet-card-foot">
         <span className={asset.active_alerts ? 'is-danger-text' : ''}><Bell size={14} />告警 <b>{asset.active_alerts}</b></span>
         <span className={asset.pending_vulnerabilities ? 'is-warning-text' : ''}><ShieldAlert size={14} />漏洞 <b>{asset.pending_vulnerabilities}</b></span>
-        <time dateTime={asset.latest_snapshot?.collected_at}>采集 {timestamp(asset.latest_snapshot?.collected_at)}</time>
+        <time dateTime={asset.latest_snapshot?.collected_at}>最近采集 {timestamp(asset.latest_snapshot?.collected_at)}</time>
       </div>
     </button>
   </article>;

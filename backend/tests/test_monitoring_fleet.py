@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from paramiko import AuthenticationException
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
@@ -12,6 +13,8 @@ from src.models.asset import (
 )
 from src.models.alert import Alert, AlertConnector
 from src.models.monitoring import MonitoringAlertState, MonitoringPolicy, MonitoringSnapshot
+from src.services.monitoring import _failure_message
+from src.services.scan_engine import ScanCollectionError, _connection_error_message
 from test_feature_permissions import save_permissions
 from test_user_asset_scope_monitoring import _grant, _sign_in, _user
 
@@ -107,12 +110,43 @@ def test_fleet_get_is_complete_and_never_writes(
     row = body["assets"][0]
     assert row["group_name"] == "test-fleet"
     assert row["latest_snapshot"] is None
+    assert row["failure_kind"] is None
     assert row["policy"]["updated_at"] is None
     assert row["policy"]["severity_rules"]["cpu"] == {"warning": 70, "critical": 90}
     assert set(row["resource_statuses"].values()) == {"unknown"}
     assert reads
     assert not writes
     assert database_session.scalar(select(func.count()).select_from(MonitoringPolicy)) == 0
+
+
+def test_fleet_classifies_only_recorded_failures_without_changing_snapshots(
+    client: TestClient, database_session: Session,
+) -> None:
+    now = datetime.now(timezone.utc)
+    auth = ScanCollectionError(_connection_error_message(AuthenticationException("private-marker")))
+    timeout = ScanCollectionError(_connection_error_message(TimeoutError("private-marker")))
+    cases = {
+        "auth": ("offline", _failure_message(auth), "ssh"),
+        "timeout": ("offline", _failure_message(timeout), "ssh"),
+        "interrupted": ("offline", _failure_message(EOFError("private-marker")), "ssh"),
+        "metrics": ("offline", _failure_message(ScanCollectionError("private-marker")), "collection"),
+        "legacy": ("offline", None, None),
+        "unknown": ("offline", "历史记录：SSH 连接失败", None),
+        "online": ("online", _failure_message(auth), None),
+    }
+    for name, (status, error, _) in cases.items():
+        asset = make_asset(database_session, name)
+        make_snapshot(database_session, asset, now, status).error_message = error
+    database_session.commit()
+    response = client.get("/api/v1/monitoring/fleet")
+    assert response.status_code == 200, response.text
+    assert "private-marker" not in response.text
+    rows = {item["asset_name"]: item for item in response.json()["assets"]}
+    for name, (status, error, expected) in cases.items():
+        assert rows[name]["failure_kind"] == expected
+        snapshot = rows[name]["latest_snapshot"]
+        assert "failure_kind" not in snapshot
+        assert (snapshot["status"], snapshot["error_message"]) == (status, error)
 
 
 def test_fleet_uses_real_alert_counts_and_continuous_resource_history(

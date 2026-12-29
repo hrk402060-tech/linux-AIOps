@@ -24,6 +24,7 @@ export interface FleetAsset {
   group_name: string;
   lifecycle_status: string;
   latest_snapshot: MonitorSnapshot | null;
+  failure_kind?: 'ssh' | 'collection' | null;
   stale: boolean;
   active_alerts: number;
   pending_vulnerabilities: number;

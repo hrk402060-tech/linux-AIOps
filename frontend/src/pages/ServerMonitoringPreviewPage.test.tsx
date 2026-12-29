@@ -26,6 +26,110 @@ async function select(label: string, option: string) {
 }
 
 describe('server monitoring preview', () => {
+  it('keeps the draft if a recovered host leaves the filter, but drops it when that host is no longer visible', async () => {
+    const initial = fleetFixture();
+    initial.assets[0].active_alerts = 1;
+    const recovered = fleetFixture();
+    vi.mocked(api.getFleet).mockResolvedValueOnce(initial).mockResolvedValueOnce(recovered)
+      .mockResolvedValue({ ...recovered, assets: [recovered.assets[1]] });
+    page(true);
+    fireEvent.click(await screen.findByRole('button', { name: /需要关注/ }));
+    fireEvent.click(screen.getByRole('button', { name: '查看 GitLab 监控详情' }));
+    fireEvent.click(await screen.findByRole('button', { name: '资源规则' }));
+    const field = await screen.findByRole('spinbutton', { name: 'CPU 使用率关注阈值' });
+    fireEvent.change(field, { target: { value: '61' } });
+    const refresh = screen.getByLabelText('刷新服务器监控');
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.queryByTestId('server-a')).toBeNull());
+    expect(screen.getByRole('spinbutton', { name: 'CPU 使用率关注阈值' })).toHaveValue('61');
+    fireEvent.click(refresh);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(api.saveMonitorRules).not.toHaveBeenCalled();
+  });
+
+  it('releases an incompatible shortcut when switching status and offers a filter reset on empty results', async () => {
+    page();
+    fireEvent.click(await screen.findByRole('button', { name: /在线服务器/ }));
+    await select('服务器状态', '离线');
+    expect(screen.getByTestId('server-b')).toBeVisible();
+    expect(screen.getByRole('button', { name: /范围内服务器/ })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(screen.getByLabelText('搜索服务器'), { target: { value: 'not-found' } });
+    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+    expect(screen.getAllByTestId(/^server-/)).toHaveLength(2);
+    expect(screen.getByLabelText('搜索服务器')).toHaveValue('');
+  });
+
+  it('puts resource breaches first and applies one shortcut to both hosts and trends without shrinking the scope', async () => {
+    const fleet = fleetFixture();
+    fleet.assets[1] = assetFixture('b', { cpu_percent: 98 });
+    fleet.assets[1].resource_statuses.cpu = 'critical';
+    fleet.assets[0].pending_vulnerabilities = 4;
+    fleet.generated_at = new Date().toISOString();
+    vi.mocked(api.getFleet).mockResolvedValue(fleet);
+    page();
+    await screen.findByText('GitLab');
+    expect(screen.getAllByTestId(/^server-/)[0]).toHaveTextContent('Jenkins');
+    const attention = screen.getByRole('button', { name: /需要关注/ });
+    expect(attention).toHaveTextContent('1');
+    fireEvent.click(attention);
+    expect(screen.queryByText('GitLab')).toBeNull();
+    await waitFor(() => expect(api.getFleetTrends).toHaveBeenLastCalledWith(['b'], 24, expect.any(AbortSignal)));
+    const vulnerabilities = screen.getByRole('button', { name: /待处理漏洞/ });
+    expect(vulnerabilities).toHaveTextContent('4');
+    fireEvent.click(vulnerabilities);
+    expect(screen.queryByText('Jenkins')).toBeNull();
+    expect(screen.getByText('GitLab')).toBeVisible();
+    fireEvent.click(vulnerabilities);
+    expect(screen.getAllByTestId(/^server-/)).toHaveLength(2);
+    expect(api.getFleet).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the active shortcut, compact mode and expanded detail across revisits', async () => {
+    const fleet = fleetFixture();
+    fleet.assets[0].active_alerts = 3;
+    vi.mocked(api.getFleet).mockResolvedValue(fleet);
+    const view = page();
+    await screen.findByText('GitLab');
+    fireEvent.click(screen.getByRole('button', { name: /活动告警/ }));
+    fireEvent.click(screen.getByRole('button', { name: '查看 GitLab 监控详情' }));
+    const detail = await screen.findByRole('region', { name: 'GitLab 监控详情' });
+    fireEvent.click(screen.getByRole('button', { name: '紧凑列表' }));
+    expect(detail).toBeVisible();
+    expect(screen.queryByText('Jenkins')).toBeNull();
+    expect(api.getMonitorHistory).toHaveBeenCalledTimes(1);
+    view.unmount();
+    page();
+    expect(screen.getByRole('button', { name: '紧凑列表' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /活动告警/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: 'GitLab 监控详情' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /范围内服务器/ }));
+    expect(screen.getByText('Jenkins')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /在线服务器/ }));
+    expect(screen.queryByText('Jenkins')).toBeNull();
+  });
+
+  it('distinguishes SSH and collection failures, stale samples and successful page reads', async () => {
+    const fleet = fleetFixture();
+    fleet.assets[0].latest_snapshot!.status = 'offline';
+    fleet.assets[0].failure_kind = 'ssh';
+    fleet.assets[1].failure_kind = 'collection';
+    vi.mocked(api.getFleet).mockResolvedValue(fleet);
+    page();
+    await screen.findByText('GitLab');
+    expect(within(screen.getByTestId('server-a')).getByText('SSH 连接失败')).toBeVisible();
+    expect(within(screen.getByTestId('server-b')).getByText('采集失败')).toBeVisible();
+    const refreshed = screen.getByText(/上次刷新/).textContent;
+    expect(screen.getAllByText(/最近采集/)).toHaveLength(2);
+    expect(screen.queryByText(/点击卡片展开详情|SSH 无 Agent|最后有效值/)).toBeNull();
+    await select('服务器状态', 'SSH 连接失败');
+    expect(screen.queryByText('Jenkins')).toBeNull();
+    vi.mocked(api.getFleet).mockRejectedValueOnce(new Error('网络异常'));
+    fireEvent.click(screen.getByRole('button', { name: '刷新服务器监控' }));
+    await screen.findByText('网络异常');
+    expect(screen.getByText(/上次刷新/).textContent).toBe(refreshed);
+    expect(api.collectMonitor).not.toHaveBeenCalled();
+  });
+
   it('restores the selected host and filters, retaining the fleet during a failed background refresh', async () => {
     const view = page();
     await screen.findByText('GitLab');

@@ -289,14 +289,13 @@ button, input, select, textarea { font-family: inherit; }
 .app-layout .fleet-filterbar { padding: 12px 14px; background: #fff; border: 1px solid #e3ebf3; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); }
 .app-layout .fleet-kpis { gap: 14px; }
 .app-layout .fleet-kpi { padding: 16px 18px; background: #fff; border: 1px solid #e3ebf3; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); }
-.app-layout .fleet-kpi > span { width: 42px; height: 42px; border-radius: 12px; }
+.app-layout .fleet-kpi > span:first-child { width: 42px; height: 42px; border-radius: 12px; }
 .app-layout .fleet-kpi small { color: #6b7c93; font-size: 12.5px; }
-.app-layout .fleet-kpi strong { color: var(--ops-heading); font-size: 28px; font-weight: 650; line-height: 1.2; letter-spacing: -.02em; }
-.app-layout .fleet-kpi.is-normal > span { color: #0e9f6e; background: #ecfdf3; }
-.app-layout .fleet-kpi.is-warning > span { color: #d97706; background: #fff7e6; }
-.app-layout .fleet-kpi.is-critical > span { color: #e5484d; background: #fff1f0; }
-.app-layout .fleet-kpi.is-neutral > span { color: #64748b; background: #f1f5f9; }
-.app-layout .fleet-neutral-badge { padding: 5px 12px; color: #64748b; font-size: 12px; background: #f8fafc; border: 1px solid #e4ebf3; border-radius: 999px; }
+.app-layout .fleet-kpi strong { color: var(--ops-heading); font-size: 28px; font-weight: 650; line-height: 1.2; letter-spacing: 0; }
+.app-layout .fleet-kpi.is-normal > span:first-child { color: #0e9f6e; background: #ecfdf3; }
+.app-layout .fleet-kpi.is-warning > span:first-child { color: #d97706; background: #fff7e6; }
+.app-layout .fleet-kpi.is-critical > span:first-child { color: #e5484d; background: #fff1f0; }
+.app-layout .fleet-kpi.is-neutral > span:first-child { color: #64748b; background: #f1f5f9; }
 .app-layout .fleet-card { overflow: hidden; background: #fff; border: 1px solid #e3ebf3; border-radius: var(--ops-radius-card); box-shadow: var(--ops-shadow-card); transition: border-color .16s ease, box-shadow .16s ease; }
 .app-layout .fleet-card:hover { border-color: #bcd4fa; box-shadow: 0 2px 4px rgb(15 23 42 / 4%), 0 20px 36px -24px rgb(37 99 235 / 36%); }
 .app-layout .fleet-card.is-selected { border-color: var(--ops-primary); box-shadow: 0 0 0 1px var(--ops-primary), var(--ops-shadow-card); }

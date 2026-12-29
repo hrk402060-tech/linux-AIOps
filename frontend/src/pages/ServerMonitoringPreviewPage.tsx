@@ -1,77 +1,84 @@
 import { Fragment, useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { Button, Empty, Input, Select, Skeleton } from 'antd';
-import { RefreshCw, Search } from 'lucide-react';
+import { Button, Empty, Skeleton } from 'antd';
 
 import { getFleet } from '../api/monitoring';
+import type { FleetAsset } from '../types/monitoring';
 import { FleetSummary } from './server-monitoring/FleetSummary';
+import { FleetToolbar, FleetViewSwitch, useFleetFilters } from './server-monitoring/FleetToolbar';
+import { selectFleet } from './server-monitoring/fleetSelection';
 import { ServerCard } from './server-monitoring/ServerCard';
 import { ServerDetails } from './server-monitoring/ServerDetails';
+import { RulesModal } from './server-monitoring/RulesModal';
 import { GlobalTrends } from './server-monitoring/GlobalTrends';
 import { usePageState, useResource } from '../hooks/useResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { useFleetFreshness } from './server-monitoring/useFleetFreshness';
-import { connection, connectionLabels, timestamp } from './server-monitoring/values';
+import { connection } from './server-monitoring/values';
 import './server-monitoring/fleet.css';
 
 export function ServerMonitoringPreviewPage({ canManage = false }: { canManage?: boolean }) {
-  const [query, setQuery] = usePageState('monitoring:query', '');
-  const [group, setGroup] = usePageState<string | undefined>('monitoring:group', undefined);
-  const [status, setStatus] = usePageState<string | undefined>('monitoring:status', undefined);
-  const [hours, setHours] = usePageState('monitoring:hours', 24);
+  const filters = useFleetFilters();
+  const { query, group, status, hours, filter, setFilter } = filters;
+  const [compact, setCompact] = usePageState('monitoring:compact', false);
   const [revision, setRevision] = useState(0);
-  const [selectedId, setSelectedId] = usePageState<string | null>('monitoring:selected', null);
   const result = useResource(['monitoring', 'fleet'], getFleet, { staleMs: 10_000, pollMs: 30_000, maxAgeMs: 120_000 });
   const fleet = useFleetFreshness(result.data ?? null, result.updatedAt);
-  const assets = useMemo(() => (fleet?.assets ?? []).filter((asset) => {
-    const match = `${asset.asset_name} ${asset.host}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-    return match && (!group || (asset.group_name || '未分组') === group) && (!status || connection(asset) === status);
-  }).sort((a, b) => {
-    const priority = (value: typeof a) => (connection(value) === 'offline' || connection(value) === 'failed' ? 1000 : 0)
-      + value.active_alerts * 10 + value.critical * 5 + (connection(value) === 'stale' ? 1 : 0);
-    return priority(b) - priority(a) || a.asset_name.localeCompare(b.asset_name, 'zh-CN');
-  }), [fleet, query, group, status]);
+  const { counts, assets } = useMemo(() => {
+    const search = query.trim().toLocaleLowerCase();
+    const scope = (fleet?.assets ?? []).filter(asset =>
+      `${asset.asset_name} ${asset.host}`.toLocaleLowerCase().includes(search)
+      && (!group || (asset.group_name || '未分组') === group) && (!status || connection(asset) === status));
+    return selectFleet(scope, filter);
+  }, [fleet, query, group, status, filter]);
   const groups = [...new Set((result.data?.assets ?? []).map((asset) => asset.group_name || '未分组'))].sort();
-  const selected = assets.find((asset) => asset.asset_id === selectedId);
-  useEffect(() => {
-    if (fleet && !selected) setSelectedId(null);
-  }, [fleet, selected, setSelectedId]);
-  const toggle = (id: string | null) => setSelectedId(id === selectedId ? null : id);
   const refresh = () => {
     void result.refresh();
     setRevision((value) => value + 1);
   };
   return <section className="monitor-fleet-page">
-    <div className="fleet-heading"><div><h1>服务器监控</h1><p className="page-subtitle">服务器运行状态与资源趋势</p></div>
-      <div className="fleet-heading-actions"><span className="fleet-neutral-badge">SSH 无 Agent · 准实时</span>
-        <Button aria-label="刷新服务器监控" icon={<RefreshCw size={16} />} loading={result.loading} onClick={refresh}>刷新</Button></div></div>
-    <div className="fleet-filterbar">
-      <Input aria-label="搜索服务器" prefix={<Search size={16} />} placeholder="搜索服务器名称或 IP" allowClear
-        value={query} onChange={(event) => setQuery(event.target.value)} />
-      <Select aria-label="服务器分组" placeholder="全部分组" allowClear value={group} onChange={setGroup}
-        options={groups.map((value) => ({ value, label: value }))} />
-      <Select aria-label="服务器状态" placeholder="全部状态" allowClear value={status} onChange={setStatus}
-        options={Object.entries(connectionLabels).map(([value, label]) => ({ value, label }))} />
-      <Select aria-label="趋势时间范围" value={hours} onChange={setHours}
-        options={[1, 6, 24].map((value) => ({ value, label: `最近 ${value} 小时` }))} />
-      <span className="fleet-updated">更新 {result.loading ? '读取中' : timestamp(result.data?.generated_at)}</span>
-    </div>
+    <FleetToolbar filters={filters} groups={groups} updatedAt={result.updatedAt}
+      busy={result.loading || result.refreshing} onRefresh={refresh} />
     <ResourceFailure title="服务器监控" {...result} retained={!!fleet} />
     {result.loading ? <div className="fleet-initial-loading" role="status" aria-label="正在加载服务器监控"><Skeleton active paragraph={{ rows: 8 }} /></div> : null}
-    {fleet && <><FleetSummary assets={assets} />
-          <div className="fleet-list-heading"><h2>服务器 <span>{assets.length}</span></h2><small>异常优先 · 点击卡片展开详情</small></div>
-          {!assets.length ? <Empty description={result.data?.assets.length ? '没有匹配的服务器，可调整搜索或筛选条件' : '暂无服务器，请先在服务器资产添加服务器'} /> : null}
-          <div className="fleet-server-grid">
-            {assets.map((asset, index) => <Fragment key={asset.asset_id}>
-              <div className="fleet-card-slot" style={{ order: index * 2 }}><ServerCard asset={asset} expanded={selectedId === asset.asset_id} onToggle={() => toggle(asset.asset_id)} /></div>
-              {selected?.asset_id === asset.asset_id ? <div className="fleet-details-slot"
-                style={{ '--desktop-order': Math.floor(index / 2) * 4 + 3, '--mobile-order': index * 2 + 1 } as CSSProperties}>
-                <div className="fleet-details-clip"><ServerDetails key={asset.asset_id} asset={asset} hours={hours}
-                  revision={revision} gapSeconds={result.data?.stale_after_seconds ?? 900} canManage={canManage}
-                  onClose={() => toggle(null)} onRefresh={refresh} /></div>
-              </div> : null}
-            </Fragment>)}
-          </div>
-          <GlobalTrends assets={assets} hours={hours} revision={revision} />
-        </>}
+    {fleet && <>
+      <FleetSummary counts={counts} filter={filter} onChange={setFilter} />
+      <div className="fleet-list-heading"><h2>服务器 <span>{assets.length} 台</span></h2>
+        <FleetViewSwitch compact={compact} onChange={setCompact} /></div>
+      {!assets.length && <Empty description={fleet.assets.length ? '没有匹配的服务器，可调整搜索或筛选条件' : '暂无服务器，请先在服务器资产添加服务器'}>
+        {fleet.assets.length > 0 && <Button onClick={filters.clear}>清除筛选</Button>}
+      </Empty>}
+      <FleetServers assets={assets} authorized={fleet.assets} hours={hours} compact={compact} canManage={canManage}
+        gapSeconds={fleet.stale_after_seconds} revision={revision} onRefresh={refresh} />
+      <GlobalTrends assets={assets} hours={hours} revision={revision} />
+    </>}
   </section>;
+}
+
+function FleetServers({ assets, authorized, compact, ...details }: {
+  assets: FleetAsset[]; authorized: FleetAsset[]; compact: boolean; hours: number; revision: number; gapSeconds: number;
+  canManage: boolean; onRefresh: () => void;
+}) {
+  const [selectedId, setSelectedId] = usePageState<string | null>('monitoring:selected', null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = details.canManage && editingId ? authorized.find(asset => asset.asset_id === editingId) : null;
+  useEffect(() => {
+    if (editingId && !editing) setEditingId(null);
+  }, [editing, editingId]);
+  useEffect(() => {
+    if (selectedId && !assets.some(asset => asset.asset_id === selectedId)) setSelectedId(null);
+  }, [assets, selectedId, setSelectedId]);
+  return <div className={`fleet-server-grid${compact ? ' is-compact' : ''}`}>
+    {assets.map((asset, index) => <Fragment key={asset.asset_id}>
+      <div className="fleet-card-slot" style={{ order: index * 2 }}>
+        <ServerCard asset={asset} expanded={selectedId === asset.asset_id}
+          onToggle={() => setSelectedId(selectedId === asset.asset_id ? null : asset.asset_id)} />
+      </div>
+      {selectedId === asset.asset_id && <div className="fleet-details-slot"
+        style={{ '--desktop-order': Math.floor(index / 2) * 4 + 3, '--mobile-order': index * 2 + 1 } as CSSProperties}>
+        <div className="fleet-details-clip"><ServerDetails asset={asset} {...details}
+          onEditRules={() => setEditingId(asset.asset_id)} onClose={() => setSelectedId(null)} /></div>
+      </div>}
+    </Fragment>)}
+    {editing && <RulesModal key={editing.asset_id} asset={editing} onClose={() => setEditingId(null)} onSaved={details.onRefresh} />}
+  </div>;
 }
