@@ -113,8 +113,9 @@ def report_page(
     return ReportPage(items=items, total=total, summary=summary, assets=list(assets.values()))
 
 
-def get_report(session: Session, report_id: str) -> ScanReport | None:
-    return session.get(ScanReport, report_id)
+def get_report(session: Session, report_id: str, *, include_file: bool = False) -> ScanReport | None:
+    options = () if include_file else (defer(ScanReport.file_content, raiseload=True),)
+    return session.get(ScanReport, report_id, options=options)
 
 
 def _report_snapshot_ids(report: ScanReport) -> set[str]:

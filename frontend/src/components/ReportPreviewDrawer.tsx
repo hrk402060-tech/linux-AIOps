@@ -1,7 +1,11 @@
 import { platformDateTimeOptions } from '../utils/platformPreferences';
-import { Descriptions, Drawer, Table, Tag, Timeline } from 'antd';
+import { useEffect } from 'react';
+import { Descriptions, Drawer, Skeleton, Table, Tag, Timeline } from 'antd';
 
+import { getReport } from '../api/reports';
+import { useResource } from '../hooks/useResource';
 import type { ScanReport } from '../types/report';
+import { ResourceFailure } from './ResourceFailure';
 
 const severityLabels: Record<string, string> = { critical: '严重', high: '高危', medium: '中危', low: '低危' };
 const dispositionLabels: Record<string, string> = { open: '待处理', pending_verification: '待验证', fixed: '已修复', ignored: '已忽略', risk_accepted: '风险接受' };
@@ -10,11 +14,32 @@ const formatDate = (value: string | null) => value ? new Intl.DateTimeFormat('zh
   dateStyle: 'medium', timeStyle: 'short',
 })).format(new Date(value)) : '暂无';
 
-export function ReportPreviewDrawer({ report, onClose }: {
-  report: ScanReport | null; onClose: () => void;
+class ReportMismatch extends Error {}
+
+export function ReportPreviewDrawer({ reportId, row, onClose }: {
+  reportId: string | null; row?: ScanReport; onClose: () => void;
 }) {
-  return <Drawer title="报告预览" width={680} open={Boolean(report)} onClose={onClose}>
-    {report ? <div className="report-preview">
+  const preview = useResource(['reports', 'preview', reportId], async signal => {
+    const result = await getReport(reportId!, signal);
+    if (result.id !== reportId) throw new ReportMismatch('报告与当前选择不匹配');
+    return result;
+  }, { enabled: !!reportId, volatile: true, maxAgeMs: 60_000, pollMs: 30_000 });
+  const { error } = preview;
+  const unavailable = error instanceof ReportMismatch
+    || (!!error && 'status' in error && [401, 403, 404, 410].includes(Number(error.status)));
+  useEffect(() => {
+    if (unavailable) onClose();
+  }, [unavailable, onClose]);
+  const report = !unavailable && (preview.data ?? (row?.id === reportId ? row : undefined));
+  return <Drawer title="报告预览" width={680} open={!!reportId && !unavailable} onClose={onClose} destroyOnHidden>
+    {!unavailable && <ResourceFailure title="报告预览" {...preview} retained={!!report} />}
+    {preview.loading && !report && <Skeleton active />}
+    {report && <ReportContent key={report.id} report={report} />}
+  </Drawer>;
+}
+
+function ReportContent({ report }: { report: ScanReport }) {
+  return <div className="report-preview">
       <div className="finding-detail-heading"><div><strong>{report.scan_task_name}</strong><span>{report.file_name}</span></div><Tag color="green">{report.format.toUpperCase()}</Tag></div>
       <Descriptions size="small" column={2} items={[
         { key: 'assets', label: '资产', children: report.asset_snapshot.map((item) => item.name).join('、') },
@@ -43,6 +68,5 @@ export function ReportPreviewDrawer({ report, onClose }: {
       <div className="report-digest"><span>SHA-256</span><code>{report.sha256}</code></div>
       <h3>审计记录</h3>
       <Timeline items={report.audit_history.map((item) => ({ children: <div className="timeline-entry"><strong>{item.detail}</strong><span>{item.operator}</span><small>{formatDate(item.occurred_at)}</small></div> }))} />
-    </div> : null}
-  </Drawer>;
+    </div>;
 }

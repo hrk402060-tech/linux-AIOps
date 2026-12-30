@@ -15,6 +15,10 @@ _WAITING = frozenset({
     "CreateContainerError", "RunContainerError", "InvalidImageName",
 })
 _ERROR_MESSAGES = {
+    "network_error": "API Server 网络连接失败",
+    "credential_unavailable": "集群凭据不可用",
+    "collection_revoked": "采集已取消",
+    "collection_failed": "集群采集未完成",
     "upstream_forbidden": "集群身份缺少该资源读取权限",
     "upstream_unauthorized": "集群身份认证失败",
     "api_unavailable": "集群所需 API 不可用",
@@ -29,6 +33,13 @@ _ERROR_MESSAGES = {
     "prometheus_query_failed": "Prometheus 查询失败",
     "nodes_unavailable": "节点清单不完整，无法汇总 Metrics",
 }
+_TRANSPORT_CODES = frozenset({
+    "resolver_busy", "dns_failed", "client_certificate_invalid", "tls_expired",
+    "tls_hostname", "tls_chain", "tls_error", "invalid_response", "target_rejected",
+    "target_policy_invalid", "target_policy_unconfigured", "target_policy_rejected",
+    "upstream_unavailable", "upstream_throttled", "redirect_rejected", "unexpected_status",
+    "path_rejected", "invalid_metrics", "pagination_loop",
+})
 _SNAPSHOT_LIMIT = 1000
 _WORKLOAD_FIELDS = {
     "replicas": "desired_replicas",
@@ -47,7 +58,9 @@ _WORKLOAD_FIELDS = {
 
 
 def safe_error(resource: str, code: str) -> dict[str, str]:
-    return {"resource": resource, "code": code if re.fullmatch(r"[a-z_]{1,64}", code) else "collection_failed",
+    if code not in _ERROR_MESSAGES and code not in _TRANSPORT_CODES:
+        code = "collection_failed"
+    return {"resource": resource, "code": code,
             "message": _ERROR_MESSAGES.get(code, "集群资源采集失败，请检查连接与权限")}
 
 

@@ -31,6 +31,12 @@ export function getReports(filters: Record<string, string>, page: number, signal
   return request<ReportPage>(`${endpoint}?${query}`, { signal });
 }
 
+export function getReport(id: string, signal: AbortSignal): Promise<ScanReport> {
+  return request<ScanReport>(`${endpoint}/${encodeURIComponent(id)}`, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+}
+
 export function createReport(payload: ReportCreate): Promise<ScanReport> {
   return request<ScanReport>(endpoint, { method: 'POST', body: JSON.stringify(payload) });
 }

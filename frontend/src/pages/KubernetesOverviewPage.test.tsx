@@ -79,6 +79,44 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('KubernetesOverviewPage', () => {
+  it('keeps the latest failure separate from an older snapshot and expires native usage', async () => {
+    vi.mocked(getKubernetesOverview).mockResolvedValue({
+      ...overview, collection_state: 'failed', freshness: 'stale', run_id: 'failed',
+      collection_finished_at: '2026-11-24T12:21:00Z',
+      metrics: { ...overview.metrics, state: 'complete' },
+      errors: [{ resource: 'nodes', code: 'network_error', message: 'private-upstream' }],
+    });
+    show();
+    expect(await screen.findByText('采集失败', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByText(/失败时间/)).not.toHaveTextContent('—');
+    expect(screen.getByText(/节点：网络连接失败/)).toBeInTheDocument();
+    expect(screen.getByText('指标已过期')).toBeInTheDocument();
+    expect(screen.queryByText(/12\.5%|50\.0%|指标已采集|private-upstream/)).toBeNull();
+    expect(screen.getByTestId('k8s-count-nodes')).toHaveTextContent('2');
+  });
+
+  it.each(['metrics.k8s.io', 'prometheus'] as const)('expires %s usage on the server deadline without polling', async (source) => {
+    vi.useFakeTimers();
+    vi.mocked(getKubernetesOverview).mockResolvedValue({
+      ...overview, metrics: { ...overview.metrics, source, expires_at: new Date(Date.now() + 1_000).toISOString() },
+    });
+    await act(async () => { show(); });
+    expect(screen.getByText('12.5%')).toBeInTheDocument();
+    await act(async () => { vi.advanceTimersByTime(1_000); });
+    expect(screen.getByText('指标已过期')).toBeInTheDocument();
+    expect(screen.queryByText(/12\.5%|50\.0%/)).toBeNull();
+    expect(getKubernetesOverview).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not show live native usage when the selected cluster is disabled', async () => {
+    vi.mocked(getKubernetesClusters).mockResolvedValue({ total: 1, items: [{ ...cluster, lifecycle: 'disabled' }] });
+    show();
+    await screen.findByText('已停用');
+    await screen.findByText('采集完成');
+    expect(screen.queryByText(/12\.5%|50\.0%|指标部分覆盖/)).toBeNull();
+    expect(screen.getByLabelText('采集最新数据')).toBeDisabled();
+  });
+
   it('restores the submitted read-only filter when reopening the overview', async () => {
     const first = show();
     const search = screen.getByRole('searchbox', { name: '搜索总览集群' });

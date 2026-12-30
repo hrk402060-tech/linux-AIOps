@@ -1,7 +1,7 @@
 import { formatPlatformDateTime, usePlatformTimezone } from '../utils/platformPreferences';
 import { platformDateTimeToUtc } from '../utils/platformDateFilters';
 import { ApiError } from '../api/client';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Form, Input, Modal, Select, Skeleton, Space, Table, Tag, Timeline, message } from 'antd';
 import { Plus, RefreshCw } from 'lucide-react';
 import {
@@ -58,7 +58,7 @@ export function IncidentDetailDrawer({ incident, currentUser, onClose }: {
   if (!canAccessPage(currentUser, 'incidents')) return null;
   return <Drawer title={incident ? `故障详情 · ${incident.title}` : '故障详情'}
     open={incident !== null} onClose={onClose} width={640} destroyOnHidden>
-    {incident ? <IncidentContext key={`${incident.id}:${currentUser.role}`}
+    {incident ? <IncidentContext key={`${incident.id}:${incident.asset_id}:${currentUser.role}`}
       incident={incident} currentUser={currentUser} /> : null}
   </Drawer>;
 }
@@ -70,6 +70,7 @@ function IncidentContext({ incident, currentUser }: {
   const { detail, history, alert, refresh, refreshing, refreshVersion } = sections;
   const linked = !detail.error && !alert.error && alert.data;
   const checking = detail.refreshing || alert.refreshing;
+  const canWrite = canAccessPage(currentUser, 'incidents', 'write');
   return <div className="detail-stack">
     <div><Button aria-label="刷新故障详情" icon={<RefreshCw size={16} />}
       loading={refreshing} onClick={refresh} /></div>
@@ -78,14 +79,14 @@ function IncidentContext({ incident, currentUser }: {
     {detail.data && <>
       <BasicInfo detail={detail.data} />
       <LinkedAlert sections={sections} />
-      <IncidentTickets detail={detail.data} sections={sections}
-        writable={canAccessPage(currentUser, 'incidents', 'write') && !detail.error && !detail.refreshing} />
-      {linked && <>
+    </>}
+    {!sections.removed && <IncidentTickets key={canWrite ? 'write' : 'read'} detail={detail.data ?? incident}
+      sections={sections} writable={canWrite && !!detail.data && !detail.error && !detail.refreshing} />}
+    {detail.data && linked && <>
         <IncidentNotifications key={linked.id} alert={linked} currentUser={currentUser} onUpdated={refresh}
           checking={checking} refreshVersion={refreshVersion} />
         <RecoveryVerificationPanel alert={linked} currentUser={currentUser} onConflict={refresh}
           checking={checking} refreshVersion={refreshVersion} />
-      </>}
     </>}
     {!sections.removed && <section className="ops-panel" aria-label="处置时间线">
       <h3>处置时间线</h3><IncidentTimeline history={history} />
@@ -104,17 +105,29 @@ function useTicketActions({ detail, sections, writable }: {
   const [ticketForm] = Form.useForm<{
     title: string; description: string; priority: IncidentSeverity; due_at?: string;
   }>();
+  const canSubmit = useRef(false);
+  useLayoutEffect(() => {
+    canSubmit.current = writable && ticketOpen && !ticketSubmitting;
+    return () => { canSubmit.current = false; };
+  }, [writable, ticketOpen, ticketSubmitting]);
   const submitTicket = async () => {
-    if (!writable || ticketSubmitting) return;
+    if (!canSubmit.current) return;
     const values = await ticketForm.validateFields().catch(() => null);
-    if (!values) return;
+    if (!values || !canSubmit.current) return;
+    canSubmit.current = false;
     setTicketSubmitting(true);
     try {
       await createIncidentTicket(detail.id, { ...values, due_at: values.due_at ? platformDateTimeToUtc(values.due_at) : undefined });
       ticketMessages.success('工单已创建');
       setTicketOpen(false); ticketForm.resetFields();
       if (!tickets.data) loadTickets();
-    } catch (error) { ticketMessages.error(error instanceof Error ? error.message : '工单创建失败'); }
+    } catch (error) {
+      if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) {
+        setTicketOpen(false);
+        void sections.detail.refresh();
+      }
+      ticketMessages.error(error instanceof Error ? error.message : '工单创建失败');
+    }
     finally { setTicketSubmitting(false); }
   };
   const advanceTicket = async (status: IncidentTicketStatus) => {
@@ -190,7 +203,8 @@ function IncidentTickets({ detail, sections, writable }: {
   const { tickets, loadTickets } = sections;
   const { ticketHolder, ticketOpen, setTicketOpen, ticketTarget, setTicketTarget, ticketSubmitting,
     ticketForm, submitTicket, advanceTicket } = useTicketActions({ detail, sections, writable });
-  return <section className="ops-panel" aria-label="关联工单">{ticketHolder}
+  return <>{ticketHolder}
+      {sections.detail.data && <section className="ops-panel" aria-label="关联工单">
         <div className="panel-heading"><div><h3>关联工单</h3><span>工单状态与故障 SLA 分开记录</span></div>
           <Space><Button loading={tickets.loading || tickets.refreshing} onClick={loadTickets}>加载工单</Button>{writable ? <Button type="primary" icon={<Plus size={15} />} onClick={() => setTicketOpen(true)}>新建工单</Button> : null}</Space>
         </div>
@@ -203,8 +217,10 @@ function IncidentTickets({ detail, sections, writable }: {
           { title: 'SLA 到期', render: (_, item) => item.due_at ? <><Tag color={slaColors[item.sla_status]}>{slaLabels[item.sla_status]}</Tag><small>{formatPlatformDateTime(item.due_at)}</small></> : '—' },
           ...(writable && !tickets.error ? [{ title: '操作', width: 90, render: (_: unknown, item: IncidentTicket) => item.status !== 'closed' ? <Button type="link" onClick={() => setTicketTarget(item)}>推进</Button> : null }] : []),
         ]} /> : !tickets.loading && !tickets.error && <Alert type="info" showIcon message="工单尚未加载" />}
+      </section>}
       <Modal title="新建工单" open={ticketOpen} okButtonProps={{ disabled: !writable }} confirmLoading={ticketSubmitting} okText="创建工单" onOk={() => void submitTicket()} onCancel={() => setTicketOpen(false)} destroyOnHidden>
-        <Form form={ticketForm} layout="vertical" initialValues={{ priority: detail.severity }}>
+        <ResourceFailure title="故障详情" {...sections.detail} retained={!!sections.detail.data} />
+        <Form form={ticketForm} layout="vertical" initialValues={{ priority: detail.severity }} clearOnDestroy>
           <Form.Item name="title" label="工单标题" rules={[{ required: true, min: 3 }]}><Input maxLength={160} /></Form.Item>
           <Form.Item name="description" label="处理要求" rules={[{ required: true, min: 3 }]}><Input.TextArea rows={3} maxLength={5000} /></Form.Item>
           <Form.Item name="priority" label="优先级" rules={[{ required: true }]}><Select options={Object.entries(severities).map(([value, label]) => ({ value, label }))} /></Form.Item>
@@ -222,7 +238,7 @@ function IncidentTickets({ detail, sections, writable }: {
           ))}
         </Space> : null}
       </Modal>
-  </section>;
+  </>;
 }
 
 function IncidentNotifications({ alert, currentUser, onUpdated, checking, refreshVersion }: {

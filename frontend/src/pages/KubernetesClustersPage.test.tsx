@@ -50,6 +50,20 @@ beforeEach(() => {
 });
 
 describe('KubernetesClustersPage', () => {
+  it('distinguishes the last successful connection test from a failed collection', async () => {
+    const latest = { ...cluster, connection_status: 'connected', error_code: null, error_message: null,
+      collection_state: 'failed' as const, collection_finished_at: '2026-11-24T12:21:00Z' };
+    vi.mocked(getKubernetesClusters).mockResolvedValue({ items: [latest], total: 1 });
+    show();
+    expect(await screen.findByText('采集失败', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '上次连接测试' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '上次授权检查' })).toBeInTheDocument();
+    expect(screen.getByText('测试通过')).toBeInTheDocument();
+    expect(screen.getByText('已授权')).toBeInTheDocument();
+    expect(screen.queryByText('已连接')).toBeNull();
+    expect(screen.queryByText('授权失败')).toBeNull();
+  });
+
   it('retains a failed refresh only for the same search and drops previous pagination on a new search', async () => {
     vi.mocked(getKubernetesClusters).mockResolvedValueOnce({ items: [cluster], total: 101 })
       .mockRejectedValue(new ApiError('列表暂时不可用', 503));

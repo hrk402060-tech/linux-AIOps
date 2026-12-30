@@ -20,7 +20,7 @@
 
 `POST /api/v1/reports` 返回 201，`POST /api/v1/reports/{id}/retry` 返回 200。两者的 `status=failed` 均表示生成失败，只有 `completed` 表示文件已生成。重试在同一事务内核对旧状态和审计长度，只允许一个请求生成同一版本，竞争失败返回 409。操作中断会回滚本次领取。生成期间持有该报告的写锁。
 
-`GET /api/v1/reports` 列表查询不读取二进制文件正文。`GET /api/v1/reports/{id}/download` 会提交下载计数和对应审计。成功响应使用 `Cache-Control: no-store`。计数表示服务端已提供下载响应，无法证明浏览器已将文件写入磁盘。
+`GET /api/v1/reports` 列表和 `GET /api/v1/reports/{id}` 预览均不读取二进制文件正文。`GET /api/v1/reports/{id}/download` 会读取正文并提交下载计数和对应审计。成功响应使用 `Cache-Control: no-store`。计数表示服务端已提供下载响应，无法证明浏览器已将文件写入磁盘。
 
 `GET /api/v1/reports` 不带参数时兼容原数组。显式指定 `offset`、`limit` 或有效筛选 `q`、`asset_id`、`format`、`status` 时返回 `{items,total,summary,assets}`。`offset` 默认 0，`limit` 默认 10，范围 1 至 100。`total` 为筛选匹配数；`summary`（`total/pdf/docx/failed`）和 `assets` 为筛选前可见报告的统计和资产选项。权限按任务目标、任务与报告快照和关联证据的全部资产校验。分页仍需遍历授权和统计所需的索引字段，仅当前页加载报告明细。
 
@@ -29,6 +29,14 @@
 `GET /api/v1/system/status` 返回进程内的 `schedulers.monitoring` 和 `schedulers.knowledge`，含状态、`last_success_at`、`last_error_at`。等待首次执行为 `waiting`，成功为 `running`，异常为 `error`，调度任务退出为 `stopped`。跳过同步不算成功。队列统计失败时 `diagnostic_scheduler.counts_available=false`，四个计数为 `null`，平台状态降级。`GET /api/health` 仅在上述调度任务退出时返回 `{"status":"degraded"}`，不能代替完整状态检查。
 
 知识库历史回填按页提交发布、运行记录和游标。服务重启后中断的 `queued`、`running` 任务标记为可续跑的失败，须人工续跑。旧的后台执行不能领取取消后重新排队的任务。
+
+`GET /api/v1/knowledge/coverage` 与综合总览按来源分别读取最近一次尝试和最近一次成功。尝试按 `started_at`、`id` 降序判定，不受 `/knowledge/sync-runs` 最近 100 条展示限制。新发生的官方同步失败在接口和运行记录中使用相同的固定分类，包括 HTTP 状态、域名解析、TLS、超时、连接、响应格式、大小和数据校验。内部异常使用通用中断提示，不返回原始异常或响应内容。历史记录不重写。
+
+## Kubernetes 采集状态
+
+`GET /api/v1/kubernetes/clusters` 的 `collection_state`、`collection_finished_at` 是当前配置与授权范围内最近一次采集的状态和结束时间，不表示连接测试结果。没有可用批次时为 `unobserved`、`null`。列表批量查询当前页的状态字段，不读取快照正文或凭据密文。
+
+`GET /api/v1/kubernetes/clusters/{id}/overview` 的 `run_id`、`collection_finished_at` 和 `errors` 对应最近尝试；`snapshot_run_id`、`observed_at` 对应可用清单。失败时可保留旧清单，但不能用其错误列表代替本次错误。错误仅包含允许的资源类型、错误码和固定提示。原生 Metrics 和 Prometheus 均按快照时效及样本时间过期；已过期的用量为 `null`，不算作零。
 
 ## 监控和资产
 
@@ -61,6 +69,8 @@
 新监控快照仅在端口、超时、网络不可达或握手连接中断时以 `offline` 计入持续离线。认证、密钥、其他 SSH 协议及连接后命令错误以 `failed` 记录，资产可用性为 `unknown`。这类样本打断待确认时长，不触发或解除已有离线告警。历史快照不重写。
 
 监控指标缺失、非法或未观测时，不使用占位零值判断告警或恢复。部分分区未观测到 inode 时，已知超限可触发，但不足以确认整体恢复。有效采样确认恢复后，`recovery_notify=false` 只关闭恢复通知投递；保留恢复事件、时间线及原有人工处置流程。
+
+监控采集在网络读取完成后按资产串行提交，重新核对资产状态、地址、端口、凭据和策略。相同或更早时间的样本复用已提交的最新快照，不新增恢复事件或通知。服务器监控的持续超限判定按各资产最新有效样本向前取证，真实断档仍中断持续时间。
 
 `PATCH /api/v1/monitoring/assets/{asset_id}/policy` 可只提交变更字段。维护窗口 `maintenance_start` 和 `maintenance_end` 合并后需同时有值或同时为空，结束必须晚于开始；传两个 `null` 取消窗口。时间转换为 UTC，无偏移按 UTC 解释，起止均包含。维护期抑制新告警，不删除已有告警。服务器监控按 `generated_at` 加接收后经过的时间判断维护状态，不将维护中的主机计入“需要关注”；仍可按“维护中”筛选并查看实际指标和活动告警。
 

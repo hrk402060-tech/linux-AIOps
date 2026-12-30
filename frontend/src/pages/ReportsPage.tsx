@@ -54,7 +54,7 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
     if (page > last) setPage(last);
   }, [page, total, setPage, reports.requestedPage]);
   const [createOpen, setCreateOpen] = useState(false);
-  const [selected, setSelected] = useState<ScanReport | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
   const scope = useRef(resourceGeneration());
   const denied = scope.current !== resourceGeneration() || accessDenied(reports.error);
@@ -122,7 +122,7 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
     { title: '生成时间', dataIndex: 'created_at', width: 170, render: formatDate },
     { title: '下载', dataIndex: 'download_count', width: 70 },
     { title: '操作', key: 'actions', width: 120, align: 'right', render: (_, item) => <div className="row-actions">
-      <Tooltip title="预览"><Button type="text" aria-label={'预览 ' + item.scan_task_name} icon={<Eye size={16} />} onClick={() => setSelected(item)} /></Tooltip>
+      <Tooltip title="预览"><Button type="text" aria-label={'预览 ' + item.scan_task_name} icon={<Eye size={16} />} onClick={() => setSelected(item.id)} /></Tooltip>
       {item.status === 'completed' ? <Tooltip title="下载"><Button type="text" aria-label={'下载 ' + item.scan_task_name} icon={<Download size={16} />} onClick={() => void downloadReport(item).catch(() => messageApi.error('报告下载失败'))} /></Tooltip> : null}
       {canWrite && item.status === 'failed' ? <Tooltip title="重试"><Button type="text" aria-label={'重试 ' + item.scan_task_name} icon={<Repeat2 size={16} />}
         disabled={pending.has(item.id)} loading={pending.has(item.id)} onClick={() => void generate(item.id)} /></Tooltip> : null}
@@ -131,9 +131,8 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
 
   return <section className="reports-page">{contextHolder}
     <div className="page-heading"><div><h1>安全报告</h1><p className="page-subtitle">基于已完成的扫描生成可追溯报告，支持 PDF 与 Word 下载。</p></div>{canCreate && <Button type="primary" disabled={denied || !history.data || pending.has('create')} icon={<FileOutput size={17} />} onClick={() => setCreateOpen(true)}>生成报告</Button>}</div>
-    <ResourceFailure title="报告数据" {...reports} retained={!!reports.data} />
     {reports.data && <ResourceFailure title="任务选项" {...history} retained={!!history.data} />}
-    <div className={`reports-data-shell${loading ? ' is-loading' : ''}`} hidden={!reports.data && !!reports.error}>
+    <div className={`reports-data-shell${loading ? ' is-loading' : ''}`}>
     {reports.data && <div className="metric-band"><div><span>报告总数</span><strong>{reports.data.summary.total}</strong></div><div><span>PDF</span><strong>{reports.data.summary.pdf}</strong></div><div><span>Word</span><strong>{reports.data.summary.docx}</strong></div><div><span>生成失败</span><strong className="metric-text">{reports.data.summary.failed}</strong></div></div>}
     <div className="report-toolbar">
       <Input allowClear maxLength={200} prefix={<Search size={16} />} placeholder="搜索任务、资产名或 IP" value={query}
@@ -147,10 +146,12 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
       <Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} loading={loading}
         onClick={() => invalidateResources(['reports'])} /></Tooltip>
     </div>
-    <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading}
+    <ResourceFailure title="报告数据" {...reports} retained={!!reports.data} />
+    <div className="table-frame" hidden={!reports.data && !!reports.error}><Table rowKey="id" columns={columns} dataSource={items} loading={loading}
       pagination={{ current: page, total, onChange: setPage, pageSize: 10, showSizeChanger: false }}
       scroll={{ x: 1120 }} locale={{ emptyText: reports.data ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无报告" /> : null }} /></div></div>
     {allowDrawer && <ReportCreateDrawer open={createOpen} scans={scans} submitting={pending.has('create')} onClose={() => setCreateOpen(false)} onSubmit={generate} />}
-    <ReportPreviewDrawer report={items.find(item => item.id === selected?.id) ?? null} onClose={() => setSelected(null)} />
+    {!denied && <ReportPreviewDrawer reportId={selected} row={items.find(item => item.id === selected)}
+      onClose={() => setSelected(null)} />}
   </section>;
 }

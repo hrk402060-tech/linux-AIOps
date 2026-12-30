@@ -35,7 +35,85 @@ function mountList() {
   return { slow, fetcher };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+function draftView(item: Incident, write = true) {
+  return <ConfigProvider theme={{ token: { motion: false } }}>
+    <IncidentDetailDrawer incident={item} currentUser={{ role: 'operator',
+      permissions: write ? ['incidents:read', 'incidents:write'] : ['incidents:read'] }} onClose={vi.fn()} />
+  </ConfigProvider>;
+}
+
+function fillDraft() {
+  fireEvent.click(screen.getByText('新建工单'));
+  fireEvent.change(screen.getByLabelText('工单标题'), { target: { value: '测试工单' } });
+  fireEvent.change(screen.getByLabelText('处理要求'), { target: { value: '保留处理要求' } });
+  fireEvent.change(screen.getByLabelText(/SLA 到期时间/), { target: { value: '2030-01-02T03:04' } });
+}
+
+it('keeps the draft but blocks submit during a slow renewal, expiry, failure and retry', async () => {
+  vi.useFakeTimers();
+  const slow = pending();
+  let reads = 0;
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/timeline')) return Response.json([]);
+    if (init.method === 'POST') return Response.json({}, { status: 201 });
+    if (++reads === 2) return slow.promise;
+    return Response.json(first);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(draftView(first));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  fillDraft();
+  const confirm = () => screen.getByText('创建工单').closest('button');
+  await act(async () => vi.advanceTimersByTimeAsync(55_000));
+  expect(confirm()).toBeDisabled();
+  await act(async () => vi.advanceTimersByTimeAsync(6_000));
+  expect(screen.getByLabelText('工单标题')).toHaveValue('测试工单');
+  expect(screen.getByLabelText('处理要求')).toHaveValue('保留处理要求');
+  expect(screen.getByLabelText(/SLA 到期时间/)).toHaveValue('2030-01-02T03:04');
+  expect(confirm()).toBeDisabled();
+  await slow.send({}, 503);
+  expect(confirm()).toBeDisabled();
+  const dialog = within(screen.getByLabelText('工单标题').closest<HTMLElement>('[role="dialog"]')!);
+  fireEvent.click(dialog.getByRole('button', { name: /重\s*试/ }));
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(confirm()).toBeEnabled();
+  expect(screen.getByLabelText('工单标题')).toHaveValue('测试工单');
+  expect(fetcher.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(0);
+  fireEvent.click(confirm()!);
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  const posts = fetcher.mock.calls.filter(([, init]) => init.method === 'POST');
+  expect(posts).toHaveLength(1);
+  expect(posts[0][0]).toBe('/api/v1/incidents/a/tickets');
+  expect(JSON.parse(String(posts[0][1].body))).toMatchObject({ title: '测试工单', description: '保留处理要求' });
+});
+
+it.each(['cancel', 'switch', 'read-only', 'denied', 'removed'])('drops the ticket draft after %s', async mode => {
+  let status = 200;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/timeline')) return Response.json([]);
+    return Response.json(url.endsWith('/a') ? first : second, { status });
+  }));
+  const view = render(draftView(first));
+  await screen.findByText('新建工单');
+  fillDraft();
+  if (mode === 'cancel') fireEvent.click(screen.getByRole('button', { name: /取\s*消|cancel/i }));
+  else if (mode === 'switch') view.rerender(draftView(second));
+  else if (mode === 'read-only') view.rerender(draftView(first, false));
+  else {
+    status = mode === 'removed' ? 404 : 403;
+    fireEvent.click(screen.getByLabelText('刷新故障详情'));
+    await screen.findByText('故障详情读取失败');
+    status = 200;
+    fireEvent.click(screen.getByLabelText('刷新故障详情'));
+  }
+  expect(screen.queryByLabelText('工单标题')).toBeNull();
+  view.rerender(draftView(first));
+  fireEvent.click(await screen.findByText('新建工单'));
+  expect(screen.getByLabelText('工单标题')).toHaveValue('');
+  expect(screen.getByLabelText('处理要求')).toHaveValue('');
+});
 
 it('opens the requested timeline immediately and merges repeated clicks until it resolves', async () => {
   const { slow, fetcher } = mountList();

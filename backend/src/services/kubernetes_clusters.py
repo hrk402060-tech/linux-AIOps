@@ -8,7 +8,7 @@ from uuid import uuid4
 from cryptography.exceptions import InvalidTag
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.orm.exc import StaleDataError
 
 from src.models.cmdb import CmdbService
@@ -136,7 +136,10 @@ def list_clusters(
     if status:
         statement = statement.where(KubernetesCluster.lifecycle == status)
     total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
-    rows = session.scalars(statement.order_by(
+    credentials = joinedload(KubernetesCluster.credential).load_only(
+        KubernetesClusterCredential.identity_hint, raiseload=True,
+    )
+    rows = session.scalars(statement.options(credentials).order_by(
         KubernetesCluster.updated_at.desc(), KubernetesCluster.id.desc(),
     ).offset(offset).limit(limit)).all()
     return {"total": total, "items": [serialize(item) for item in rows]}

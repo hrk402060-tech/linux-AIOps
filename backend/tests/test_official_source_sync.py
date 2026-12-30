@@ -1,5 +1,10 @@
 from datetime import datetime, timedelta, timezone
+from email.message import Message
+from json import JSONDecodeError
+import socket
+import ssl
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 
 from fastapi.testclient import TestClient
 import pytest
@@ -47,6 +52,40 @@ def test_official_failure_records_failure_and_preserves_previous_snapshot(client
     assert client.get("/api/v1/knowledge/sync-runs").json()[0]["status"] == "failed"
     coverage = client.get("/api/v1/knowledge/coverage").json()
     assert next(row for row in coverage["sources"] if row["source_id"] == source["id"])["health"] == "failed"
+
+
+def test_source_failure_reasons_are_safe_and_consistent(
+    client: TestClient, caplog: pytest.LogCaptureFixture,
+) -> None:
+    name = "Ubuntu Security Notices"
+    source = next(row for row in client.get("/api/v1/knowledge/sources").json() if row["name"] == name)
+    private = "private-error-marker"
+    cases = [
+        (HTTPError("https://example.test", 403, private, Message(), None), "官方接口返回 HTTP 403"),
+        (URLError(TimeoutError(private)), "官方接口连接超时"),
+        (URLError(socket.gaierror(private)), "官方接口域名解析失败"),
+        (URLError(ssl.SSLError(private)), "官方接口 TLS 连接失败"),
+        (ConnectionRefusedError(private), "官方接口连接失败"),
+        (JSONDecodeError(private, private, 0), "官方接口响应格式无效"),
+        ("官方漏洞源响应超过大小限制", "官方接口响应超过大小限制"),
+        ("openEuler 官方接口响应超过 8 MiB", "官方接口响应超过大小限制"),
+        ("Red Hat 未返回含可验证 RHEL 修复包的官方公告", "官方数据未提供可验证的修复包"),
+        (private, "官方数据未通过校验"),
+    ]
+    adapter = Mock()
+    with patch.dict(official_source_sync.SOURCE_ADAPTERS, {name: adapter}):
+        for reason, expected in cases:
+            failure = knowledge.KnowledgeImportError(reason if isinstance(reason, str) else private)
+            if isinstance(reason, Exception):
+                failure.__cause__ = reason
+            adapter.side_effect = failure
+            response = client.post(f"/api/v1/knowledge/sources/{source['id']}/sync")
+            assert response.status_code == 422
+            runs = client.get("/api/v1/knowledge/sync-runs")
+            assert private not in response.text + runs.text + caplog.text
+            assert response.json()["detail"] == expected
+            assert runs.json()[0]["message"] == expected
+            assert runs.json()[0]["status"] == "failed"
 
 
 def test_offline_source_cannot_be_enabled_as_unsigned_official_connector(client: TestClient) -> None:

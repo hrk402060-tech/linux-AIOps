@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { AuthUser, UserRole } from '../api/auth';
 import { getAlertTimeline, getExternalAlert } from '../api/externalAlerts';
 import { getIncident, getIncidentTickets, getIncidentTimeline, type Incident } from '../api/incidents';
 import { canAccessPage } from '../utils/pageAccess';
+import { resourceGeneration } from './resourceStore';
 import { useResource } from './useResource';
 
 export type IncidentViewer = Pick<AuthUser, 'role' | 'permissions'>;
@@ -53,6 +54,7 @@ function useLinkedAlert(detail: Incident | undefined, user: IncidentViewer) {
 
 export function useIncidentResources(incident: Incident, user: IncidentViewer) {
   const { id, asset_id } = incident;
+  const scope = useRef(resourceGeneration());
   const [requested, setRequested] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const info = useResource(['incidents', 'detail', id, asset_id, user.role], async signal => {
@@ -62,7 +64,8 @@ export function useIncidentResources(incident: Incident, user: IncidentViewer) {
   }, panel);
   const detail = section(info, '故障详情加载失败，请刷新重试；当前不可进行恢复验证。');
   const status = info.error && 'status' in info.error ? info.error.status : null;
-  const removed = info.error instanceof Mismatch || status === 404 || status === 410;
+  const removed = scope.current !== resourceGeneration() || info.error instanceof Mismatch
+    || status === 401 || status === 403 || status === 404 || status === 410;
   const history = useIncidentTimeline(id, user.role, !removed);
   const { alert, alertHistory, notice } = useLinkedAlert(detail.data, user);
   const ticketList = useResource(['incidents', 'tickets', id, user.role], async signal => {

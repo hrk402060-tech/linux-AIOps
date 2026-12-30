@@ -6,6 +6,7 @@ import type { AuthUser } from '../api/auth';
 import { ApiError } from '../api/client';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { usePagedResource } from '../hooks/usePagedResource';
+import { KubernetesCollectionTag } from './KubernetesCollectionTag';
 import {
   createKubernetesCluster, getKubernetesClusters, kubernetesFailureMessage, kubernetesRequestError,
   rotateKubernetesClusterCredential, testKubernetesCluster, updateKubernetesCluster,
@@ -20,7 +21,7 @@ const lifecycleLabels: Record<KubernetesClusterLifecycle, string> = {
   active: '已启用', disabled: '已停用', archived: '已归档',
 };
 const connectionLabels: Record<string, string> = {
-  connected: '已连接', success: '已连接', testing: '检测中', failed: '连接失败',
+  connected: '测试通过', success: '测试通过', testing: '检测中', failed: '连接失败',
   unknown: '未检测', untested: '未检测', unavailable: '不可用',
 };
 const authorizationLabels: Record<string, string> = {
@@ -33,8 +34,7 @@ const statusOptions = [
 type ConnectionEditor = { cluster: KubernetesCluster | null };
 
 function statusTag(value: string, labels: Record<string, string>) {
-  const color = ['connected', 'success', 'authorized', 'allowed', 'verified'].includes(value)
-    ? 'green' : ['failed', 'forbidden', 'unavailable'].includes(value) ? 'red' : 'default';
+  const color = ['failed', 'forbidden', 'unavailable'].includes(value) ? 'red' : 'default';
   return <Tag color={color}>{labels[value] ?? '未知'}</Tag>;
 }
 function formatDate(value: string | null): string {
@@ -71,7 +71,7 @@ export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
   const list = usePagedResource(['kubernetes', 'connections', search, status],
     (next, signal) => getKubernetesClusters({
       offset: (next - 1) * PAGE_SIZE, limit: PAGE_SIZE, search, status: status || undefined,
-    }, signal), { enabled: writable });
+    }, signal), { enabled: writable, pollMs: 30_000 });
   const { data, page, setPage, loading, refreshing, refresh: load } = list;
   const total = data?.total;
   const lastPage = total === undefined ? page : Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -133,18 +133,22 @@ export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
     { title: '集群', width: 180, render: (_: unknown, item: KubernetesCluster) => <div>
       <strong>{item.name}</strong><div>{item.context || '—'}</div><Tag>{lifecycleLabels[item.lifecycle]}</Tag>
     </div> },
+    { title: '最近采集', width: 180, render: (_: unknown, item: KubernetesCluster) => item.lifecycle !== 'active'
+      ? '—' : <div><KubernetesCollectionTag state={item.collection_state} />
+        {item.collection_finished_at ? <div>{formatDate(item.collection_finished_at)}</div> : null}</div> },
     { title: 'API Server', width: 230, render: (_: unknown, item: KubernetesCluster) => <code style={{ overflowWrap: 'anywhere' }}>{item.endpoint || '—'}</code> },
     { title: '版本', width: 110, render: (_: unknown, item: KubernetesCluster) => item.version || '—' },
-    { title: '连接', width: 115, render: (_: unknown, item: KubernetesCluster) => statusTag(item.connection_status, connectionLabels) },
-    { title: '授权', width: 115, render: (_: unknown, item: KubernetesCluster) => statusTag(item.authorization_status, authorizationLabels) },
+    { title: '上次连接测试', width: 210, render: (_: unknown, item: KubernetesCluster) => <div>
+      {statusTag(item.connection_status, connectionLabels)}
+      <div>{formatDate(item.last_tested_at)}</div>
+      {item.last_success_at && item.last_success_at !== item.last_tested_at ? <span>成功 {formatDate(item.last_success_at)}</span> : null}
+    </div> },
+    { title: '上次授权检查', width: 130, render: (_: unknown, item: KubernetesCluster) => statusTag(item.authorization_status, authorizationLabels) },
     { title: '证书到期', width: 190, render: (_: unknown, item: KubernetesCluster) => <Space direction="vertical" size={2}>
       <span>服务端 {certificateCell(item.server_cert_expires_at)}</span><span>CA {certificateCell(item.ca_cert_expires_at)}</span>
       <span>客户端 {certificateCell(item.client_cert_expires_at)}</span>
     </Space> },
-    { title: '最近检测', width: 180, render: (_: unknown, item: KubernetesCluster) => <div>
-      <div>{formatDate(item.last_tested_at)}</div><span>成功 {formatDate(item.last_success_at)}</span>
-    </div> },
-    { title: '失败原因', width: 230, render: (_: unknown, item: KubernetesCluster) => item.error_code || item.error_message
+    { title: '上次测试失败原因', width: 230, render: (_: unknown, item: KubernetesCluster) => item.error_code || item.error_message
       ? <span>{kubernetesFailureMessage(item.error_code, '检测未通过，请重新测试连接')}</span> : '—' },
     { title: '操作', width: onOpenOverview ? 220 : 180, fixed: 'right' as const, render: (_: unknown, item: KubernetesCluster) => <Space size={4}>
       {onOpenOverview ? <Tooltip title="查看集群总览"><Button aria-label={`查看 ${item.name} 总览`}

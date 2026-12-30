@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,7 +60,73 @@ describe('ReportsPage', () => {
     sessionStorage.setItem('sentinel-session-token', 'test-token');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(reportPage(firstPage, [report]))).mockResolvedValueOnce(response([scan])));
   });
-  afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+  afterEach(() => { sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('keeps search and filters usable after an uncached query fails', async () => {
+    const fetcher = vi.fn(async (url: string) => url.includes('q=SECOND')
+      ? Response.json({ detail: '查询暂不可用' }, { status: 503 })
+      : Response.json(reportPage(url)));
+    vi.stubGlobal('fetch', fetcher);
+    render(<ReportsPage canReadTasks={false} />);
+    await screen.findByText('生产扫描 1');
+    const search = screen.getByPlaceholderText('搜索任务、资产名或 IP');
+    fireEvent.change(search, { target: { value: 'SECOND' } });
+    await screen.findByText('查询暂不可用');
+    expect(search).toBeVisible();
+    expect(screen.getByText('全部资产')).toBeVisible();
+    expect(screen.getByText('全部格式')).toBeVisible();
+    expect(screen.getByText('全部状态')).toBeVisible();
+    expect(screen.getByLabelText('刷新')).toBeEnabled();
+    expect(screen.queryByText('生产扫描 1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url.includes('q=SECOND'))).toHaveLength(2));
+    fireEvent.change(search, { target: { value: '' } });
+    expect(await screen.findByText('生产扫描 1')).toBeVisible();
+  });
+
+  it('keeps the selected preview across a poll and never reopens it on the next page', async () => {
+    vi.useFakeTimers();
+    let rows = reports.slice(0, 11);
+    const selected = rows[9];
+    const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith('/report-10')
+      ? { ...selected, file_name: 'selected.pdf' } : reportPage(url, rows)));
+    vi.stubGlobal('fetch', fetcher);
+    render(<ConfigProvider theme={{ token: { motion: false } }}><ReportsPage canReadTasks={false} /></ConfigProvider>);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    fireEvent.click(screen.getByLabelText('预览 生产扫描 10'));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    rows = [{ ...selected, id: 'new', scan_task_name: '新增报告' }, ...rows];
+    await act(async () => vi.advanceTimersByTimeAsync(31_000));
+    expect(screen.getByText('新增报告')).toBeVisible();
+    expect(screen.queryByLabelText('预览 生产扫描 10')).toBeNull();
+    const panel = screen.getByRole('dialog', { name: '报告预览' });
+    expect(panel).toHaveTextContent('生产扫描 10');
+    expect(panel).toHaveTextContent('selected.pdf');
+    fireEvent.click(within(panel).getByRole('button', { name: /close/i }));
+    fireEvent.click(screen.getByTitle('2'));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(screen.getByLabelText('预览 生产扫描 10')).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([403, 404, 410])('does not reuse selected list data after a preview returns %s', async status => {
+    let denied = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/reports?')) return Response.json(reportPage(url));
+      return denied ? Response.json({ detail: '报告不可用' }, { status })
+        : Response.json({ ...reports[0], file_name: 'selected.pdf' });
+    }));
+    render(<ConfigProvider theme={{ token: { motion: false } }}><ReportsPage canReadTasks={false} /></ConfigProvider>);
+    fireEvent.click(await screen.findByLabelText('预览 生产扫描 1'));
+    await screen.findByText('selected.pdf');
+    denied = true;
+    fireEvent.click(screen.getByLabelText('刷新'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText('selected.pdf')).toBeNull();
+    fireEvent.click(screen.getByLabelText('刷新'));
+    await screen.findByLabelText('预览 生产扫描 1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 
   it('starts new searches on page one even when matching 12 of 23 reports', async () => {
     await openThirdPage();
@@ -117,6 +183,7 @@ describe('ReportsPage', () => {
   });
 
   it('shows immutable report evidence and preview', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(report));
     render(<ConfigProvider><ReportsPage /></ConfigProvider>);
     expect(await screen.findByText('生产环境漏洞扫描')).toBeInTheDocument();
     expect(screen.getByText('openeuler-20260905')).toBeInTheDocument();

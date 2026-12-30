@@ -1,8 +1,11 @@
 import hashlib
 import json
 import logging
+import socket
+import ssl
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from urllib.error import HTTPError, URLError
 import uuid
 
 from sqlalchemy import select, update
@@ -19,6 +22,31 @@ logger = logging.getLogger(__name__)
 SYNC_INTERRUPTED = "官方数据同步中断，请稍后重试"
 
 
+def _sync_failure_message(exc: Exception) -> str:
+    # Never persist transport messages, URLs, response bodies or driver diagnostics.
+    if not isinstance(exc, knowledge.KnowledgeImportError):
+        return SYNC_INTERRUPTED
+    cause = exc.__cause__
+    if isinstance(cause, HTTPError) and type(cause.code) is int and 400 <= cause.code <= 599:
+        return f"官方接口返回 HTTP {cause.code}"
+    reason = cause.reason if isinstance(cause, URLError) else cause
+    if isinstance(reason, TimeoutError):
+        return "官方接口连接超时"
+    if isinstance(reason, socket.gaierror):
+        return "官方接口域名解析失败"
+    if isinstance(reason, ssl.SSLError):
+        return "官方接口 TLS 连接失败"
+    if isinstance(cause, OSError):
+        return "官方接口连接失败"
+    if isinstance(cause, (json.JSONDecodeError, UnicodeDecodeError)):
+        return "官方接口响应格式无效"
+    if str(exc) in {"官方漏洞源响应超过大小限制", "openEuler 官方接口响应超过 8 MiB"}:
+        return "官方接口响应超过大小限制"
+    if str(exc) == "Red Hat 未返回含可验证 RHEL 修复包的官方公告":
+        return "官方数据未提供可验证的修复包"
+    return "官方数据未通过校验"
+
+
 def sync_official_package(
     session: Session, source: KnowledgeSource, adapter: Callable[[int], OfflineKnowledgePackage],
     batch_size: int, evidence_key: str,
@@ -31,10 +59,11 @@ def sync_official_package(
         return run
     except Exception as exc:
         logger.warning("Knowledge sync interrupted for run %s: %s", run_id, type(exc).__name__)
-        fail_source_run(session, run_id, SYNC_INTERRUPTED)
+        message = _sync_failure_message(exc)
+        fail_source_run(session, run_id, message)
         if isinstance(exc, knowledge.KnowledgeConflictError):
             raise
-        raise knowledge.KnowledgeImportError(SYNC_INTERRUPTED) from None
+        raise knowledge.KnowledgeImportError(message) from None
 
 
 def start_source_run(

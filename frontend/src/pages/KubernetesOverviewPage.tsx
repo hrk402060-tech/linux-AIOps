@@ -6,16 +6,13 @@ import type { LucideIcon } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
 import { kubernetesFailureMessage, type KubernetesCluster } from '../api/kubernetes';
 import type {
-  KubernetesCollectionState, KubernetesOverview, KubernetesResourceItem, KubernetesResourceKind,
+  KubernetesOverview, KubernetesResourceItem, KubernetesResourceKind,
 } from '../api/kubernetesOverview';
 import { useKubernetesOverview } from '../hooks/useKubernetesOverview';
 import { useKubernetesResources } from '../hooks/useKubernetesResources';
+import { KubernetesCollectionTag } from './KubernetesCollectionTag';
 import './kubernetesOverview.css';
 
-const stateLabels: Record<KubernetesCollectionState, string> = {
-  unobserved: '未采集', queued: '等待采集', running: '采集中', complete: '采集完成',
-  partial: '部分成功', failed: '采集失败', cancelled: '采集已取消',
-};
 const resourceLabels: Record<string, string> = {
   nodes: '节点', namespaces: '命名空间', pods: 'Pod', deployments: 'Deployment',
   statefulsets: 'StatefulSet', daemonsets: 'DaemonSet', services: 'Service', events: '事件',
@@ -152,13 +149,13 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
   const disabled = cluster && cluster.lifecycle !== 'active';
   const metrics = data?.metrics;
   const fromPrometheus = metrics?.source === 'prometheus';
-  const expiredMetrics = fromPrometheus && (metrics.expired || sampleExpired || stale || disabled || data?.freshness === 'unavailable');
-  const usage = expiredMetrics ? undefined : metrics;
+  const state = data?.collection_state ?? 'unobserved';
+  const expiredMetrics = metrics?.expired || sampleExpired || stale || disabled || data?.freshness !== 'fresh'
+    || state === 'failed' || state === 'cancelled';
   const warnings = data?.warnings ?? [];
   const counts = data?.counts;
   const unavailableMetrics = !metrics || metrics.state === 'unavailable';
-  const state = data?.collection_state ?? 'unobserved';
-  const stateColor = ['failed', 'cancelled'].includes(state) ? 'red' : state === 'partial' ? 'gold' : 'default';
+  const usage = expiredMetrics || unavailableMetrics ? undefined : metrics;
   const metricStatus = <Tag color={unavailableMetrics ? 'default' : expiredMetrics || metrics?.state === 'partial' ? 'gold' : 'green'}>
     {unavailableMetrics ? '指标不可用' : expiredMetrics ? '指标已过期' : metrics?.state === 'partial' ? '指标部分覆盖' : '指标已采集'}
   </Tag>;
@@ -208,14 +205,16 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
     {view.selectedId ? <>
       <div className="k8s-statusline">
         <strong>{cluster?.name ?? '集群'}</strong><span>{cluster?.version ?? '版本未知'}</span>
-        <Tag color={stateColor}>{stateLabels[state]}</Tag>
+        <KubernetesCollectionTag state={state} />
         {disabled ? <Tag>{cluster.lifecycle === 'archived' ? '已归档' : '已停用'}</Tag> : null}
         {stale ? <Tag color="gold">数据已过期</Tag> : null}
         {data?.freshness === 'unavailable' ? <Tag color="red">数据不可用</Tag> : null}
         {view.loading ? <Spin size="small" /> : null}
       </div>
       <div className="k8s-statusline k8s-times">
-        <span>采集时间 {date(data?.observed_at)}</span><span>最近成功 {date(data?.last_success_at)}</span>
+        {state === 'failed' ? <span>失败时间 {date(data?.collection_finished_at)}</span> : null}
+        <span>{state === 'failed' ? '清单快照时间' : '采集时间'} {date(data?.observed_at)}</span>
+        <span>最近成功 {date(data?.last_success_at)}</span>
         <span>采集周期</span>
         <Select aria-label="集群采集周期" value={cluster?.collection_interval_seconds} placeholder="—"
           disabled={view.busy || !cluster || Boolean(disabled)} onChange={view.setCollectionInterval}
@@ -249,7 +248,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
           <span>{fromPrometheus ? 'Prometheus / Node Exporter' : 'metrics.k8s.io'}</span>
           {fromPrometheus ? <span>节点总容量</span> : null}
           <Tooltip title={fromPrometheus ? 'CPU、内存和总容量按同一组节点汇总' : '参与用量和可分配资源汇总的同一组有效节点'}><span>
-            {unavailableMetrics ? '—' : `${metrics?.covered_nodes} / ${metrics?.total_nodes ?? '—'}`} 个节点
+            {usage ? `${usage.covered_nodes} / ${usage.total_nodes ?? '—'}` : '—'} 个节点
           </span></Tooltip>
           <span>样本时间 {date(metrics?.sample_time)}</span><span>采样窗口 {metrics?.window ?? '—'}</span>
         </div>

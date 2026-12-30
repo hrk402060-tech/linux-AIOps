@@ -79,7 +79,9 @@ def list_advisories(session: Session) -> list[KnowledgeAdvisory]:
 
 
 def list_sync_runs(session: Session) -> list[KnowledgeSyncRun]:
-    return list(session.scalars(select(KnowledgeSyncRun).order_by(KnowledgeSyncRun.started_at.desc()).limit(100)))
+    return list(session.scalars(select(KnowledgeSyncRun).order_by(
+        KnowledgeSyncRun.started_at.desc(), KnowledgeSyncRun.id.desc(),
+    ).limit(100)))
 
 
 def import_package(

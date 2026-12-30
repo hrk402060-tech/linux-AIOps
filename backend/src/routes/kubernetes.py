@@ -1,3 +1,4 @@
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
@@ -21,7 +22,7 @@ from src.schemas.kubernetes_cluster import (
     KubernetesClusterTest, KubernetesCredentialRotate,
 )
 from src.services import kubernetes_clusters as service
-from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy
+from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy, KubernetesTargetPolicyError
 from src.services import kubernetes_overview, kubernetes_overview_jobs
 from src.services.kubernetes_overview_collect import OBJECT_KINDS
 from src.services.auth import hash_token
@@ -80,6 +81,7 @@ def _error(session: Session, exc: service.KubernetesClusterError) -> HTTPExcepti
 
 @router.get("/clusters")
 def list_clusters(
+    request: Request,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=100),
     search: str | None = Query(default=None, max_length=100),
@@ -88,6 +90,12 @@ def list_clusters(
     principal: AuthPrincipal = Depends(require_real_admin),
 ) -> dict[str, object]:
     result = service.list_clusters(session, offset, limit, search, status)
+    try:
+        policy = KubernetesTargetPolicy.from_settings(request.app.state.runtime_settings)
+    except KubernetesTargetPolicyError:
+        logging.getLogger(__name__).warning("Kubernetes collection status unavailable: target_policy_invalid")
+        policy = KubernetesTargetPolicy()
+    kubernetes_overview.attach_collection_states(session, result["items"], policy)
     trace_id = str(uuid4())
     for item in result["items"]:
         service._audit(session, item["id"], principal.username, "listed", "accepted", trace_id)

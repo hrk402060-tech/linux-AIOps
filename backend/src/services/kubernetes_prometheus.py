@@ -213,12 +213,12 @@ def collect(endpoint: str, nodes: list[dict[str, object]], budget: CollectionBud
 def expire_metrics(
     metrics: object, now: datetime, collection_interval: int, freshness: str,
 ) -> object:
-    if not isinstance(metrics, dict) or metrics.get("source") != "prometheus" or metrics.get("state") == "unavailable":
+    if not isinstance(metrics, dict) or metrics.get("state") == "unavailable":
         return metrics
     try:
         sampled = timestamp(metrics.get("sample_time"))
         expires = sampled + timedelta(seconds=max(180, collection_interval + MAX_SAMPLE_AGE))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         sampled = expires = None
     if freshness == "fresh" and sampled and expires and sampled <= now + timedelta(seconds=5) and now < expires:
         return {**metrics, "expires_at": expires.isoformat()}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { reportPage } from './report_page_fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -80,7 +81,9 @@ async function offline(route) {
     platform_name: '本地验收', display_density: 'comfortable', timezone: 'Asia/Shanghai', default_page: 'dashboard',
   } });
   if (pathname === '/api/v1/audit-log') return route.fulfill({ json: auditRows(url.searchParams) });
-  if (pathname === '/api/v1/reports') return route.fulfill({ json: [report, failedReport].filter(Boolean) });
+  if (pathname === '/api/v1/reports') {
+    return route.fulfill({ json: reportPage([report, failedReport].filter(Boolean), url.searchParams) });
+  }
   if (pathname === '/api/v1/reports/report/download') {
     report.download_count++;
     return route.fulfill({ contentType: 'application/pdf', body: 'offline download fixture' });

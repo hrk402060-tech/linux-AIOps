@@ -89,10 +89,13 @@ def test_report_list_never_fetches_binary_documents(client: TestClient, database
     event.listen(engine, "before_cursor_execute", capture)
     try:
         listing = client.get("/api/v1/reports")
+        preview = client.get(f"/api/v1/reports/{response.json()['id']}")
     finally:
         event.remove(engine, "before_cursor_execute", capture)
     assert listing.json() == [response.json()]
-    assert len(statements) == 1 and "file_content" not in statements[0]
+    assert preview.json() == response.json()
+    assert len(statements) == 2
+    assert all("file_content" not in statement for statement in statements)
 
 
 def test_report_requires_completed_scan_and_supports_retry(client: TestClient) -> None:

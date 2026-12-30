@@ -36,10 +36,7 @@ def get_fleet(
     asset_ids = [asset.id for asset in assets]
     latest = get_latest_snapshots(session, asset_ids, include_details=True)
     policies = read_policies(session, asset_ids)
-    duration = max((policy.severity_rules.duration_minutes for policy in policies.values()), default=5)
-    history = _history(session, asset_ids, now - timedelta(
-        minutes=max(5, duration), seconds=stale_after,
-    ), now)
+    history = _history(session, assets, latest, policies, now, stale_after)
     alerts = _alert_counts(session, asset_ids)
     findings = get_finding_counts(get_latest_active_findings(session, set(asset_ids)))
     return {
@@ -113,18 +110,31 @@ def read_policies(session: Session, asset_ids: list[str]) -> dict[str, Monitorin
 
 
 def _history(
-    session: Session, asset_ids: list[str], start: datetime, end: datetime,
+    session: Session, assets: list[Asset], latest: dict[str, MonitoringSnapshot],
+    policies: dict[str, MonitoringPolicyResponse], now: datetime, stale_after: int,
 ) -> dict[str, list[MonitoringSnapshot]]:
-    if not asset_ids:
+    # The sample just before the duration boundary may be up to one permitted gap older.
+    windows = {}
+    for asset in assets:
+        sample = latest.get(asset.id)
+        duration = policies[asset.id].severity_rules.duration_minutes
+        if (asset.lifecycle_status != AssetLifecycleStatus.ENABLED or not duration
+                or sample is None or not is_current(sample, now, stale_after)):
+            continue
+        end = aware(sample.collected_at)
+        windows[asset.id] = (end - timedelta(minutes=duration, seconds=stale_after), end)
+    if not windows:
         return {}
     statement = select(MonitoringSnapshot).where(
-        MonitoringSnapshot.asset_id.in_(asset_ids),
-        MonitoringSnapshot.collected_at >= start,
-        MonitoringSnapshot.collected_at <= end,
+        MonitoringSnapshot.asset_id.in_(list(windows)),
+        MonitoringSnapshot.collected_at >= min(start for start, _ in windows.values()),
+        MonitoringSnapshot.collected_at <= max(end for _, end in windows.values()),
     ).order_by(MonitoringSnapshot.collected_at.desc(), MonitoringSnapshot.id.desc())
     grouped: dict[str, list[MonitoringSnapshot]] = {}
     for snapshot in session.scalars(statement):
-        grouped.setdefault(snapshot.asset_id, []).append(snapshot)
+        start, end = windows[snapshot.asset_id]
+        if start <= aware(snapshot.collected_at) <= end:
+            grouped.setdefault(snapshot.asset_id, []).append(snapshot)
     return grouped
 
 

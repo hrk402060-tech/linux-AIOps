@@ -1,4 +1,5 @@
 import { ApiError, apiFetch } from './client';
+import type { KubernetesCollectionState } from './kubernetesOverview';
 
 export type KubernetesClusterLifecycle = 'active' | 'disabled' | 'archived';
 
@@ -14,6 +15,8 @@ export interface KubernetesCluster {
   version: string | null;
   capabilities: Record<string, unknown> | null;
   collection_interval_seconds: 0 | 60 | 300;
+  collection_state?: KubernetesCollectionState;
+  collection_finished_at?: string | null;
   server_cert_expires_at: string | null;
   ca_cert_expires_at: string | null;
   client_cert_expires_at: string | null;
@@ -124,6 +127,13 @@ const failureMessages: Record<string, string> = {
   api_unavailable: '集群所需 API 不可用',
   resource_unsupported: '集群未提供所需资源接口',
   metrics_unavailable: '指标接口不可用',
+  nodes_unavailable: '节点清单不完整，无法汇总指标',
+  metrics_no_valid_samples: '没有有效的节点指标样本',
+  prometheus_no_valid_samples: 'Prometheus 没有匹配当前节点的有效样本',
+  prometheus_query_failed: 'Prometheus 查询失败',
+  credential_unavailable: '集群凭据不可用',
+  collection_failed: '集群采集未完成',
+  collection_revoked: '采集已取消',
   'selected context was not found': '所选 context 不存在，请检查 kubeconfig',
   'an explicit context is required': '请输入明确的 kubeconfig context',
   'endpoint does not match selected context': 'API Server 地址与所选 context 不一致',

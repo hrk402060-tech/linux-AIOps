@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { reportPage } from './report_page_fixture.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -28,7 +29,7 @@ function rows(id, note) {
 
 /** @param {import('playwright').Route} route */
 async function offline(route) {
-  const { pathname } = new URL(route.request().url());
+  const { pathname, searchParams } = new URL(route.request().url());
   if (route.request().method() !== 'GET') {
     errors.push(`Unexpected write ${pathname}`);
     return route.abort();
@@ -56,7 +57,7 @@ async function offline(route) {
     reads.tickets++;
     return route.fulfill({ json: [{ id: 't', incident_id: 'Beta', title: '已有工单', priority: 'high', status: 'open' }] });
   }
-  if (pathname === '/api/v1/reports') return route.fulfill({ json: reports });
+  if (pathname === '/api/v1/reports') return route.fulfill({ json: reportPage(reports, searchParams) });
   if (pathname === '/api/v1/scan-tasks') return route.fulfill({ json: [] });
   if (pathname !== '/' && !/^\/assets\/[\w.-]+$/.test(pathname)) return route.abort();
   return route.fulfill({ path: fileURLToPath(new URL(pathname === '/' ? 'index.html' : pathname.slice(1), dist)) });

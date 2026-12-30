@@ -89,7 +89,7 @@ def download_report(
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
 ) -> Response:
-    report = _find_report(session, report_id)
+    report = _find_report(session, report_id, include_file=True)
     _require_report_access(session, principal, report)
     try:
         content = service.record_download(session, report, authenticated_operator(request))
@@ -108,8 +108,8 @@ def download_report(
     )
 
 
-def _find_report(session: Session, report_id: str) -> ScanReport:
-    report = service.get_report(session, report_id)
+def _find_report(session: Session, report_id: str, *, include_file: bool = False) -> ScanReport:
+    report = service.get_report(session, report_id, include_file=include_file)
     if report is None:
         raise HTTPException(status_code=404, detail="报告不存在")
     return report

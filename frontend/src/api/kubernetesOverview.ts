@@ -29,6 +29,7 @@ export interface KubernetesMetrics {
 export interface KubernetesOverview {
   cluster_id: string;
   collection_state: KubernetesCollectionState;
+  collection_finished_at?: string | null;
   freshness: 'unobserved' | 'fresh' | 'stale' | 'unavailable';
   run_id: string | null;
   snapshot_run_id: string | null;
