@@ -16,20 +16,24 @@ from src.models.knowledge import (
     KnowledgeAdvisory, KnowledgeRelease, KnowledgeSource, KnowledgeSyncRun,
 )
 from src.schemas.knowledge import OfflineKnowledgePackage
-from src.services import knowledge
+from src.services import anolis_sync, knowledge
 from src.services.knowledge_lock import lock_publication
-from src.services.official_http import download_budget
+from src.services.official_http import SourceRejected, download_budget
 
 logger = logging.getLogger(__name__)
 SYNC_INTERRUPTED = "官方数据同步中断，请稍后重试"
 
 
-def _sync_failure_message(exc: Exception) -> str:
+def sync_failure_message(exc: Exception, source_name: str) -> str:
     # Never persist transport messages, URLs, response bodies or driver diagnostics.
     if not isinstance(exc, knowledge.KnowledgeImportError):
         return SYNC_INTERRUPTED
+    if isinstance(exc, SourceRejected):
+        return "官方接口地址或重定向未通过来源校验"
     cause = exc.__cause__
     if isinstance(cause, HTTPError) and type(cause.code) is int and 400 <= cause.code <= 599:
+        if source_name == anolis_sync.SOURCE_NAME and cause.code == 403:
+            return "Anolis 拒绝自动访问（HTTP 403），请申请接口授权或导入可信离线签名包"
         return f"官方接口返回 HTTP {cause.code}"
     reason = cause.reason if isinstance(cause, URLError) else cause
     if isinstance(reason, TimeoutError):
@@ -50,6 +54,8 @@ def _sync_failure_message(exc: Exception) -> str:
         return "官方接口响应超过大小限制"
     if str(exc) == "Red Hat 未返回含可验证 RHEL 修复包的官方公告":
         return "官方数据未提供可验证的修复包"
+    if str(exc) == "Ubuntu 官方源未返回可验证修复公告":
+        return "Ubuntu 本批未返回可验证的修复公告"
     return "官方数据未通过校验"
 
 
@@ -58,7 +64,7 @@ def sync_official_package(
     batch_size: int, evidence_key: str,
 ) -> KnowledgeSyncRun:
     run = start_source_run(session, source, "official_https_api")
-    run_id = run.id
+    run_id, source_name = run.id, run.source_name
     try:
         with download_budget():
             package = adapter(batch_size)
@@ -66,7 +72,7 @@ def sync_official_package(
         return run
     except Exception as exc:
         logger.warning("Knowledge sync interrupted for run %s: %s", run_id, type(exc).__name__)
-        message = _sync_failure_message(exc)
+        message = sync_failure_message(exc, source_name)
         fail_source_run(session, run_id, message)
         if isinstance(exc, knowledge.KnowledgeConflictError):
             raise

@@ -11,18 +11,12 @@ from src.models.knowledge import KnowledgeSource, KnowledgeSyncRun
 from src.schemas.knowledge import AdvisoryPackage, AffectedPackage, OfflineKnowledgePackage
 from src.services import knowledge
 from src.services import knowledge_publish
-from src.services.official_http import download_pool, read_json
+from src.services.official_http import (
+    OPENEULER_DETAIL as DETAIL_URL, OPENEULER_LIST as LIST_URL,
+    OPENEULER_ORIGIN as OFFICIAL_ORIGIN, download_pool, read_json,
+)
 
 SOURCE_NAME = "openEuler Security Advisories"
-OFFICIAL_ORIGIN = "https://www.openeuler.org"
-LIST_URL = (
-    OFFICIAL_ORIGIN
-    + "/api-cve/cve-security-notice-server/securitynotice/findAll"
-)
-DETAIL_URL = (
-    OFFICIAL_ORIGIN
-    + "/api-cve/cve-security-notice-server/securitynotice/getBySecurityNoticeNo"
-)
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 CVE_PATTERN = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 RPM_PATTERN = re.compile(r"^(.+)-([^-]+)-([^-]+)\.src\.rpm$")

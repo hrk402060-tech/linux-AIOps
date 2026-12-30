@@ -18,7 +18,8 @@ PACKAGE_PATTERN = re.compile(r"^([a-zA-Z0-9][a-zA-Z0-9+_.-]*)-((?:\d+:)?[^-:\s]+
 PRODUCT_PATTERN = re.compile(r"Red Hat Enterprise Linux (\d+(?:\.\d+)?)")
 CPE_PATTERN = re.compile(r"cpe:/o:redhat:enterprise_linux:(\d+(?:\.\d+)?)")
 SEVERITIES = {"critical": "critical", "important": "high", "moderate": "medium", "low": "low"}
-PAGE_SIZE = 100
+# Several hundred recent index entries can have no published advisories.
+PAGE_SIZE = 1000
 MAX_PAGES = 3
 MAX_BATCHES = 3
 

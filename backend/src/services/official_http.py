@@ -7,6 +7,7 @@ import errno
 import gzip
 from http.client import IncompleteRead
 import json
+import re
 import socket
 import ssl
 import time
@@ -18,6 +19,17 @@ import zlib
 
 from src.services.knowledge import KnowledgeImportError
 
+OPENEULER_ORIGIN = "https://www.openeuler.openatom.cn"
+_OPENEULER_API = OPENEULER_ORIGIN + "/api-cve/cve-security-notice-server/securitynotice/"
+OPENEULER_LIST = _OPENEULER_API + "findAll"
+OPENEULER_DETAIL = _OPENEULER_API + "getBySecurityNoticeNo"
+_DETAIL_ID = re.compile(r"[A-Za-z0-9._~-]+")
+_RAW = "https://raw.githubusercontent.com/"
+_CONTENTS = "https://api.github.com/repos/"
+_REPOSITORIES = (
+    ("nginx/nginx.org", "master", re.compile(r"xml/en/security_advisories\.xml")),
+    ("CVEProject/cvelistV5", "main", re.compile(r"cves/[0-9]{4}/[0-9]+xxx/CVE-[0-9]{4}-[0-9]{4,}\.json")),
+)
 OFFICIAL_PATHS = {
     "ubuntu.com": ("/security/",),
     "usn.ubuntu.com": ("/",),
@@ -27,17 +39,16 @@ OFFICIAL_PATHS = {
     "security.access.redhat.com": ("/data/",),
     "anas.openanolis.cn": ("/",),
     "errata.openanolis.cn": ("/",),
-    "www.openeuler.org": ("/api-cve/cve-security-notice-server/securitynotice/",),
     "httpd.apache.org": ("/security/",),
     "nginx.org": ("/en/security_advisories.html", "/xml/en/security_advisories.xml"),
-    "raw.githubusercontent.com": (
-        "/CVEProject/cvelistV5/main/cves/",
-        "/nginx/nginx.org/master/xml/en/security_advisories.xml",
-    ),
 }
 _deadline = ContextVar[float | None]("official_download_deadline", default=None)
 _T = TypeVar("_T")
 _SIZE_ERROR = "官方漏洞源响应超过大小限制"
+
+
+class SourceRejected(KnowledgeImportError):
+    """A URL or redirect was outside the permitted vendor endpoints."""
 
 
 @contextmanager
@@ -54,15 +65,49 @@ def download_pool() -> ThreadPoolExecutor:
     return ThreadPoolExecutor(max_workers=4, initializer=_deadline.set, initargs=(_deadline.get(),))
 
 
+def _repository_api(url: str) -> str:
+    for repository, branch, allowed in _REPOSITORIES:
+        raw = f"{_RAW}{repository}/{branch}/"
+        api = f"{_CONTENTS}{repository}/contents/"
+        ref = f"?ref={branch}"
+        if url.startswith(raw) and allowed.fullmatch(path := url[len(raw):]):
+            return api + path + ref
+        if url.startswith(api) and url.endswith(ref) and allowed.fullmatch(url[len(api):-len(ref)]):
+            return url
+    raise SourceRejected("公告文件不在官方 HTTPS 来源列表中")
+
+
 def validate_url(url: str) -> None:
-    parsed = urlsplit(url)
+    if url.startswith((_RAW, _CONTENTS)):
+        _repository_api(url)
+        return
+    if url == OPENEULER_LIST:
+        return
+    detail, _, identifier = url.partition("?securityNoticeNo=")
+    if detail == OPENEULER_DETAIL and _DETAIL_ID.fullmatch(identifier):
+        return
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise SourceRejected("漏洞情报地址不在官方 HTTPS 来源列表中") from None
     prefixes = OFFICIAL_PATHS.get(parsed.hostname or "", ())
     if (
-        parsed.scheme != "https" or parsed.username or parsed.password
-        or parsed.port not in (None, 443)
+        parsed.scheme != "https" or parsed.username is not None or parsed.password is not None
+        or port not in (None, 443)
         or not any(parsed.path.startswith(prefix) for prefix in prefixes)
     ):
-        raise KnowledgeImportError("漏洞情报地址不在官方 HTTPS 来源列表中")
+        raise SourceRejected("漏洞情报地址不在官方 HTTPS 来源列表中")
+
+
+def _check_destination(request: Request, destination: str, *, redirect: bool = False) -> None:
+    validate_url(destination)
+    # urllib can turn a redirected POST into a GET, losing the page selection.
+    fixed = (_OPENEULER_API, _RAW, _CONTENTS)
+    if (redirect or destination != request.full_url) and (
+        request.full_url.startswith(fixed) or destination.startswith(fixed)
+    ):
+        raise SourceRejected("官方接口发生非允许重定向")
 
 
 class OfficialRedirects(HTTPRedirectHandler):
@@ -70,9 +115,7 @@ class OfficialRedirects(HTTPRedirectHandler):
         self, req: Request, fp: BinaryIO, code: int, msg: str,
         headers: Message, newurl: str,
     ) -> Request | None:
-        validate_url(newurl)
-        if urlsplit(req.full_url).hostname == "www.openeuler.org" and urlsplit(newurl).hostname != "www.openeuler.org":
-            raise KnowledgeImportError("openEuler 官方接口发生非允许重定向")
+        _check_destination(req, newurl, redirect=True)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -135,7 +178,7 @@ def _consume(
     if remaining <= 0:
         raise TimeoutError()
     with build_opener(OfficialRedirects()).open(request, timeout=min(remaining, timeout)) as response:
-        validate_url(response.geturl())
+        _check_destination(request, response.geturl())
         if getattr(response, "status", 200) != 200:
             raise KnowledgeImportError("官方接口未返回完整响应")
         encoding = response.headers.get("Content-Encoding", "identity").strip().lower()
@@ -161,16 +204,21 @@ def read_stream(
         "Accept": "application/json, application/xml, text/plain, */*",
         "Accept-Encoding": "gzip",
     }
+    if url == OPENEULER_LIST and query is None:
+        raise SourceRejected("openEuler 公告列表必须使用 POST 查询")
     if query is not None:
-        if url != "https://www.openeuler.org/api-cve/cve-security-notice-server/securitynotice/findAll":
-            raise KnowledgeImportError("仅允许 openEuler 公告列表查询")
+        if url != OPENEULER_LIST:
+            raise SourceRejected("仅允许 openEuler 公告列表查询")
         headers["Content-Type"] = "application/json;charset=UTF-8"
     deadline = time.monotonic() + 2 * timeout
     if (budget := _deadline.get()) is not None:
         deadline = min(deadline, budget)
     for attempt in range(3):
         try:
-            return _consume(Request(url, data=query, headers=headers), parse, max_bytes, deadline, timeout)
+            if url.startswith(_CONTENTS):
+                headers["Accept"] = "application/vnd.github.raw+json"
+            wait = min(timeout, 4) if url.startswith(_RAW) else timeout
+            return _consume(Request(url, data=query, headers=headers), parse, max_bytes, deadline, wait)
         except (gzip.BadGzipFile, zlib.error) as exc:
             raise KnowledgeImportError("官方接口压缩数据无效") from exc
         except (OSError, IncompleteRead, EOFError) as exc:
@@ -179,6 +227,8 @@ def read_stream(
                 exc.close()
             if attempt == 2 or delay is None or time.monotonic() + delay >= deadline:
                 raise KnowledgeImportError("官方漏洞源暂时不可达") from exc
+            if url.startswith(_RAW) and not isinstance(exc, HTTPError):
+                url = _repository_api(url)
             time.sleep(delay)
     raise AssertionError("unreachable")
 
@@ -196,6 +246,9 @@ def read_json(
 ) -> dict[str, object] | list[object]:
     try:
         value = json.loads(read_stream(url, _read_all, max_bytes, timeout, query=query))
+        # Red Hat's Hydra API can return JSON text inside a JSON string.
+        if isinstance(value, str) and url.startswith("https://access.redhat.com/hydra/rest/securitydata/"):
+            value = json.loads(value)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise KnowledgeImportError("官方漏洞源返回无效 JSON") from exc
     if not isinstance(value, (dict, list)):

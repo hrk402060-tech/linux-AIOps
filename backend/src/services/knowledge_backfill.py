@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.models.knowledge import KnowledgeBackfillJob, KnowledgeSource
 from src.schemas.knowledge import KnowledgeBackfillCreate
 from src.services import knowledge, knowledge_publish, openeuler_sync
+from src.services.official_http import download_budget
 from src.services.openeuler_sync import fetch_page
 
 ACTIVE_STATUSES = {"queued", "running"}
@@ -120,8 +121,8 @@ def execute_backfill(
                     time.sleep(job.delay_seconds)
     except Exception as exc:
         logger.warning("Knowledge backfill failed: %s", type(exc).__name__)
-        message = ("官方接口暂时不可用或数据校验失败，可从当前页续跑"
-                   if isinstance(exc, knowledge.KnowledgeImportError) else "回填处理中断，可从当前页续跑")
+        reason = knowledge_publish.sync_failure_message(exc, openeuler_sync.SOURCE_NAME)
+        message = f"{reason}，可从当前页续跑"
         with session_factory() as recovery:
             recovery.execute(update(KnowledgeBackfillJob).where(
                 KnowledgeBackfillJob.id == job_id,
@@ -133,7 +134,8 @@ def execute_backfill(
 def _process_page(session: Session, job: KnowledgeBackfillJob) -> None:
     page, attempt, batch = job.current_page, job.started_at, job.batch_size
     session.rollback()  # Do not hold a connection during vendor I/O.
-    package, total_pages, notice_count = fetch_page(page, batch)
+    with download_budget():
+        package, total_pages, notice_count = fetch_page(page, batch)
     session.refresh(job, with_for_update=True)
     if job.status != "running" or job.current_page != page or job.started_at != attempt:
         return

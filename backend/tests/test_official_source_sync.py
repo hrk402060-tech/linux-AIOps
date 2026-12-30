@@ -12,7 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from src.models.knowledge import KnowledgeSource
-from src.services import knowledge, knowledge_publish, official_source_sync, openeuler_sync
+from src.services import anolis_sync, knowledge, knowledge_publish, official_http, official_source_sync, openeuler_sync
+from test_knowledge_api import _import_package, _signing_material
 from test_knowledge_multi_source import package
 
 
@@ -52,6 +53,60 @@ def test_official_failure_records_failure_and_preserves_previous_snapshot(client
     assert client.get("/api/v1/knowledge/sync-runs").json()[0]["status"] == "failed"
     coverage = client.get("/api/v1/knowledge/coverage").json()
     assert next(row for row in coverage["sources"] if row["source_id"] == source["id"])["health"] == "failed"
+
+
+def test_anolis_denial_preserves_last_success_without_disclosing_vendor_response(client: TestClient) -> None:
+    name = anolis_sync.SOURCE_NAME
+    sources = "/api/v1/knowledge/sources"
+    source = next(item for item in client.get(sources).json() if item["name"] == name)
+    path = f"{sources}/{source['id']}/sync"
+    adapter = Mock(return_value=package(name, "anolis", "CVE-2026-12345"))
+    with patch.dict(official_source_sync.SOURCE_ADAPTERS, {name: adapter}):
+        assert client.post(path).status_code == 200
+    before = client.get("/api/v1/knowledge/summary").json()
+    previous = next(item for item in client.get(sources).json() if item["name"] == name)
+    assert previous["last_sync_at"]
+    with patch.object(official_http, "build_opener") as opener:
+        read = opener.return_value.open
+        read.side_effect = HTTPError(anolis_sync.LIST_URL, 403, "private-error", Message(), None)
+        failed = client.post(path)
+    assert failed.status_code == 422 and read.call_count == 1
+    message = failed.json()["detail"]
+    assert "403" in message and "签名包" in message and "private-error" not in message
+    run = client.get("/api/v1/knowledge/sync-runs").json()[0]
+    assert run["status"] == "failed" and run["message"] == message
+    assert next(item for item in client.get(sources).json() if item["name"] == name) == previous
+    assert client.get("/api/v1/knowledge/summary").json() == before
+
+    private_key, public_key = _signing_material()
+    client.app.state.knowledge_trusted_keys = {"test-key": public_key}
+    signed = package(name, "anolis", "CVE-2026-12346").model_dump_json().encode()
+    assert _import_package(client, private_key, signed).status_code == 201
+    runs = client.get("/api/v1/knowledge/sync-runs").json()
+    assert runs[0]["source_name"] == name and runs[0]["mode"] == "offline_package"
+    assert runs[0]["status"] == "completed" and runs[1]["status"] == "failed"
+
+
+def test_source_rejection_is_distinct_from_bad_data_for_sync_and_backfill(client: TestClient) -> None:
+    source = next(item for item in client.get("/api/v1/knowledge/sources").json()
+                  if item["name"] == openeuler_sync.SOURCE_NAME)
+    assert source["online_url"] == openeuler_sync.LIST_URL
+
+    def reject(*args: object) -> None:
+        assert official_http._deadline.get() is not None
+        official_http.validate_url("https://unapproved.example/private-error")
+
+    with patch.object(openeuler_sync, "fetch_package", side_effect=reject):
+        failed = client.post(f"/api/v1/knowledge/sources/{source['id']}/sync")
+    message = failed.json()["detail"]
+    assert failed.status_code == 422 and "来源" in message and "private-error" not in message
+    assert client.get("/api/v1/knowledge/sync-runs").json()[0]["message"] == message
+    with patch("src.services.knowledge_backfill.fetch_page", side_effect=reject):
+        path = "/api/v1/knowledge/backfills"
+        assert client.post(path, json={"batch_size": 1, "delay_seconds": 0}).status_code == 202
+    job = client.get(path).json()[0]
+    assert job["status"] == "failed" and job["current_page"] == 1
+    assert message in job["error_message"] and "可从当前页续跑" in job["error_message"]
 
 
 def test_source_failure_reasons_are_safe_and_consistent(

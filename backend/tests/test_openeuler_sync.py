@@ -170,10 +170,9 @@ def test_backfill_tracks_page_cursor_and_completes(client: TestClient) -> None:
 
 def test_failed_backfill_resumes_from_same_page(client: TestClient) -> None:
     package = openeuler_sync.build_package(LIST_RESPONSE, [DETAIL_RESPONSE])
-    with patch(
-        "src.services.knowledge_backfill.fetch_page",
-        side_effect=knowledge.KnowledgeImportError("官方接口暂时不可用"),
-    ):
+    failure = knowledge.KnowledgeImportError("官方接口暂时不可用")
+    failure.__cause__ = TimeoutError("private-error")
+    with patch("src.services.knowledge_backfill.fetch_page", side_effect=failure):
         created = client.post(
             "/api/v1/knowledge/backfills",
             json={"batch_size": 1, "delay_seconds": 0},
@@ -182,7 +181,7 @@ def test_failed_backfill_resumes_from_same_page(client: TestClient) -> None:
     failed = client.get("/api/v1/knowledge/backfills").json()[0]
     assert failed["status"] == "failed"
     assert failed["current_page"] == 1
-    assert "暂时不可用" in failed["error_message"]
+    assert failed["error_message"] == "官方接口连接超时，可从当前页续跑"
 
     with patch(
         "src.services.knowledge_backfill.fetch_page",

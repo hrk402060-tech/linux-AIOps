@@ -15,7 +15,7 @@ SOURCE_ADAPTERS: dict[str, Callable[[int], OfflineKnowledgePackage]] = {
     "Upstream Service Advisories": service_advisories.fetch_package,
 }
 SOURCE_URLS = {
-    "Ubuntu Security Notices": "https://ubuntu.com/security/page/notices.json",
+    "Ubuntu Security Notices": ubuntu_sync.LIST_URL,
     "Debian Security Advisories": debian_sync.TRACKER_URL,
     "Red Hat Security Advisories": redhat_sync.LIST_URL,
     "Anolis Security Advisories": anolis_sync.LIST_URL,

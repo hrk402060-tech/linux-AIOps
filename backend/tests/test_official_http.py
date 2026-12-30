@@ -1,13 +1,15 @@
 from email.message import Message
 import gzip
 from io import BytesIO
+import json
 import ssl
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 import pytest
 
-from src.services import official_http, openeuler_sync
+from src.services import official_http, openeuler_sync, redhat_sync, service_advisories
 from src.services.knowledge import KnowledgeImportError
 
 URL = "https://ubuntu.com/security/notices.json"
@@ -127,3 +129,107 @@ def test_expired_budget_prevents_new_work_in_download_threads() -> None:
         opener.assert_not_called()
         opener.return_value.open.return_value = Response(b"ok")
         assert official_http.read_bytes(URL) == b"ok"
+
+
+def test_openeuler_uses_migrated_https_endpoints_without_following_post_redirects() -> None:
+    base = "https://www.openeuler.openatom.cn/api-cve/cve-security-notice-server/securitynotice/"
+    assert openeuler_sync.LIST_URL == base + "findAll"
+    assert openeuler_sync.DETAIL_URL == base + "getBySecurityNoticeNo"
+    detail = openeuler_sync.DETAIL_URL + "?securityNoticeNo=E-1"
+    with patch.object(official_http, "build_opener") as opener:
+        read = opener.return_value.open
+        read.side_effect = [Response(b"{}", openeuler_sync.LIST_URL), Response(b"{}", detail)]
+        openeuler_sync._request_json(openeuler_sync.LIST_URL, {"pages": {"page": 1}})
+        openeuler_sync._request_json(detail)
+        listing, item = [call.args[0] for call in read.call_args_list]
+        assert listing.get_method() == "POST" and listing.data == b'{"pages": {"page": 1}}'
+        assert item.get_method() == "GET" and item.full_url == detail
+    for destination in (URL, detail, base + "findAll"):
+        with pytest.raises(KnowledgeImportError):
+            official_http.OfficialRedirects().redirect_request(listing, BytesIO(), 302, "", Message(), destination)
+    with pytest.raises(KnowledgeImportError):
+        official_http.OfficialRedirects().redirect_request(item, BytesIO(), 302, "", Message(), URL)
+    with pytest.raises(KnowledgeImportError):
+        official_http.validate_url(base + "otherAction")
+    with pytest.raises(KnowledgeImportError):
+        official_http.validate_url("https://www.openeuler.openatom.cn/other")
+
+
+def test_malformed_destination_is_a_safe_source_error() -> None:
+    with pytest.raises(KnowledgeImportError, match="官方 HTTPS 来源"):
+        official_http.validate_url("https://ubuntu.com:invalid/security/notices.json")
+    with pytest.raises(KnowledgeImportError):
+        official_http.validate_url("https://@ubuntu.com/security/notices.json")
+
+
+def test_approved_read_cannot_return_another_sources_data() -> None:
+    detail = openeuler_sync.DETAIL_URL + "?securityNoticeNo=E-1"
+    with patch.object(official_http, "build_opener") as opener:
+        opener.return_value.open.return_value = Response(b'{"ok":true}', URL)
+        with pytest.raises(KnowledgeImportError):
+            official_http.read_json(detail)
+    with pytest.raises(KnowledgeImportError):
+        official_http.OfficialRedirects().redirect_request(
+            Request(URL), BytesIO(), 302, "", Message(), detail,
+        )
+
+
+@pytest.mark.parametrize("suffix", ["", "E-1&extra=1", "E-1#other", "E-1&securityNoticeNo=E-2"])
+def test_openeuler_enforces_list_method_and_exactly_one_detail_id(suffix: str) -> None:
+    with patch.object(official_http, "build_opener") as opener:
+        with pytest.raises(KnowledgeImportError):
+            official_http.read_json(openeuler_sync.LIST_URL)
+        with pytest.raises(KnowledgeImportError):
+            official_http.read_json(f"{openeuler_sync.DETAIL_URL}?securityNoticeNo={suffix}")
+        opener.assert_not_called()
+
+
+@pytest.mark.parametrize("url,expected", [
+    (redhat_sync.LIST_URL + "?per_page=100", [{"name": "example"}]),
+    (redhat_sync.DETAIL_URL + "CVE-2024-12345.json", {"name": "example"}),
+])
+def test_redhat_accepts_only_one_optional_json_string_envelope(url: str, expected: object) -> None:
+    raw = json.dumps(expected)
+    wrapped = json.dumps(raw)
+    with patch.object(official_http, "build_opener") as opener:
+        read = opener.return_value.open
+        for content in (raw, wrapped):
+            read.return_value = Response(content.encode(), url)
+            assert official_http.read_json(url) == expected
+        for content, origin in ((json.dumps(wrapped), url), (wrapped, URL), ('"invalid"', url)):
+            read.return_value = Response(content.encode(), origin)
+            with pytest.raises(KnowledgeImportError):
+                official_http.read_json(origin)
+
+
+@pytest.mark.parametrize("raw,contents", [
+    (service_advisories.NGINX_URL,
+     "https://api.github.com/repos/nginx/nginx.org/contents/xml/en/security_advisories.xml?ref=master"),
+    (service_advisories.cve_record_url("CVE-2024-27316"),
+     "https://api.github.com/repos/CVEProject/cvelistV5/contents/cves/2024/27xxx/CVE-2024-27316.json?ref=main"),
+])
+def test_public_repository_timeout_uses_same_pinned_file_in_budget(raw: str, contents: str) -> None:
+    with patch.object(official_http, "build_opener") as opener, patch("time.sleep"):
+        read = opener.return_value.open
+        read.side_effect = [URLError(TimeoutError()), Response(b"ok", contents)]
+        assert official_http.read_bytes(raw) == b"ok"
+        assert [call.args[0].full_url for call in read.call_args_list] == [raw, contents]
+        assert read.call_args.args[0].get_header("Accept") == "application/vnd.github.raw+json"
+        assert read.call_args_list[0].kwargs["timeout"] <= 4
+        with pytest.raises(KnowledgeImportError):
+            official_http.validate_url(contents.replace("ref=", "ref=untrusted"))
+        with pytest.raises(KnowledgeImportError):
+            official_http.validate_url(contents.replace("/contents/", "/contents/../"))
+
+
+@pytest.mark.parametrize("error", [
+    HTTPError(service_advisories.NGINX_URL, 403, "denied", Message(), None),
+    URLError(ssl.SSLCertVerificationError()),
+])
+def test_repository_permissions_and_tls_errors_never_switch_host(error: Exception) -> None:
+    with patch.object(official_http, "build_opener") as opener:
+        read = opener.return_value.open
+        read.side_effect = error
+        with pytest.raises(KnowledgeImportError):
+            official_http.read_bytes(service_advisories.NGINX_URL)
+        assert read.call_count == 1

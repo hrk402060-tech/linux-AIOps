@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from src.services.knowledge import KnowledgeImportError
-from src.services.redhat_sync import build_package, fetch_package
+from src.services.redhat_sync import PAGE_SIZE, build_package, fetch_package
 
 
 def detail() -> dict[str, object]:
@@ -79,7 +79,7 @@ def test_redhat_listing_without_updates_stops_and_rejects_unverified_result() ->
 
 
 def test_redhat_pages_are_bounded_and_repeated_results_are_not_reprocessed() -> None:
-    no_updates = [{"CVE": f"CVE-2026-{10000 + i}", "advisories": []} for i in range(100)]
+    no_updates = [{"CVE": f"CVE-2026-{10000 + i}", "advisories": []} for i in range(PAGE_SIZE)]
     with patch("src.services.redhat_sync.read_json", return_value=no_updates) as read:
         with pytest.raises(KnowledgeImportError, match="可验证"):
             fetch_package()
@@ -87,6 +87,15 @@ def test_redhat_pages_are_bounded_and_repeated_results_are_not_reprocessed() -> 
         assert "page=2" in read.call_args.args[0]
         read.side_effect = [no_updates, [{"CVE": detail()["name"], "advisories": ["RHSA-2026:12345"]}], detail()]
         assert fetch_package() == build_package([detail()])
+
+
+def test_redhat_reads_past_a_long_run_of_rows_without_advisories() -> None:
+    rows = [{"CVE": f"CVE-2026-{10000 + i}", "advisories": []} for i in range(350)]
+    rows.append({"CVE": detail()["name"], "advisories": ["RHSA-2026:12345"]})
+    with patch("src.services.redhat_sync.read_json", side_effect=[rows, detail()]) as read:
+        assert fetch_package() == build_package([detail()])
+    assert "per_page=1000" in read.call_args_list[0].args[0]
+    assert read.call_count == 2
 
 
 def test_redhat_limits_detail_requests_when_no_batch_can_be_validated() -> None:

@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from src.services import knowledge, ubuntu_sync
+from src.services import knowledge, official_source_sync, ubuntu_sync
 
 
 NOTICE = {
@@ -74,7 +74,7 @@ def test_ubuntu_fetch_uses_official_ids_and_bounded_batch() -> None:
         request.side_effect = [{"notices": [{"id": NOTICE["id"]}]}, NOTICE]
         package = ubuntu_sync.fetch_package(batch_size=1)
     assert package.advisories[0].advisory_id == NOTICE["id"]
-    assert request.call_args_list[0].args[0] == "https://ubuntu.com/security/page/notices.json?limit=1"
+    assert request.call_args_list[0].args[0] == "https://ubuntu.com/security/notices.json?limit=1"
     assert request.call_args_list[1].args[0] == "https://ubuntu.com/security/notices/USN-7000-1.json"
     with pytest.raises(knowledge.KnowledgeImportError):
         ubuntu_sync.fetch_package(batch_size=101)
@@ -86,3 +86,45 @@ def test_ubuntu_rejects_mismatched_notice_details_and_is_deterministic() -> None
         with pytest.raises(knowledge.KnowledgeImportError, match="标识"):
             ubuntu_sync.fetch_package(1)
     assert ubuntu_sync.build_package([NOTICE]).version == ubuntu_sync.build_package([NOTICE]).version
+
+
+def test_full_ubuntu_list_avoids_per_notice_requests_and_uses_registered_url() -> None:
+    assert official_source_sync.online_url(ubuntu_sync.SOURCE_NAME) == "https://ubuntu.com/security/notices.json"
+    unrelated = {**NOTICE, "id": "USN-7001-1", "cves": [], "cves_ids": []}
+    with patch.object(ubuntu_sync, "read_json", return_value={"notices": [unrelated, NOTICE]}) as read:
+        package = ubuntu_sync.fetch_package(2)
+    read.assert_called_once_with(f"{ubuntu_sync.LIST_URL}?limit=2", max_bytes=ubuntu_sync.MAX_RESPONSE_BYTES)
+    assert package.version == ubuntu_sync.build_package([NOTICE]).version
+
+
+@pytest.mark.parametrize("fields", [
+    {"cves": [], "cves_ids": ["CVE-2024-12345"]},
+    {"cves": [], "cves_ids": None},
+    {"cves": [{"id": "invalid"}], "cves_ids": []},
+    {"cves_ids": ["CVE-2024-12346"]},
+    {"cves_ids": [{"id": "CVE-2024-12345"}]},
+    {"cves_ids": ["CVE-2024-12345"], "cves": ["CVE-2024-12345", None]},
+    {"cves": [], "cves_ids": [], "id": "../invalid"},
+    {"release_packages": {}},
+])
+def test_invalid_ubuntu_record_does_not_silently_disappear(fields: dict[str, object]) -> None:
+    invalid = {**NOTICE, "id": "USN-7001-1", **fields}
+    with patch.object(ubuntu_sync, "read_json", return_value={"notices": [NOTICE, invalid]}) as read:
+        with pytest.raises(knowledge.KnowledgeImportError):
+            ubuntu_sync.fetch_package(2)
+    assert read.call_count == 1
+
+
+def test_ubuntu_no_eligible_notices_is_not_a_success() -> None:
+    rows = [{**NOTICE, "cves": [], "cves_ids": []}]
+    with patch.object(ubuntu_sync, "read_json", return_value={"notices": rows}):
+        with pytest.raises(knowledge.KnowledgeImportError, match="未返回可验证"):
+            ubuntu_sync.fetch_package(1)
+
+
+def test_ubuntu_id_index_can_be_in_a_different_order() -> None:
+    ids = ["CVE-2024-12345", "CVE-2024-12346"]
+    notice = {**NOTICE, "cves": [{"id": key} for key in ids], "cves_ids": ids[::-1]}
+    with patch.object(ubuntu_sync, "read_json", return_value={"notices": [notice]}):
+        result = ubuntu_sync.fetch_package(1)
+    assert [item.cve_id for item in result.advisories] == ids
