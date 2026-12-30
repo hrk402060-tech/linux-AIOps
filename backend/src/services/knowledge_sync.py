@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from src.models.knowledge import KnowledgeBackfillJob, KnowledgeRelease, KnowledgeSource
 from src.services.knowledge_backfill import ACTIVE_STATUSES
 from src.schemas.knowledge import KnowledgeImportRequest
-from src.services import knowledge
+from src.services import knowledge, knowledge_rounds
 from src.services import openeuler_sync
 from src.services import official_source_sync
 from src.services import knowledge_publish
@@ -80,6 +80,7 @@ async def run_scheduler(
     stop_event: asyncio.Event,
     health: SchedulerHealth | None = None,
 ) -> None:
+    observer = health or SchedulerHealth()
     while not stop_event.is_set():
         await _wait(stop_event, _seconds_until_next_sync(interval_seconds))
         if stop_event.is_set():
@@ -94,8 +95,7 @@ async def run_scheduler(
         for source_name in official_source_sync.SOURCE_ADAPTERS:
             jobs.append((source_name, partial(_sync_official_with_session, session_factory, source_name)))
         jobs.append((openeuler_sync.SOURCE_NAME, partial(_sync_openeuler, session_factory)))
-        if health:
-            health.begin_knowledge_round(len(jobs))
+        await knowledge_rounds.observe(session_factory, observer, observer.begin_knowledge_round(len(jobs)))
         for source_name, job in jobs:
             if stop_event.is_set():
                 return
@@ -104,8 +104,7 @@ async def run_scheduler(
             except Exception as error:
                 logger.warning("Knowledge sync failed: %s (%s)", source_name, type(error).__name__)
                 result = False
-            if health:
-                health.observe_knowledge_source(result)
+            await knowledge_rounds.observe(session_factory, observer, observer.observe_knowledge_source(result))
 
 
 def _seconds_until_next_sync(

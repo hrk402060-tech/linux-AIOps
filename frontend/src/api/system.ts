@@ -8,10 +8,14 @@ export interface SchedulerStatus {
 
 export type KnowledgeLoopStatus = 'running' | 'stopped' | 'unknown';
 export type KnowledgeRoundStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'no_records' | 'unknown';
-export type KnowledgeRoundBasis = 'runtime' | 'history' | 'unavailable';
+export type KnowledgeRoundBasis = 'runtime' | 'persisted' | 'history' | 'unavailable';
 
 export interface KnowledgeSyncRound {
   status: KnowledgeRoundStatus;
+  round_id?: string | null;
+  planned_count?: number | null;
+  skipped_count?: number | null;
+  persistence_failed?: boolean;
   success_count: number | null;
   failed_count: number | null;
   unfinished_count: number | null;

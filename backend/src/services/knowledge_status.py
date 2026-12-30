@@ -1,4 +1,4 @@
-"""Read-only context for the process-local knowledge scheduler observation."""
+"""Combine live, durable and legacy observations without inferring a scheduled batch."""
 
 from datetime import datetime, timedelta, timezone
 import logging
@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.models.knowledge import KnowledgeSyncRun as Run
+from src.services import knowledge_rounds
 
 logger = logging.getLogger(__name__)
 _ONLINE = Run.mode.in_(("official_https_api", "online"))
@@ -65,6 +66,13 @@ def read_history(
 
 
 def add_observations(session: Session, state: dict[str, object], interval: int) -> bool:
+    try:
+        available = knowledge_rounds.restore(session, state)
+    except SQLAlchemyError as exc:
+        session.rollback()
+        logger.warning("Knowledge rounds unavailable: %s", type(exc).__name__)
+        state.setdefault("round", _empty("unavailable", "unknown"))
+        available = False
     current = state.get("round")
     if isinstance(current, dict) and current["status"] == "running" and state["loop_status"] != "running":
         current["status"] = "unknown"
@@ -79,4 +87,4 @@ def add_observations(session: Session, state: dict[str, object], interval: int) 
     state["last_source_success_at"] = success
     if history is not None:
         state["round"] = history
-    return True
+    return available and not (isinstance(current, dict) and current.get("persistence_failed"))

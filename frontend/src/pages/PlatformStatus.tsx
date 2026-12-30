@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Descriptions, Space, Tag } from 'antd';
 import type {
-  KnowledgeLoopStatus, KnowledgeRoundBasis, KnowledgeRoundStatus, KnowledgeSchedulerStatus,
+  KnowledgeLoopStatus, KnowledgeRoundStatus, KnowledgeSchedulerStatus,
   KnowledgeSyncRound, SchedulerStatus, SystemStatus,
 } from '../api/system';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
@@ -47,9 +47,8 @@ function knowledgeLoop(loop: KnowledgeSchedulerStatus | undefined): ReactNode {
   </Space>;
 }
 function roundResult(round: KnowledgeSyncRound | null | undefined): ReactNode {
-  const basis: KnowledgeRoundBasis = round?.basis === 'runtime' || round?.basis === 'history' || round?.basis === 'unavailable'
-    ? round.basis : 'unavailable';
-  if (!round || basis === 'unavailable') {
+  const basis = round?.basis;
+  if (!round || (basis !== 'runtime' && basis !== 'persisted' && basis !== 'history')) {
     return <><Tag>未知</Tag><div>同步结果暂不可用</div></>;
   }
   const counts = `成功 ${count(round.success_count)} / 失败 ${count(round.failed_count)} / 未完成 ${count(round.unfinished_count)}`;
@@ -68,12 +67,22 @@ function roundResult(round: KnowledgeSyncRound | null | undefined): ReactNode {
       {historicalTime && <div>{historicalTime}</div>}
     </>;
   }
-  const finished = round.finished_at ? formatPlatformDateTime(round.finished_at)
+  const interrupted = basis === 'persisted' && status === 'unknown' && !round.finished_at
+    && (round.unfinished_count ?? 0) > 0;
+  const allSkipped = status === 'no_records' && (round.skipped_count ?? 0) > 0
+    && round.planned_count === round.skipped_count;
+  const finished = round.finished_at ? `完成 ${formatPlatformDateTime(round.finished_at)}`
     : status === 'running' ? '进行中' : '完成 —';
   return <>
-    <Tag color={roundColors[status]}>{roundLabels[status]}</Tag>
-    <div>{`本轮：${counts}`}</div>
-    {round.started_at || round.finished_at ? <div>{`开始 ${formatPlatformDateTime(round.started_at)} · ${round.finished_at ? `完成 ${finished}` : finished}`}</div> : null}
+    {interrupted ? <Tag color="warning">上轮未完成</Tag> : <Tag color={roundColors[status]}>{roundLabels[status]}</Tag>}
+    {allSkipped && <Tag>全部跳过</Tag>}
+    {basis === 'runtime' && round.persistence_failed && <Tag color="warning">当前结果保存未确认</Tag>}
+    {interrupted && <div>仅能确认已保存的进度，最终结果未知。</div>}
+    {(round.planned_count != null || round.skipped_count != null) && (
+      <div>{`计划 ${count(round.planned_count)} / 跳过 ${count(round.skipped_count)}`}</div>
+    )}
+    <div>{basis === 'persisted' ? counts : `本轮：${counts}`}</div>
+    {round.started_at || round.finished_at ? <div>{`开始 ${formatPlatformDateTime(round.started_at)} · ${finished}`}</div> : null}
   </>;
 }
 
@@ -91,7 +100,7 @@ export function PlatformStatus({ status }: { status: SystemStatus }) {
       ['监控调度', loopStatus(status.schedulers?.monitoring, '采集异常')],
       ['知识库同步周期', duration(status.knowledge_sync_interval_seconds)],
       ['知识库调度', knowledgeLoop(knowledge)],
-      ['本轮同步结果', roundResult(knowledge?.round)],
+      [knowledge?.round?.basis === 'persisted' ? '最近调度结果' : '本轮同步结果', roundResult(knowledge?.round)],
       ['最近单源成功', formatPlatformDateTime(knowledge?.last_source_success_at)],
       ['上次整轮成功', formatPlatformDateTime(knowledge?.last_success_at)],
       ['最近异常', formatPlatformDateTime(knowledge?.last_error_at)],

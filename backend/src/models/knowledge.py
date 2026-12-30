@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.database import Base
@@ -81,6 +81,28 @@ class KnowledgeSyncRun(Base):
     message: Mapped[str] = mapped_column(Text)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class KnowledgeSyncRound(Base):
+    __tablename__ = "knowledge_sync_rounds"
+    __table_args__ = (
+        Index("ix_knowledge_round_started", "started_at", "id"),
+        CheckConstraint(
+            "planned_count > 0 AND success_count >= 0 AND failed_count >= 0 AND skipped_count >= 0 "
+            "AND ((finished_at IS NULL AND success_count + failed_count + skipped_count < planned_count) "
+            "OR (finished_at IS NOT NULL AND success_count + failed_count + skipped_count = planned_count))",
+            name="ck_knowledge_round_progress",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    planned_count: Mapped[int]
+    success_count: Mapped[int]
+    failed_count: Mapped[int]
+    skipped_count: Mapped[int]
 
 
 class KnowledgeBackfillJob(Base):

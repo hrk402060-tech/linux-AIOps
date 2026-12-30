@@ -85,6 +85,76 @@ it('marks history-based counts as history and keeps the round result unknown', (
   expect(screen.queryByText(/^本轮：/)).toBeNull();
 });
 
+function scheduledRound(overrides: Partial<KnowledgeSyncRound> = {}): SystemStatus {
+  return platformStatus({
+    status: 'waiting', loop_status: 'running', last_success_at: '2026-12-17T00:00:00Z',
+    last_error_at: '2026-12-18T01:00:01Z', last_source_success_at: '2026-12-18T01:00:02Z',
+    round: runtimeRound('partial', {
+      basis: 'persisted', round_id: 'scheduled-1', planned_count: 6, skipped_count: 1,
+      success_count: 4, failed_count: 1, started_at: '2026-12-18T00:59:00Z', ...overrides,
+    }),
+  });
+}
+
+it('shows the last persisted round across the hour with actual counts, timestamps and independent loop state', () => {
+  render(<PlatformStatus status={scheduledRound()} />);
+  expect(screen.getByText('最近调度结果')).toBeVisible();
+  expect(screen.getByText('部分成功')).toBeVisible();
+  expect(screen.getByText('计划 6 / 跳过 1')).toBeVisible();
+  expect(screen.getByText('成功 4 / 失败 1 / 未完成 0')).toBeVisible();
+  expect(screen.getByText(`开始 ${formatPlatformDateTime('2026-12-18T00:59:00Z')} · 完成 ${formatPlatformDateTime('2026-12-18T01:05:00Z')}`)).toBeVisible();
+  expect(screen.getByText('运行中', { selector: '.ant-tag' })).toBeVisible();
+  for (const time of ['2026-12-17T00:00:00Z', '2026-12-18T01:00:01Z', '2026-12-18T01:00:02Z']) {
+    expect(screen.getByText(formatPlatformDateTime(time))).toBeVisible();
+  }
+  expect(screen.queryByText(/历史记录|本轮：/)).toBeNull();
+});
+
+it('identifies an unfinished previous round after restart without claiming it is still running', () => {
+  render(<PlatformStatus status={scheduledRound({
+    status: 'unknown', finished_at: null, unfinished_count: 2, success_count: 2,
+  })} />);
+  expect(screen.getByText('上轮未完成')).toBeVisible();
+  expect(screen.getByText('仅能确认已保存的进度，最终结果未知。')).toBeVisible();
+  expect(screen.getByText('成功 2 / 失败 1 / 未完成 2')).toBeVisible();
+  expect(screen.queryByText(/同步中|进行中|本轮：/)).toBeNull();
+});
+
+it('distinguishes an unknown outcome with missing counts from an interrupted round', () => {
+  render(<PlatformStatus status={scheduledRound({
+    status: 'unknown', finished_at: null, unfinished_count: null, skipped_count: null, planned_count: null,
+  })} />);
+  expect(screen.getByText('未知')).toBeVisible();
+  expect(screen.getByText('成功 4 / 失败 1 / 未完成 —')).toBeVisible();
+  expect(screen.queryByText(/上轮未完成|跳过 0|计划 0/)).toBeNull();
+});
+
+it('keeps all skipped sources distinct from a successful sync', () => {
+  render(<PlatformStatus status={scheduledRound({
+    status: 'no_records', skipped_count: 6, success_count: 0, failed_count: 0,
+  })} />);
+  expect(screen.getByText('无记录')).toBeVisible();
+  expect(screen.getByText('计划 6 / 跳过 6')).toBeVisible();
+  expect(screen.getByText('全部跳过')).toBeVisible();
+  expect(screen.queryByText('成功')).toBeNull();
+});
+
+it('warns when the current runtime result was not saved, then clears it when access is withdrawn', async () => {
+  const payload = scheduledRound({ basis: 'runtime', persistence_failed: true });
+  const request = vi.fn().mockResolvedValueOnce(Response.json(payload))
+    .mockResolvedValueOnce(Response.json(platformStatus({ status: 'waiting', loop_status: 'running',
+      last_success_at: null, last_error_at: null })));
+  vi.stubGlobal('fetch', request);
+  render(<SystemStatusPage />);
+  expect(await screen.findByText('当前结果保存未确认')).toBeVisible();
+  expect(screen.getByText('计划 6 / 跳过 1')).toBeVisible();
+  expect(screen.getByText('本轮：成功 4 / 失败 1 / 未完成 0')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '刷新平台状态' }));
+  expect(await screen.findByText('同步结果暂不可用')).toBeVisible();
+  expect(screen.queryByText(/当前结果保存未确认|计划 6|成功 4|部分成功/)).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
 it('shows history no_records as no records instead of unknown', () => {
   render(<PlatformStatus status={platformStatus({
     status: 'waiting', loop_status: 'running', last_success_at: null, last_error_at: null, last_source_success_at: null,
