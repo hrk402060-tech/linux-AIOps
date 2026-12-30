@@ -43,7 +43,13 @@ async function verify(browser, width) {
       platform_name: 'Offline', timezone: 'Asia/Shanghai', display_density: 'comfortable', default_page: 'incidents',
     });
     if (path.endsWith('/auth/users')) return reply(users);
-    if (path.endsWith('/assets')) return reply([{ id: 'a', name: 'Server', host: '192.0.2.1', labels: [] }]);
+    if (path === '/api/v1/assets') {
+      const items = [{ id: 'a', name: 'Server', host: '192.0.2.1', labels: [], status: 'online',
+        environment: 'production', os_family: 'ubuntu', lifecycle_status: 'enabled' }];
+      return reply(url.searchParams.has('limit')
+        ? { items, total: 1, metrics: { total: 1, online: 1, production: 1, unknown: 0 } }
+        : items);
+    }
     if (path.endsWith('/auth/me/mfa')) return reply({ enabled: false });
     if (path.endsWith('/auth/me/mfa/confirm')) {
       revoked = true;
@@ -145,7 +151,8 @@ async function verify(browser, width) {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
-  for (const width of [1440, 390]) await verify(browser, width);
+  const widths = process.argv.includes('--desktop-only') ? [1440] : [1440, 390];
+  for (const width of widths) await verify(browser, width);
 } finally {
   await browser.close();
 }

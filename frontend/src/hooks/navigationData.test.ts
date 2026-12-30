@@ -9,7 +9,11 @@ const user = { role: 'operator', enabled: true, permissions: ['assets:read'] } a
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('only warms authorized reads and skips offline connections, credentials and terminal', async () => {
-  const http = vi.fn().mockResolvedValue(Response.json([{ id: 1 }]));
+  const page = {
+    items: [{ id: 1 }], total: 1,
+    metrics: { total: 1, online: 0, production: 0, unknown: 0 },
+  };
+  const http = vi.fn().mockResolvedValue(Response.json(page));
   vi.stubGlobal('fetch', http);
   await warmPage('dashboard', user);
   await warmPage('credentials', { ...user, role: 'admin' });
@@ -21,7 +25,8 @@ it('only warms authorized reads and skips offline connections, credentials and t
   await warmPage('assets', user);
   await warmPage('assets', user);
   expect(http).toHaveBeenCalledOnce();
-  expect(readResource(['assets', 'active'])).toEqual([{ id: 1 }]);
+  expect(http.mock.calls[0][0]).toBe('/api/v1/assets?offset=0&limit=10');
+  expect(readResource(['assets', 'page', 'active', '', '', '', '', 1])).toEqual(page);
 });
 
 it('uses only one prefetch slot per page and respects the restored query', async () => {
@@ -29,7 +34,9 @@ it('uses only one prefetch slot per page and respects the restored query', async
   renderHook(() => usePageState('cmdb:lifecycle', 'archived')).unmount();
   const replies: Array<() => void> = [];
   const http = vi.fn((_url: string) => new Promise<Response>(resolve => {
-    replies.push(() => resolve(Response.json([])));
+    replies.push(() => resolve(Response.json({
+      items: [], total: 0, metrics: { total: 0, online: 0, production: 0, unknown: 0 },
+    })));
   }));
   vi.stubGlobal('fetch', http);
   const admin = { ...user, role: 'admin' as const };
@@ -37,8 +44,31 @@ it('uses only one prefetch slot per page and respects the restored query', async
   const requests = http.mock.calls.map(([url]) => url);
   replies.forEach(reply => reply());
   await Promise.all(tasks);
-  expect(requests).toEqual(['/api/v1/assets?lifecycle=disabled', '/api/v1/cmdb/tree?lifecycle=archived']);
-  expect(readResource(['assets', 'disabled'])).toEqual([]);
+  expect(requests).toEqual(['/api/v1/assets?offset=0&limit=10&lifecycle=disabled', '/api/v1/cmdb/tree?lifecycle=archived']);
+  expect(readResource(['assets', 'page', 'disabled', '', '', '', '', 1])).toEqual({
+    items: [], total: 0, metrics: { total: 0, online: 0, production: 0, unknown: 0 },
+  });
+});
+
+it('warms the exact paged asset key with restored filters and page and no full list request', async () => {
+  const page = {
+    items: [{ id: 'a1' }], total: 11,
+    metrics: { total: 11, online: 4, production: 3, unknown: 2 },
+  };
+  const http = vi.fn().mockResolvedValue(Response.json(page));
+  vi.stubGlobal('fetch', http);
+  renderHook(() => usePageState('assets:list', {
+    lifecycle: 'enabled', query: 'web', status: 'online', osFamily: 'ubuntu', searchAssetId: null,
+  })).unmount();
+  renderHook(() => usePageState('assets:page', {
+    scope: '[["assets","page","enabled","web","online","ubuntu",""],true]', requested: 2, displayed: 2,
+  })).unmount();
+  await warmPage('assets', user);
+  await warmPage('assets', user);
+  expect(http.mock.calls.map(([url]) => url)).toEqual([
+    '/api/v1/assets?offset=10&limit=10&lifecycle=enabled&query=web&status=online&os_family=ubuntu',
+  ]);
+  expect(readResource(['assets', 'page', 'enabled', 'web', 'online', 'ubuntu', '', 2])).toEqual(page);
 });
 
 it('matches filtered service and event reads and skips hidden event tabs', async () => {

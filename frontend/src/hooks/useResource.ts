@@ -20,6 +20,19 @@ export function readPageState<T>(key: string): T | undefined {
   return pageState.get(key) as T | undefined;
 }
 
+// Observe a prior result's expiry and revocation without fetching or renewing its lifetime.
+export function useCachedResource<T>(key: ResourceKey | null): T | undefined {
+  const id = key && keyOf(key);
+  const generation = resourceGeneration();
+  const entry = useMemo(() => key && resourceEntry(key), [id, generation]);
+  const subscribe = useCallback((notify: () => void) => {
+    entry?.listeners.add(notify);
+    return () => { entry?.listeners.delete(notify); };
+  }, [entry]);
+  const snapshot = useSyncExternalStore(subscribe, () => entry?.snapshot);
+  return entry && !expired(entry) ? snapshot?.data as T | undefined : undefined;
+}
+
 export function usePageState<T>(key: string | null, initial: T | (() => T)): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(() => {
     if (key && pageState.has(key)) return pageState.get(key) as T;

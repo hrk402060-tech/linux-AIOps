@@ -3,24 +3,36 @@ from sqlalchemy.orm import Session
 
 from src.database import get_session
 from src.auth import AuthPrincipal, authenticated_operator, require_admin, require_system_admin
-from src.models.asset import Asset
+from src.models.asset import Asset, AssetStatus, OsFamily
 from src.schemas.asset import (
     AssetCleanupAuditResponse, AssetCleanupPreview, AssetCleanupRequest, AssetCreate,
-    AssetLifecycleUpdate, AssetResponse, AssetUpdate,
+    AssetLifecycleUpdate, AssetPage, AssetResponse, AssetUpdate,
 )
 from src.services import assets as service
-from src.services import asset_access
+from src.services import asset_access, asset_pages
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
 
-@router.get("", response_model=list[AssetResponse])
+@router.get("", response_model=list[AssetResponse] | AssetPage)
 def read_assets(
     lifecycle: str = Query(default="active"),
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
+    query: str = Query(default="", max_length=1200),
+    check_status: AssetStatus | None = Query(default=None, alias="status"),
+    os_family: OsFamily | None = None,
+    asset_id: str | None = Query(default=None, min_length=1, max_length=36),
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
-) -> list[AssetResponse]:
+) -> list[AssetResponse] | AssetPage:
     try:
+        if limit is not None:
+            return asset_pages.read_page(
+                session, asset_access.visible_asset_selection(session, principal),
+                lifecycle=lifecycle, offset=offset, limit=limit, query=query.strip(),
+                status=check_status, os_family=os_family, asset_id=asset_id,
+            )
         visible = asset_access.visible_asset_ids(session, principal)
         items = service.list_assets(
             session, lifecycle, visible, unrestricted=visible is None

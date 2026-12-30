@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import Select, false, select
 from sqlalchemy.orm import Session
 
 from src.models.asset import Asset, AssetLifecycleStatus
@@ -72,20 +72,28 @@ def require_background_assets(
         raise AssetAuthorizationError("任务目标资产已停用或归档")
 
 
-def visible_asset_ids(
+def visible_asset_selection(
     session: Session, principal: "AuthPrincipal"
-) -> set[str] | None:
+) -> Select[tuple[str]] | None:
+    """Allow paged reads to keep restricted grant sets in the database."""
     if principal.role == "admin":
         return None
     user = session.get(User, principal.user_id) if principal.user_id else None
     if user is None or not user.enabled:
-        return set()
+        return select(UserAssetAccess.asset_id).where(false())
     if user.asset_scope == "all":
         return None
-    return set(session.scalars(select(UserAssetAccess.asset_id).where(
+    return select(UserAssetAccess.asset_id).where(
         UserAssetAccess.user_id == user.id,
         UserAssetAccess.can_view.is_(True),
-    )))
+    )
+
+
+def visible_asset_ids(
+    session: Session, principal: "AuthPrincipal"
+) -> set[str] | None:
+    visible = visible_asset_selection(session, principal)
+    return None if visible is None else set(session.scalars(visible))
 
 
 def all_assets_visible(

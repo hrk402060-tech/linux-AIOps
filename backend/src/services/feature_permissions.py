@@ -56,6 +56,8 @@ def allowed_request(permissions: frozenset[str], request: Request) -> bool:
     path = getattr(route, 'path', '')
     suffix = 'read' if request.method in READ_METHODS else 'write'
     if path == '/api/v1/assets' and suffix == 'read':
+        if 'limit' in request.query_params:
+            return 'assets:read' in permissions
         return permits(permissions, (f'{page}:read' for page in ASSET_PICKERS))
     if path.startswith('/api/v1/terminal/assistant/'):
         return {'terminal:read', f'ops-assistant:{suffix}'} <= permissions

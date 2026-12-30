@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Dropdown, Empty, Input, message, Modal, Select, Skeleton, Table, Tag, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Activity, Archive, Ellipsis, FileWarning, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search, Server, SquareTerminal, Trash2 } from 'lucide-react';
 
 import { cleanupAsset, checkAsset, createAsset, getAssetCleanupPreview, updateAsset, updateAssetLifecycle } from '../api/assets';
+import type { AssetListMetrics } from '../api/assets';
 import type { AuthUser } from '../api/auth';
 import { ApiError } from '../api/client';
 import { AssetFormDrawer } from '../components/AssetFormDrawer';
@@ -19,18 +20,9 @@ const statusColors: Record<AssetStatus, string> = { unknown: 'default', online: 
 const lifecycleLabels: Record<AssetLifecycleStatus, string> = { enabled: '启用', disabled: '停用', archived: '已归档' };
 const cleanupPhrase = '清理测试资产';
 
-function AssetMetrics({ items }: { items?: Asset[] }) {
-  const metrics = useMemo(() => {
-    if (!items) return null;
-    return items.reduce((counts, asset) => {
-      if (asset.status === 'online') counts.online++;
-      if (asset.environment === 'production') counts.production++;
-      if (assetCheckState(asset).status === 'unknown') counts.unknown++;
-      return counts;
-    }, { online: 0, production: 0, unknown: 0 });
-  }, [items]);
+function AssetMetrics({ metrics }: { metrics?: AssetListMetrics }) {
   return <div className="metric-band">
-    <div><span>资产总数</span><strong>{items?.length ?? '—'}</strong></div>
+    <div><span>资产总数</span><strong>{metrics?.total ?? '—'}</strong></div>
     <div><span>在线</span><strong>{metrics?.online ?? '—'}</strong></div>
     <div><span>生产环境</span><strong>{metrics?.production ?? '—'}</strong></div>
     <div><span>待检查</span><strong className="metric-text">{metrics?.unknown ?? '—'}</strong></div>
@@ -45,10 +37,12 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
   currentUser?: Pick<AuthUser, 'role' | 'permissions'>;
 }) {
   const writable = currentUser ? canAccessPage(currentUser, 'assets', 'write') : true;
-  const { data, loading, refreshing, error, refresh, updatedAt, filters, change, filtered, pagination, syncAsset } =
+  const { data, loading, refreshing, error, refresh, updatedAt, filters, change, assets, metrics, pagination,
+    page, requestedPage, syncAsset } =
     useAssetList(initialAssetId, initialQuery);
   const [submitting, setSubmitting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<Asset | null>(null);
@@ -69,6 +63,11 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
   useEffect(() => () => { cleanupRequest.current += 1; }, []);
 
   useEffect(() => {
+    if (!menuId) return;
+    if (data ? !data.items.some(item => item.id === menuId) : !!error) setMenuId(null);
+  }, [menuId, data, error]);
+
+  useEffect(() => {
     if (!error || !('status' in error) || ![401, 403].includes(Number(error.status))) return;
     cleanupRequest.current += 1;
     setDrawerOpen(false); setEditing(null); setCleanupTarget(null); setCleanupPreview(null);
@@ -81,7 +80,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
       if (editing) messageApi.success('资产已更新');
       else if (saved.status === 'online') messageApi.success('资产已创建并完成 SSH 登录检查');
       else messageApi.warning(saved.check_message ?? '资产已创建，但 SSH 连接检查失败');
-      syncAsset(saved.id, saved);
+      syncAsset(editing?.id ?? saved.id, saved, editing ? 'update' : 'create');
       setDrawerOpen(false); setEditing(null);
     } catch (error) {
       if (error instanceof ApiError && [401, 403].includes(error.status)) {
@@ -170,7 +169,9 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
       {writable ? <Tooltip title="编辑">
         <Button type="text" icon={<Pencil size={17} />} aria-label={`编辑 ${item.name}`} onClick={() => { setEditing(item); setDrawerOpen(true); }} />
       </Tooltip> : null}
-      {moreItems.length ? <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreItems }}>
+      {moreItems.length ? <Dropdown trigger={['click']} placement="bottomRight" open={menuId === item.id}
+        onOpenChange={open => setMenuId(current => open ? item.id : current === item.id ? null : current)}
+        menu={{ items: moreItems, onClick: () => setMenuId(null) }}>
         <Button type="text" className="row-more" icon={<Ellipsis size={17} />} aria-label={`更多操作 ${item.name}`}>更多</Button>
       </Dropdown> : null}
     </div>;
@@ -203,23 +204,24 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
       <div className="page-heading"><div><h1>服务器资产</h1><p className="page-subtitle">统一管理 SSH 接入资产，查看在线状态、系统信息与漏洞暴露。</p></div>{writable
         ? <Button type="primary" icon={<Plus size={17} />} onClick={openCreate}>新建资产</Button>
         : <Tag color="blue">只读</Tag>}</div>
-      <AssetMetrics items={data} />
+      <AssetMetrics metrics={metrics} />
       <div className="asset-toolbar">
         <Input allowClear prefix={<Search size={16} />} placeholder="搜索名称、地址、分组或标签"
           value={filters.query} onChange={event => change({ query: event.target.value, searchAssetId: null })} />
-        <Select value={filters.lifecycle} onChange={lifecycle => change({ lifecycle })} options={[
+        <Select aria-label="资产生命周期" value={filters.lifecycle} onChange={lifecycle => change({ lifecycle })} options={[
           { value: 'active', label: '当前资产' }, { value: 'enabled', label: '仅启用' }, { value: 'disabled', label: '仅停用' },
           { value: 'archived', label: '已归档' }, { value: 'all', label: '全部生命周期' }]} />
-        <Select value={filters.status} onChange={status => change({ status })} options={[
+        <Select aria-label="资产状态" value={filters.status} onChange={status => change({ status })} options={[
           { value: 'all', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} />
-        <Select value={filters.osFamily} onChange={osFamily => change({ osFamily })} options={[
+        <Select aria-label="资产系统" value={filters.osFamily} onChange={osFamily => change({ osFamily })} options={[
           { value: 'all', label: '全部系统' }, ...Object.entries(osLabels).map(([value, label]) => ({ value, label }))]} />
         <Tooltip title="刷新"><Button icon={<RefreshCw size={17} />} aria-label="刷新"
           loading={loading || refreshing} onClick={() => void refresh()} /></Tooltip>
       </div>
-      <ResourceFailure title="资产列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
+      <ResourceFailure title="资产列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh}
+        page={page} requestedPage={requestedPage} />
       <div className="table-frame assets-table-frame"><Table<Asset> rowKey="id" columns={columns}
-        dataSource={filtered} pagination={pagination} scroll={{ x: 820 }} locale={{ emptyText: loading
+        dataSource={assets} pagination={data ? pagination : false} scroll={{ x: 820 }} locale={{ emptyText: loading
           ? <Skeleton active paragraph={{ rows: 4 }} /> : !data ? null
             : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无资产">
               {writable ? <Button type="primary" icon={<Plus size={16} />} onClick={openCreate}>新建资产</Button> : null}

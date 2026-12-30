@@ -9,7 +9,7 @@ from cryptography.exceptions import InvalidTag
 from paramiko.ssh_exception import NoValidConnectionsError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from src.database import Base
 from src.models.ai_agent import AgentRecommendation
@@ -36,6 +36,7 @@ from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
 from src.schemas.asset import (
     AssetCleanupRequest, AssetCreate, AssetLifecycleUpdate, AssetUpdate,
 )
+from src.services.asset_pages import credential_summary, lifecycle_filter
 from src.services.crypto import CredentialCryptoError, CredentialVault
 
 logger = logging.getLogger(__name__)
@@ -59,21 +60,10 @@ def list_assets(
 ) -> list[Asset]:
     statement = (
         select(Asset)
-        .options(joinedload(Asset.credential).load_only(
-            Credential.id, Credential.name, Credential.username,
-            Credential.credential_type, raiseload=True,
-        ))
+        .options(credential_summary())
+        .where(lifecycle_filter(lifecycle))
         .order_by(Asset.updated_at.desc(), Asset.id.desc())
     )
-    if lifecycle == "active":
-        statement = statement.where(Asset.lifecycle_status != AssetLifecycleStatus.ARCHIVED)
-    elif lifecycle != "all":
-        try:
-            statement = statement.where(
-                Asset.lifecycle_status == AssetLifecycleStatus(lifecycle)
-            )
-        except ValueError as exc:
-            raise ValueError("无效的资产生命周期筛选") from exc
     if not unrestricted:
         statement = statement.where(Asset.id.in_(visible_ids or set()))
     return list(session.scalars(statement))

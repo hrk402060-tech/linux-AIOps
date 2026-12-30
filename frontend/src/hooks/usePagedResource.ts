@@ -31,8 +31,13 @@ export function usePagedResource<T>(
   const setPage = useCallback((next: number) => {
     setPosition({ scope, requested: next, displayed: page });
   }, [scope, page]);
+  // A pending search can be committed by a page click. Never retain rows across scopes.
+  const setPageForKey = useCallback((next: number, nextKey: ResourceKey) => {
+    const nextScope = keyOf([nextKey, enabled]);
+    setPosition({ scope: nextScope, requested: next, displayed: nextScope === scope ? page : next });
+  }, [enabled, scope, page]);
   return {
-    ...query, page, requestedPage: requested, setPage,
+    ...query, page, requestedPage: requested, setPage, setPageForKey,
     data: retained ? previous.data : query.data,
     updatedAt: retained ? previous.updatedAt : query.updatedAt,
     loading: !retained && query.loading,

@@ -106,6 +106,19 @@ class AssetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AssetListMetrics(BaseModel):
+    total: int
+    online: int
+    production: int
+    unknown: int
+
+
+class AssetPage(BaseModel):
+    items: list[AssetResponse]
+    total: int
+    metrics: AssetListMetrics
+
+
 class AssetLifecycleUpdate(BaseModel):
     status: AssetLifecycleStatus
     reason: str = Field(min_length=2, max_length=255)

@@ -4,15 +4,19 @@
 
 ## 新增页面
 
-在 `src/api` 中用 `apiFetch` 和 `parseApiResponse` 编写有超时的读取函数。页面使用 `useResource` 或已封装它的钩子。以下是现有资产列表的简化示例。
+在 `src/api` 中用 `apiFetch` 和 `parseApiResponse` 编写有超时的读取函数。页面使用 `useResource` 或已封装它的钩子。以下是资产管理列表的简化示例。
 
 ```tsx
-const [lifecycle, setLifecycle] = usePageState('assets:lifecycle', 'active');
-const list = useResource(['assets', lifecycle], signal => getAssets(lifecycle, signal), {
-  enabled: canReadAssets,
-  pollMs: 60_000,
-});
+const list = usePagedResource(
+  assetListKey(filters),
+  (page, signal) => getAssetsPage(filters, page, signal),
+  { enabled: canReadAssets, volatile: false, pageStateKey: 'assets:page', maxAgeMs: 60_000, pollMs: 60_000 },
+);
 ```
+
+服务器资产页和菜单预取共同使用 `api/assets.ts` 的分页键与请求构造，每页 10 条，不预取选择器的完整数组。查询包括生命周期、关键词、状态、系统、指定资产 ID 和页码。普通返回恢复 `assets:list` 与 `assets:page`；显式目标与普通页面状态分开。搜索等待 300 毫秒合并连续输入，筛选变化从第一页开始；期间明确翻页时，`setPageForKey` 将新条件和所选页一次提交。行菜单仅在新结果仍包含原资产 ID 时保留。
+
+指标取接口 `metrics`，与分页匹配数 `total` 分开；空页不代表授权范围为空。搜索期间通过 `useCachedResource` 被动订阅同一身份及生命周期的上次统计，不为旧查询额外发请求，不复制列表行或延长原 60 秒时限。撤权、切换身份、改变生命周期或过期均不能沿用。写后从 `assets` 域重新校验，迟到的旧版本、不匹配的 ID 和其他页的修改不增加本页计数。翻页失败只保留同一查询下未过期的上一页。
 
 1. 查询键以资源域开头，补齐对象、查询、排序、分页和视图投影。相同键必须返回相同结构，禁止将敏感内容与公开摘要共用键。共享查询直接复用已有钩子或键。`enabled` 取决于实际权限和区域是否需要数据。
 2. `data === undefined` 表示没有可用结果。仅 `loading` 时在该区显示骨架。真实的零和空数组按成功结果展示。`refreshing` 期间保持内容、交互和草稿。使用 `<ResourceFailure title="资产列表" {...list} retained={list.data !== undefined} />` 显示错误与重试。保留上次结果时按平台时区展示 `updatedAt`。该时间表示客户端上次成功读取或校验的时刻，采样时间另取业务字段。多个来源分别标记。

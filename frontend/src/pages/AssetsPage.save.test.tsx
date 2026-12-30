@@ -16,9 +16,20 @@ const asset: Asset = {
 };
 
 const unavailable = () => Response.json({ detail: '资产保存服务暂时不可用' }, { status: 503 });
+function assetPage(items: Asset[]) {
+  return {
+    items, total: items.length,
+    metrics: {
+      total: items.length,
+      online: items.filter(item => item.status === 'online').length,
+      production: items.filter(item => item.environment === 'production').length,
+      unknown: items.filter(item => item.status === 'unknown').length,
+    },
+  };
+}
 
 async function openDrawer(action = `编辑 ${asset.name}`) {
-  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([asset]));
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(assetPage([asset])));
   vi.stubGlobal('fetch', fetchMock);
   render(<ConfigProvider theme={{ token: { motion: false } }}><AssetsPage /></ConfigProvider>);
   await screen.findByText(asset.name);
@@ -43,13 +54,13 @@ describe('Asset save failures', () => {
     expect(drawer.getByLabelText('资产名称')).toHaveValue('node-02');
     expect(drawer.getByLabelText('主机地址')).toHaveValue(asset.host);
     expect(drawer.getByLabelText('资产分组')).toHaveValue(asset.group_name);
-    fetchMock.mockResolvedValueOnce(Response.json([{ ...asset, name: 'updated-by-server' }]));
+    fetchMock.mockResolvedValueOnce(Response.json(assetPage([{ ...asset, name: 'updated-by-server' }])));
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     await screen.findByText('updated-by-server');
     expect(drawer.getByLabelText('资产名称')).toHaveValue('node-02');
 
     const updated = { ...asset, name: 'node-02' };
-    fetchMock.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json([updated]));
+    fetchMock.mockResolvedValueOnce(Response.json(updated)).mockResolvedValueOnce(Response.json(assetPage([updated])));
     fireEvent.click(save);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(await screen.findByText(updated.name)).toBeInTheDocument();

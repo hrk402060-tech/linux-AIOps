@@ -1,7 +1,9 @@
 import { useLayoutEffect } from 'react';
 import type { PageKey } from '../App';
 import type { AuthUser } from '../api/auth';
-import { getAssets } from '../api/assets';
+import {
+  assetListKey, assetListResourceKey, getAssetsPage, normalizeAssetListFilters, type AssetListFilters,
+} from '../api/assets';
 import { getCmdbTree } from '../api/cmdb';
 import { getDashboardSection } from '../api/dashboard';
 import { eventRequest } from '../api/events';
@@ -12,7 +14,7 @@ import { probeListSummary } from '../api/probeList';
 import { getProbes } from '../api/probes';
 import { canAccessPage, isPolicyManaged } from '../utils/pageAccess';
 import { platformDateFilters } from '../utils/platformDateFilters';
-import { onResourceReset, prefetchResource, resourceGeneration } from './resourceStore';
+import { keyOf, onResourceReset, prefetchResource, resourceGeneration } from './resourceStore';
 import { readPageState } from './useResource';
 
 const positions = new Map<PageKey, number>();
@@ -22,8 +24,11 @@ const loaders: Partial<Record<PageKey, () => Promise<void>>> = {
   dashboard: () => prefetchResource(['dashboard', 'operations'],
     signal => getDashboardSection('operations', signal), { maxAgeMs: 60_000 }),
   assets: () => {
-    const lifecycle = readPageState<{ lifecycle: string }>('assets:list')?.lifecycle ?? 'active';
-    return prefetchResource(['assets', lifecycle], signal => getAssets(lifecycle, signal));
+    const filters = normalizeAssetListFilters(readPageState<Partial<AssetListFilters>>('assets:list'));
+    const stored = readPageState<{ scope?: string; requested?: number }>('assets:page');
+    const page = Math.max(1, stored?.scope === keyOf([assetListKey(filters), true]) ? stored.requested ?? 1 : 1);
+    return prefetchResource(assetListResourceKey(filters, page), signal => getAssetsPage(filters, page, signal),
+      { maxAgeMs: 60_000 });
   },
   cmdb: () => {
     const lifecycle = readPageState<Parameters<typeof getCmdbTree>[0]>('cmdb:lifecycle') ?? 'active';

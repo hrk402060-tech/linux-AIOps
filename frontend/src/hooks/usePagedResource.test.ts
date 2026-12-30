@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readResource } from './resourceStore';
 import { usePagedResource } from './usePagedResource';
@@ -10,6 +11,33 @@ function pending() {
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+
+it('applies a pending filter and the explicit page together, without reading the wrong page', async () => {
+  const reply = pending();
+  const read = vi.fn((filter: string, page: number) =>
+    filter === 'typed' ? reply.promise : Promise.resolve(`${filter}:${page}`));
+  const mount = (initial: string) => renderHook(() => {
+    const [filter, setFilter] = useState(initial);
+    const list = usePagedResource(['filtered', filter], page => read(filter, page),
+      { volatile: false, pageStateKey: 'filtered:page' });
+    return { ...list, setFilter };
+  });
+  const first = mount('original');
+  await waitFor(() => expect(first.result.current.data).toBe('original:1'));
+  act(() => {
+    first.result.current.setFilter('typed');
+    first.result.current.setPageForKey(2, ['filtered', 'typed']);
+  });
+  expect(first.result.current.data).toBeUndefined();
+  expect(first.result.current.requestedPage).toBe(2);
+  first.unmount();
+  const second = mount('typed');
+  await act(async () => reply.resolve('typed:2'));
+  expect(second.result.current).toMatchObject({ page: 2, requestedPage: 2, data: 'typed:2' });
+  expect(read.mock.calls).toEqual([['original', 1], ['typed', 2]]);
+  act(() => second.result.current.setFilter('different'));
+  await waitFor(() => expect(second.result.current.data).toBe('different:1'));
+});
 
 it('keeps only the displayed and latest requested pages, and discards both on close', async () => {
   const page2 = pending(), page3 = pending();

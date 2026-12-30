@@ -49,7 +49,13 @@ async function installMocks(page, state) {
     if (path.endsWith('/system/preferences')) return reply({
       platform_name: 'Offline', timezone: 'Asia/Shanghai', display_density: 'comfortable', default_page: 'incidents',
     });
-    if (path.endsWith('/assets')) return reply([{ id: 'a', name: 'Server', host: '192.0.2.1', labels: [] }]);
+    if (path === '/api/v1/assets') {
+      const items = [{ id: 'a', name: 'Server', host: '192.0.2.1', labels: [], status: 'online',
+        environment: 'production', os_family: 'ubuntu', lifecycle_status: 'enabled' }];
+      return reply(url.searchParams.has('limit')
+        ? { items, total: 1, metrics: { total: 1, online: 1, production: 1, unknown: 0 } }
+        : items);
+    }
     if (path.endsWith('/incidents')) return reply({ items: [incident], total: 1 });
     if (path.endsWith('/incidents/case/timeline')) return reply([]);
     if (path.endsWith('/incidents/case')) {
@@ -147,7 +153,8 @@ async function checkCluster(page, width) {
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 try {
-  for (const width of [1440, 390]) {
+  const widths = process.argv.includes('--desktop-only') ? [1440] : [1440, 390];
+  for (const width of widths) {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, timezoneId: 'America/New_York', serviceWorkers: 'block',
     });
