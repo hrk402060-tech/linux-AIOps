@@ -1,9 +1,10 @@
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 import pytest
 
 from src.services.knowledge import KnowledgeImportError
-from src.services.redhat_sync import build_package
+from src.services.redhat_sync import build_package, fetch_package
 
 
 def detail() -> dict[str, object]:
@@ -57,3 +58,43 @@ def test_redhat_rejects_unverifiable_data(field: str, value: object) -> None:
     record[field] = value
     with pytest.raises(KnowledgeImportError):
         build_package([record])
+
+
+def test_redhat_checks_next_batch_only_if_first_lacks_verified_updates() -> None:
+    first = {"CVE": "CVE-2026-10000", "advisories": ["RHSA-2026:1000"]}
+    second = {"CVE": detail()["name"], "advisories": ["RHSA-2026:12345"]}
+    with patch("src.services.redhat_sync.read_json") as read:
+        read.side_effect = [
+            [first, first, second], {**detail(), "name": first["CVE"], "affected_release": []}, detail(),
+        ]
+        assert fetch_package(1) == build_package([detail()])
+        assert read.call_count == 3
+
+
+def test_redhat_listing_without_updates_stops_and_rejects_unverified_result() -> None:
+    with patch("src.services.redhat_sync.read_json", return_value=[]) as read:
+        with pytest.raises(KnowledgeImportError, match="可验证"):
+            fetch_package()
+        read.assert_called_once()
+
+
+def test_redhat_pages_are_bounded_and_repeated_results_are_not_reprocessed() -> None:
+    no_updates = [{"CVE": f"CVE-2026-{10000 + i}", "advisories": []} for i in range(100)]
+    with patch("src.services.redhat_sync.read_json", return_value=no_updates) as read:
+        with pytest.raises(KnowledgeImportError, match="可验证"):
+            fetch_package()
+        assert read.call_count == 2
+        assert "page=2" in read.call_args.args[0]
+        read.side_effect = [no_updates, [{"CVE": detail()["name"], "advisories": ["RHSA-2026:12345"]}], detail()]
+        assert fetch_package() == build_package([detail()])
+
+
+def test_redhat_limits_detail_requests_when_no_batch_can_be_validated() -> None:
+    ids = [f"CVE-2026-{10000 + i}" for i in range(10)]
+    listing = [{"CVE": key, "advisories": ["RHSA-2026:1000"]} for key in ids]
+    with patch("src.services.redhat_sync.read_json", return_value=listing), \
+            patch("src.services.redhat_sync._fetch_detail") as fetch:
+        fetch.side_effect = lambda key: {**detail(), "name": key, "affected_release": []}
+        with pytest.raises(KnowledgeImportError, match="可验证"):
+            fetch_package(2)
+        assert fetch.call_count == 6

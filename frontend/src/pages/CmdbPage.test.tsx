@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -206,27 +206,70 @@ describe('CmdbPage', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/cmdb/businesses', expect.objectContaining({ method: 'POST' })));
   }, 30_000);
 
-  it('shows and restores an unlinked service asset relationship', async () => {
+  it('refreshes server relationships in the same detail panel after binding, unlinking and restoring', async () => {
+    const unbound = structuredClone(tree);
+    unbound.businesses[0].applications[0].services[0].assets = [];
     const historyTree = structuredClone(tree);
-    historyTree.businesses[0].applications[0].services[0].assets[0].status = 'unlinked';
-    historyTree.businesses[0].applications[0].services[0].assets[0].unlinked_at = '2026-09-15T08:00:00Z';
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response(historyTree))
-      .mockResolvedValueOnce(response(assets))
-      .mockResolvedValueOnce(response({ status: 'active' }))
-      .mockResolvedValueOnce(response(tree))
-      .mockResolvedValueOnce(response(assets));
+    const unlinked = historyTree.businesses[0].applications[0].services[0].assets[0];
+    unlinked.status = 'unlinked';
+    unlinked.unlinked_at = '2026-09-15T08:00:00Z';
+    const linked = tree.businesses[0].applications[0].services[0].assets[0];
+    let catalog = unbound;
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'POST') { catalog = tree; return response(linked, 201); }
+      if (init.method === 'PATCH') {
+        catalog = init.body === JSON.stringify({ status: 'unlinked' }) ? historyTree : tree;
+        return response(catalog === historyTree ? unlinked : linked);
+      }
+      return response(url.includes('/cmdb/tree') ? catalog : assets);
+    });
     vi.stubGlobal('fetch', fetchMock);
-    render(<ConfigProvider theme={{ token: { motion: false } }}><CmdbPage currentUser={admin} /></ConfigProvider>);
+    render(<ConfigProvider theme={{ token: { motion: false } }}><CmdbPage currentUser={admin} initialServiceId="service-1" /></ConfigProvider>);
 
-    await user.click(await screen.findByRole('button', { name: '查看服务 支付 API' }));
     const drawer = await screen.findByRole('complementary', { name: '服务详情' });
+    const bind = within(drawer).getByRole('button', { name: '绑定服务器' });
+    expect(bind).toBeEnabled();
+    fireEvent.click(bind);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('combobox', { name: '服务器' }));
+    await user.click(screen.getByText('生产节点 · 192.0.2.10', { selector: '.ant-select-item-option-content' }));
+    await user.click(within(dialog).getByRole('button', { name: '确认绑定' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/cmdb/services/service-1/assets', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ asset_id: 'asset-1', relation_role: 'primary' }),
+    }));
+    expect(drawer.isConnected).toBe(true);
+    await user.click(await within(drawer).findByRole('button', { name: '解绑 生产节点' }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/cmdb/service-assets/relation-1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'unlinked' }) }));
     expect(within(drawer).getByText('已解除')).toBeInTheDocument();
     await user.click(within(drawer).getByRole('button', { name: '恢复关系 生产节点' }));
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/cmdb/service-assets/relation-1',
       expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'active' }) }),
     ));
+    expect(within(drawer).getByRole('button', { name: '解绑 生产节点' })).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes('/cmdb/tree'))).toHaveLength(4);
+  }, 60_000);
+
+  it.each(['switch', 'close'])('does not override a later detail %s when unlink completes', async action => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      if (init.method === 'PATCH') { await pending; return response({ status: 'unlinked' }); }
+      return response(url.includes('/cmdb/tree') ? tree : assets);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ConfigProvider theme={{ token: { motion: false } }}><CmdbPage currentUser={admin} /></ConfigProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '查看服务 支付 API' }));
+    const unlink = screen.getByRole('button', { name: '解绑 生产节点' });
+    fireEvent.click(unlink);
+    fireEvent.click(unlink);
+    fireEvent.click(screen.getByRole('button', { name: action === 'switch' ? '选择API 创建订单' : '收起详情' }));
+    await act(async () => finish());
+    expect(screen.getByText('服务器关系已解除，历史记录已保留')).toBeVisible();
+    if (action === 'switch') expect(screen.queryByRole('complementary', { name: 'API详情' })).toBeInTheDocument();
+    else expect(screen.queryByRole('complementary')).toBeNull();
+    expect(fetchMock.mock.calls.filter(([, init]) => init.method === 'PATCH')).toHaveLength(1);
   }, 30_000);
 
   it('keeps auditors read-only', async () => {

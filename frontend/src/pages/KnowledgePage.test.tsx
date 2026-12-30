@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -59,7 +59,51 @@ describe('KnowledgePage', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => response(bodies[url.split('/').at(-1)!])));
   });
 
-  afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
+  afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it('submits once per source and revalidates failed syncs without clearing last success', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const network = vi.mocked(fetch);
+    const original = network.getMockImplementation()!;
+    let finish!: (value: Response) => void;
+    let failed = false;
+    network.mockImplementation(async (url, options) => {
+      if (options?.method === 'POST') return new Promise<Response>(resolve => { finish = resolve; });
+      if (failed && String(url).endsWith('/coverage')) return Response.json({
+        ...coverage, sources: [{ ...coverage.sources[0], health: 'failed', latest_sync_status: 'failed' }],
+      });
+      return original(url, options);
+    });
+    render(<KnowledgePage />);
+    fireEvent.click(screen.getByRole('tab', { name: '数据源' }));
+    const action = await screen.findByRole('button', { name: '同步 openEuler Security Advisories' });
+    fireEvent.click(action);
+    fireEvent.click(action);
+    expect(network.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    expect(timeout).toHaveBeenCalledWith(110_000);
+    failed = true;
+    finish(Response.json({ detail: '官方接口连接超时' }, { status: 422 }));
+    await screen.findByText('官方接口连接超时');
+    await waitFor(() => expect(action).toBeEnabled());
+    fireEvent.click(screen.getByRole('tab', { name: '覆盖状态' }));
+    await screen.findByText('同步失败');
+    expect(screen.getByText('2026.09.03')).toBeInTheDocument();
+  });
+
+  it('does not repeat a timed out write or claim a definitive result', async () => {
+    const network = vi.mocked(fetch);
+    const original = network.getMockImplementation()!;
+    network.mockImplementation(async (url, options) => {
+      if (options?.method === 'POST') throw new DOMException('Timeout', 'TimeoutError');
+      return original(url, options);
+    });
+    render(<KnowledgePage />);
+    fireEvent.click(screen.getByRole('tab', { name: '数据源' }));
+    fireEvent.click(await screen.findByRole('button', { name: '同步 openEuler Security Advisories' }));
+    await screen.findByText(/同步结果待确认/);
+    expect(network.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    expect(network.mock.calls.filter(([url]) => String(url).endsWith('/coverage'))).toHaveLength(2);
+  });
 
   it('shows real summaries while coverage is pending and loads other tabs on demand', async () => {
     vi.mocked(fetch).mockImplementation(async input => String(input).endsWith('/summary')

@@ -14,6 +14,7 @@ interface Props {
   assets: Asset[];
   services: CmdbServiceTree[];
   canWrite: boolean;
+  pendingRelations?: ReadonlySet<string>;
   onViewMonitoring?: () => void;
   onViewProbes?: () => void;
   onClose: () => void;
@@ -32,7 +33,7 @@ function relatedAssets(row: CmdbEntityRow): CmdbServiceAsset[] {
 }
 
 export function CmdbDetailPanel({
-  row, assets, services, canWrite, onClose, onEdit, onBind, onUnbind, onRestore, onViewMonitoring, onViewProbes,
+  row, assets, services, canWrite, pendingRelations, onClose, onEdit, onBind, onUnbind, onRestore, onViewMonitoring, onViewProbes,
 }: Props) {
   const [bindOpen, setBindOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -128,8 +129,8 @@ export function CmdbDetailPanel({
             ...(service ? [{ title: '角色', dataIndex: 'relation_role', width: 100, render: (value: string) => <Tag>{value}</Tag> }] : []),
             { title: '关系状态', dataIndex: 'status', width: 100, render: (value) => <Tag color={value === 'active' ? 'green' : 'default'}>{value === 'active' ? '当前有效' : '已解除'}</Tag> },
             ...(service && canWrite ? [{ title: '操作', width: 60, align: 'right' as const, render: (_: unknown, item: CmdbServiceAsset) => item.status === 'active'
-              ? <Button type="text" danger aria-label={`解绑 ${item.asset_name}`} icon={<Unlink size={16} />} onClick={() => void onUnbind(item).catch((error: unknown) => messages.error(error instanceof Error ? error.message : '服务器解绑失败'))} />
-              : <Button type="text" aria-label={`恢复关系 ${item.asset_name}`} icon={<RotateCcw size={16} />} onClick={() => void onRestore(item).catch((error: unknown) => messages.error(error instanceof Error ? error.message : '服务器关系恢复失败'))} /> }] : []),
+              ? <Button type="text" danger loading={pendingRelations?.has(item.id)} aria-label={`解绑 ${item.asset_name}`} icon={<Unlink size={16} />} onClick={() => void onUnbind(item).catch((error: unknown) => messages.error(error instanceof Error ? error.message : '服务器解绑失败'))} />
+              : <Button type="text" loading={pendingRelations?.has(item.id)} aria-label={`恢复关系 ${item.asset_name}`} icon={<RotateCcw size={16} />} onClick={() => void onRestore(item).catch((error: unknown) => messages.error(error instanceof Error ? error.message : '服务器关系恢复失败'))} /> }] : []),
           ]} />
         </section>
         {service ? <section aria-label="服务依赖">

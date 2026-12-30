@@ -1,12 +1,13 @@
 import hashlib
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
 from datetime import datetime, timezone
+from itertools import islice
 
 from src.schemas.knowledge import AdvisoryPackage, AffectedPackage, OfflineKnowledgePackage
 from src.services.knowledge import KnowledgeImportError
-from src.services.official_http import read_json
+from src.services.official_http import download_pool, read_json
 
 SOURCE_NAME = "Red Hat Security Advisories"
 LIST_URL = "https://access.redhat.com/hydra/rest/securitydata/cve.json"
@@ -17,22 +18,45 @@ PACKAGE_PATTERN = re.compile(r"^([a-zA-Z0-9][a-zA-Z0-9+_.-]*)-((?:\d+:)?[^-:\s]+
 PRODUCT_PATTERN = re.compile(r"Red Hat Enterprise Linux (\d+(?:\.\d+)?)")
 CPE_PATTERN = re.compile(r"cpe:/o:redhat:enterprise_linux:(\d+(?:\.\d+)?)")
 SEVERITIES = {"critical": "critical", "important": "high", "moderate": "medium", "low": "low"}
+PAGE_SIZE = 100
+MAX_PAGES = 3
+MAX_BATCHES = 3
+
+
+def _batches(size: int) -> Iterator[list[str]]:
+    seen: set[str] = set()
+    for page in range(1, MAX_PAGES + 1):
+        suffix = "" if page == 1 else f"&page={page}"
+        listing = read_json(f"{LIST_URL}?per_page={PAGE_SIZE}{suffix}")
+        if not isinstance(listing, list):
+            raise KnowledgeImportError("Red Hat 官方公告列表结构无效")
+        previous = len(seen)
+        candidates: list[str] = []
+        for item in listing[:PAGE_SIZE]:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("CVE", ""))
+            if not CVE_PATTERN.fullmatch(key) or key in seen:
+                continue
+            seen.add(key)
+            if item.get("advisories"):
+                candidates.append(key)
+        for offset in range(0, len(candidates), size):
+            yield candidates[offset:offset + size]
+        if len(listing) < PAGE_SIZE or len(seen) == previous:
+            return
 
 
 def fetch_package(batch_size: int = 20) -> OfflineKnowledgePackage:
     if not 1 <= batch_size <= 100:
         raise KnowledgeImportError("Red Hat 同步批次必须为 1 到 100")
-    listing = read_json(f"{LIST_URL}?per_page=100")
-    if not isinstance(listing, list):
-        raise KnowledgeImportError("Red Hat 官方公告列表结构无效")
-    identities = [
-        str(item["CVE"]) for item in listing
-        if isinstance(item, dict) and item.get("advisories")
-        and CVE_PATTERN.fullmatch(str(item.get("CVE", "")))
-    ][:batch_size]
-    with ThreadPoolExecutor(max_workers=4) as executor:
-        details = list(executor.map(_fetch_detail, identities))
-    return build_package(details)
+    with download_pool() as executor:
+        for identities in islice(_batches(batch_size), MAX_BATCHES):
+            details = list(executor.map(_fetch_detail, identities))
+            advisories = _verified_updates(details)
+            if advisories:
+                return _package_from_advisories(advisories)
+    raise KnowledgeImportError("Red Hat 未返回含可验证 RHEL 修复包的官方公告")
 
 
 def _fetch_detail(identity: str) -> dict[str, object]:
@@ -43,7 +67,14 @@ def _fetch_detail(identity: str) -> dict[str, object]:
 
 
 def build_package(details: list[dict[str, object]]) -> OfflineKnowledgePackage:
-    advisories = [advisory for detail in details for advisory in _advisories(detail)]
+    return _package_from_advisories(_verified_updates(details))
+
+
+def _verified_updates(details: list[dict[str, object]]) -> list[AdvisoryPackage]:
+    return [advisory for detail in details for advisory in _advisories(detail)]
+
+
+def _package_from_advisories(advisories: list[AdvisoryPackage]) -> OfflineKnowledgePackage:
     if not advisories:
         raise KnowledgeImportError("Red Hat 未返回含可验证 RHEL 修复包的官方公告")
     advisories.sort(key=lambda item: (item.cve_id, item.advisory_id))

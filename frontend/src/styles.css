@@ -253,6 +253,10 @@ button, input, textarea { letter-spacing: 0; }
 .system-metrics small { color: #78827d; font-size: 12px; }
 .system-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .system-grid .ops-panel { min-width: 0; padding: 18px; background: #fff; border: 1px solid #dfe4e1; border-radius: 6px; }
+.system-grid .ant-descriptions-item-container .ant-descriptions-item-content {
+  min-width: 0; flex-wrap: wrap; row-gap: 4px; overflow-wrap: anywhere;
+}
+.system-grid .ant-descriptions-item-content .ant-tag { max-width: 100%; margin-inline-end: 0; white-space: normal; }
 .system-grid .panel-heading { margin-bottom: 14px; }
 .system-grid .panel-heading > svg { color: #247558; }
 .user-management { margin-top: 18px; }
@@ -852,6 +856,7 @@ button.preview-kpi:hover, button.preview-kpi:focus-visible { border-color: #4389
 }
 
 @media (max-width: 600px) {
+  .system-grid { grid-template-columns: minmax(0, 1fr); }
   .topbar { padding: 0 14px; }
   .topbar-context span { display: none; }
   .topbar-context span::after { display: none; }

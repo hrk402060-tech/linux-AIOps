@@ -1,4 +1,6 @@
-import { apiFetch, parseApiResponse } from './client';
+import { ApiError, apiFetch, parseApiResponse } from './client';
+import { invalidateWrite } from './queryPolicy';
+import { resourceGeneration } from '../hooks/resourceStore';
 import type {
   KnowledgeAdvisory, KnowledgeBackfill, KnowledgeBackfillPayload, KnowledgeCoverage,
   KnowledgeImportPayload, KnowledgeRelease, KnowledgeSource, KnowledgeSummary, KnowledgeSyncRun,
@@ -32,8 +34,17 @@ export function rollbackKnowledgeRelease(id: string): Promise<KnowledgeRelease> 
   return request<KnowledgeRelease>(`${endpoint}/releases/${id}/rollback`, { method: 'POST' });
 }
 
-export function syncKnowledgeSource(id: string): Promise<KnowledgeSyncRun> {
-  return request<KnowledgeSyncRun>(`${endpoint}/sources/${id}/sync`, { method: 'POST' });
+export async function syncKnowledgeSource(id: string): Promise<KnowledgeSyncRun> {
+  const url = `${endpoint}/sources/${encodeURIComponent(id)}/sync`;
+  const scope = resourceGeneration();
+  try {
+    return await request<KnowledgeSyncRun>(url, { method: 'POST', signal: AbortSignal.timeout(110_000) });
+  } catch (error) {
+    // A failed sync can commit a failure record even when the write returns 422.
+    if (scope === resourceGeneration() && (!(error instanceof ApiError) || error.status >= 500
+      || [408, 409, 422].includes(error.status))) invalidateWrite(url);
+    throw error;
+  }
 }
 
 export const getKnowledgeBackfills = () => request<KnowledgeBackfill[]>(`${endpoint}/backfills`);

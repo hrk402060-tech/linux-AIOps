@@ -1,9 +1,12 @@
 from copy import deepcopy
+import gzip
+import json
 from unittest.mock import patch
 
 import pytest
 
 from src.services import debian_sync, knowledge
+from test_official_http import Response
 
 
 TRACKER = {
@@ -66,13 +69,30 @@ def test_debian_requires_real_advisory_and_date(dsa_list: str) -> None:
 
 
 def test_debian_fetch_bounds_the_official_tracker_and_dsa_downloads() -> None:
-    with patch("src.services.debian_sync.read_json", return_value=TRACKER) as read_json, patch(
-        "src.services.debian_sync.read_bytes", return_value=DSA_LIST.encode(),
-    ) as read_bytes:
+    tracker = Response(gzip.compress(json.dumps(TRACKER).encode()), debian_sync.TRACKER_URL, "gzip")
+    with patch("src.services.official_http.build_opener") as opener:
+        read = opener.return_value.open
+        read.side_effect = [Response(DSA_LIST.encode(), debian_sync.DSA_URL), tracker]
         package = debian_sync.fetch_package(batch_size=1)
-    assert read_json.call_args.args[0] == "https://security-tracker.debian.org/tracker/data/json"
-    assert read_json.call_args.kwargs["max_bytes"] == 64 * 1024 * 1024
-    assert read_bytes.call_args.args[0].startswith("https://salsa.debian.org/security-tracker-team/")
-    assert package.advisories
+    assert read.call_args_list[0].args[0].full_url.startswith("https://salsa.debian.org/security-tracker-team/")
+    assert read.call_args_list[1].args[0].full_url == "https://security-tracker.debian.org/tracker/data/json"
+    assert package == debian_sync.build_package(TRACKER, DSA_LIST, 1)
     with pytest.raises(knowledge.KnowledgeImportError):
         debian_sync.fetch_package(batch_size=101)
+
+
+def test_debian_reads_large_tracker_incrementally_and_validates_trailing_data() -> None:
+    # Exercise the old 64 MiB boundary using JSON whitespace with a small compressed fixture.
+    payload = gzip.compress(json.dumps(TRACKER).encode()) + gzip.compress(b" " * (1024 * 1024), compresslevel=1) * 64
+    with patch("src.services.official_http.build_opener") as opener, \
+            patch.object(debian_sync, "read_bytes", return_value=DSA_LIST.encode()):
+        read = opener.return_value.open
+        read.return_value = Response(payload, debian_sync.TRACKER_URL, "gzip")
+        assert debian_sync.fetch_package(1) == debian_sync.build_package(TRACKER, DSA_LIST, 1)
+        read.return_value = Response(json.dumps(TRACKER).encode() + b"{", debian_sync.TRACKER_URL)
+        with pytest.raises(knowledge.KnowledgeImportError):
+            debian_sync.fetch_package(1)
+        read.return_value = Response(payload, debian_sync.TRACKER_URL, "gzip")
+        with patch.object(debian_sync, "MAX_TRACKER_BYTES", 1024 * 1024):
+            with pytest.raises(knowledge.KnowledgeImportError, match="大小"):
+                debian_sync.fetch_package(1)

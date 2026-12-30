@@ -2,10 +2,8 @@ import hashlib
 import json
 import re
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import quote
-from urllib.request import Request, urlopen
 
 from sqlalchemy.orm import Session
 
@@ -13,6 +11,7 @@ from src.models.knowledge import KnowledgeSource, KnowledgeSyncRun
 from src.schemas.knowledge import AdvisoryPackage, AffectedPackage, OfflineKnowledgePackage
 from src.services import knowledge
 from src.services import knowledge_publish
+from src.services.official_http import download_pool, read_json
 
 SOURCE_NAME = "openEuler Security Advisories"
 OFFICIAL_ORIGIN = "https://www.openeuler.org"
@@ -63,7 +62,7 @@ def fetch_page(
         f"{DETAIL_URL}?securityNoticeNo={quote(_required(item, 'securityNoticeNo'))}"
         for item in notices
     ]
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with download_pool() as executor:
         details = list(executor.map(_request_json, urls))
     total_count = _total_count(listing)
     return build_package(listing, details), math.ceil(total_count / batch_size), len(notices)
@@ -201,27 +200,10 @@ def _result(payload: dict[str, object]) -> dict[str, object]:
 
 
 def _request_json(url: str, payload: dict[str, object] | None = None) -> dict[str, object]:
-    if not url.startswith(OFFICIAL_ORIGIN + "/api-cve/"):
+    if url != LIST_URL and not url.startswith(DETAIL_URL + "?securityNoticeNo="):
         raise knowledge.KnowledgeImportError("openEuler 同步地址不在官方允许列表")
     data = None if payload is None else json.dumps(payload).encode()
-    request = Request(
-        url, data=data, method="GET" if data is None else "POST",
-        headers={"Content-Type": "application/json;charset=UTF-8"},
-    )
-    try:
-        with urlopen(request, timeout=20) as response:  # noqa: S310 - fixed HTTPS allowlist
-            content = response.read(MAX_RESPONSE_BYTES + 1)
-            final_url = response.geturl()
-    except OSError as exc:
-        raise knowledge.KnowledgeImportError("openEuler 官方接口连接失败") from exc
-    if not final_url.startswith(OFFICIAL_ORIGIN + "/api-cve/"):
-        raise knowledge.KnowledgeImportError("openEuler 官方接口发生非允许重定向")
-    if len(content) > MAX_RESPONSE_BYTES:
-        raise knowledge.KnowledgeImportError("openEuler 官方接口响应超过 8 MiB")
-    try:
-        parsed = json.loads(content)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise knowledge.KnowledgeImportError("openEuler 官方接口返回无效 JSON") from exc
+    parsed = read_json(url, max_bytes=MAX_RESPONSE_BYTES, timeout=20, query=data)
     if not isinstance(parsed, dict):
         raise knowledge.KnowledgeImportError("openEuler 官方接口响应结构无效")
     return parsed

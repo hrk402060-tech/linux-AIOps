@@ -11,13 +11,17 @@ VERSION_PATTERN = re.compile(r"^\s+\[([a-z]+)] - ([a-z0-9][a-z0-9+.-]*) (\S+)$")
 SEVERITIES = {"high": "high", "medium": "medium", "low": "low"}
 
 
+def recent_records(dsa_list: str, batch_size: int) -> list[tuple[datetime, str, str, str, str]]:
+    records = _records(dsa_list)
+    records.sort(key=lambda item: (item[0], int(item[1].split("-")[1])), reverse=True)
+    return records[:batch_size]
+
+
 def parse_advisories(
     tracker: dict[str, object], dsa_list: str, batch_size: int,
 ) -> list[AdvisoryPackage]:
-    records = _records(dsa_list)
-    records.sort(key=lambda item: (item[0], int(item[1].split("-")[1])), reverse=True)
     advisories: list[AdvisoryPackage] = []
-    for date, identity, source, description, body in records[:batch_size]:
+    for date, identity, source, description, body in recent_records(dsa_list, batch_size):
         source_data = tracker.get(source)
         if not isinstance(source_data, dict):
             continue

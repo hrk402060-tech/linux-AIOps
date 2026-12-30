@@ -2,30 +2,40 @@ import hashlib
 import json
 from datetime import timezone
 
+import ijson
 from pydantic import ValidationError
 
 from src.schemas.knowledge import OfflineKnowledgePackage
-from src.services.debian_parser import parse_advisories
+from src.services.debian_parser import parse_advisories, recent_records
 from src.services.knowledge import KnowledgeImportError
-from src.services.official_http import read_bytes, read_json
+from src.services.official_http import Reader, read_bytes, read_stream
 
 SOURCE_NAME = "Debian Security Advisories"
 TRACKER_URL = "https://security-tracker.debian.org/tracker/data/json"
 DSA_URL = "https://salsa.debian.org/security-tracker-team/security-tracker/-/raw/master/data/DSA/list"
-MAX_TRACKER_BYTES = 64 * 1024 * 1024
+MAX_TRACKER_BYTES = 256 * 1024 * 1024
 MAX_DSA_BYTES = 16 * 1024 * 1024
 
 
 def fetch_package(batch_size: int = 20) -> OfflineKnowledgePackage:
     _validate_batch(batch_size)
-    tracker = read_json(TRACKER_URL, max_bytes=MAX_TRACKER_BYTES)
     content = read_bytes(DSA_URL, max_bytes=MAX_DSA_BYTES)
-    if not isinstance(tracker, dict):
-        raise KnowledgeImportError("Debian 官方 tracker 结构无效")
     try:
         dsa_list = content.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise KnowledgeImportError("Debian 官方 DSA 列表编码无效") from exc
+    names = {row[2] for row in recent_records(dsa_list, batch_size)}
+    if not names:
+        raise KnowledgeImportError("Debian 官方 DSA 列表无效")
+
+    def select_records(stream: Reader) -> dict[str, object]:
+        # Consume through EOF so a corrupt tail cannot publish a partial download.
+        try:
+            return {key: value for key, value in ijson.kvitems(stream, "") if key in names}
+        except ijson.JSONError as exc:
+            raise KnowledgeImportError("Debian 官方 tracker 结构无效") from exc
+
+    tracker = read_stream(TRACKER_URL, select_records, max_bytes=MAX_TRACKER_BYTES)
     return build_package(tracker, dsa_list, batch_size)
 
 

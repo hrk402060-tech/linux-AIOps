@@ -1,5 +1,5 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { usePageState, useResource } from '../hooks/useResource';
 import { canAccessPage } from '../utils/pageAccess';
 import { Alert, Button, Input, Modal, Select, Space, Table, Tag, Tooltip, message } from 'antd';
@@ -24,6 +24,8 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
 }) {
   const stateKey = (name: string) => initialServiceId ? null : `cmdb:${name}`;
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(new Set<string>());
+  const [pendingRelations, setPendingRelations] = useState<ReadonlySet<string>>(() => new Set());
   const [lifecycle, setLifecycle] = usePageState<CmdbLifecycleStatus | 'all'>(stateKey('lifecycle'), 'active');
   const [query, setQuery] = usePageState(stateKey('query'), '');
   const [businessId, setBusinessId] = usePageState<string | undefined>(stateKey('business'), undefined);
@@ -77,9 +79,22 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
     content: status === 'archived' ? '归档会保留配置和关系历史，不会物理删除。' : '状态变化将写入统一审计。',
     okText: '确认', onOk: async () => { await updateCmdbEntity(row.type, row.entity.id, { lifecycle_status: status, lifecycle_reason: '配置项管理页面操作' }); },
   });
-  const bindAsset = async (id: string, targetAssetId: string, role: string) => { await bindServiceAsset(id, targetAssetId, role); messages.success('服务器已绑定'); setSelected(null); };
-  const unbindAsset = async (relation: CmdbServiceAsset) => { await updateServiceAsset(relation.id, 'unlinked'); messages.success('服务器关系已解除，历史记录已保留'); setSelected(null); };
-  const restoreAsset = async (relation: CmdbServiceAsset) => { await updateServiceAsset(relation.id, 'active'); messages.success('服务器关系已恢复'); setSelected(null); };
+  const bindAsset = async (id: string, targetAssetId: string, role: string) => {
+    await bindServiceAsset(id, targetAssetId, role);
+    messages.success('服务器已绑定');
+  };
+  const changeRelation = async (relation: CmdbServiceAsset, status: 'unlinked' | 'active') => {
+    if (inFlight.current.has(relation.id)) return;
+    inFlight.current.add(relation.id);
+    setPendingRelations(new Set(inFlight.current));
+    try {
+      await updateServiceAsset(relation.id, status);
+      messages.success(status === 'active' ? '服务器关系已恢复' : '服务器关系已解除，历史记录已保留');
+    } finally {
+      inFlight.current.delete(relation.id);
+      setPendingRelations(new Set(inFlight.current));
+    }
+  };
   const openDiscovery = async () => {
     setDiscoveryLoading(true);
     try { setDiscovery(await getCmdbDiscoveryPreview()); }
@@ -126,7 +141,9 @@ export function CmdbPage({ currentUser, initialServiceId, onOpenService }: {
           ? () => onOpenService('observability', selectedRow.entity) : undefined}
         onViewProbes={onOpenService && selectedRow.entity.lifecycle_status === 'active' && canAccessPage(currentUser, 'probes')
           ? () => onOpenService('probes', selectedRow.entity) : undefined}
-        onClose={() => setSelected(null)} onEdit={(row) => { setSelected(null); openEdit(row); }} onBind={bindAsset} onUnbind={unbindAsset} onRestore={restoreAsset} /> : null}
+        onClose={() => setSelected(null)} onEdit={(row) => { setSelected(null); openEdit(row); }}
+        pendingRelations={pendingRelations} onBind={bindAsset}
+        onUnbind={relation => changeRelation(relation, 'unlinked')} onRestore={relation => changeRelation(relation, 'active')} /> : null}
     </div>
     </div><CmdbEntityModal type={modalType} editing={editing} businesses={businesses} applications={applications} services={services} submitting={submitting} onClose={() => { setModalType(null); setEditing(null); }} onSubmit={save} />
     <Modal title="自动发现预览" open={discovery !== null} onCancel={() => setDiscovery(null)} footer={<Button onClick={() => setDiscovery(null)}>关闭</Button>} width={820}>

@@ -5,6 +5,7 @@ import socket
 import ssl
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
 import uuid
 
@@ -17,6 +18,7 @@ from src.models.knowledge import (
 from src.schemas.knowledge import OfflineKnowledgePackage
 from src.services import knowledge
 from src.services.knowledge_lock import lock_publication
+from src.services.official_http import download_budget
 
 logger = logging.getLogger(__name__)
 SYNC_INTERRUPTED = "官方数据同步中断，请稍后重试"
@@ -36,6 +38,10 @@ def _sync_failure_message(exc: Exception) -> str:
         return "官方接口域名解析失败"
     if isinstance(reason, ssl.SSLError):
         return "官方接口 TLS 连接失败"
+    if str(exc) == "官方接口压缩数据无效":
+        return "官方接口响应格式无效"
+    if isinstance(cause, (EOFError, IncompleteRead)):
+        return "官方接口响应不完整"
     if isinstance(cause, OSError):
         return "官方接口连接失败"
     if isinstance(cause, (json.JSONDecodeError, UnicodeDecodeError)):
@@ -54,7 +60,8 @@ def sync_official_package(
     run = start_source_run(session, source, "official_https_api")
     run_id = run.id
     try:
-        package = adapter(batch_size)
+        with download_budget():
+            package = adapter(batch_size)
         publish_source_package(session, source, package, run, evidence_key)
         return run
     except Exception as exc:

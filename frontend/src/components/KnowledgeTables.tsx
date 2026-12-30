@@ -60,14 +60,21 @@ export function AdvisoryTable({ items, loading }: { items: KnowledgeAdvisory[]; 
   return <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading} pagination={{ pageSize: 10, showSizeChanger: false }} scroll={{ x: 1060 }} locale={{ emptyText: empty }} /></div>;
 }
 
-export function SourceTable({ items, loading, onSync }: { items: KnowledgeSource[]; loading: boolean; onSync: (item: KnowledgeSource) => Promise<void> }) {
+export function SourceTable({ items, loading, syncing, onSync }: {
+  items: KnowledgeSource[]; loading: boolean; syncing: ReadonlySet<string>;
+  onSync: (item: KnowledgeSource) => Promise<void>;
+}) {
   const columns: ColumnsType<KnowledgeSource> = [
     { title: '数据源', key: 'name', render: (_, item) => <div className="stacked-cell"><strong>{item.name}</strong><small>{item.provider}</small></div> },
     { title: '接入方式', key: 'sync_mode', width: 150, render: (_, item) => <Tag color={item.sync_mode === 'offline_package' ? 'gold' : 'blue'}>{item.sync_mode === 'offline_package' ? '离线签名包' : item.sync_mode === 'vendor_official_api' ? '官方 HTTPS 接口' : '在线次要源'}</Tag> },
     { title: '优先级', dataIndex: 'priority', width: 100, render: (value: number) => value <= 10 ? '厂商优先' : '补充来源' },
     { title: '计划', key: 'schedule', width: 150, render: (_, item) => item.online_url ? formatSchedule(item.schedule) : item.sync_mode === 'offline_package' ? '手动导入' : '待配置' },
     { title: '最近同步', dataIndex: 'last_sync_at', width: 180, render: formatDate },
-    { title: '操作', key: 'action', width: 76, align: 'right', render: (_, item) => item.sync_mode !== 'offline_package' ? <Tooltip title={item.online_url ? '立即同步' : '连接器待配置'}><Button type="text" disabled={!item.online_url} aria-label={`同步 ${item.name}`} icon={<RefreshCw size={16} />} onClick={() => void onSync(item)} /></Tooltip> : null },
+    { title: '操作', key: 'action', width: 76, align: 'right', render: (_, item) => item.sync_mode !== 'offline_package'
+      ? <Tooltip title={!item.enabled ? '数据源已停用' : item.online_url ? '立即同步' : '连接器待配置'}>
+        <Button type="text" loading={syncing.has(item.id)} disabled={!item.enabled || !item.online_url || syncing.has(item.id)}
+          aria-label={`同步 ${item.name}`} icon={<RefreshCw size={16} />} onClick={() => void onSync(item)} />
+      </Tooltip> : null },
   ];
   return <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading} pagination={false} scroll={{ x: 880 }} locale={{ emptyText: empty }} /></div>;
 }

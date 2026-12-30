@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from html.parser import HTMLParser
 import json
@@ -9,7 +8,7 @@ from sqlalchemy.orm import Session
 from src.models.knowledge import KnowledgeSource, KnowledgeSyncRun
 from src.schemas.knowledge import AdvisoryPackage, OfflineKnowledgePackage
 from src.services import knowledge, knowledge_publish
-from src.services.official_http import read_bytes, read_json
+from src.services.official_http import download_pool, read_bytes, read_json
 from src.services.service_advisory_sources import (
     apache_advisory, nginx_advisory, nginx_entries,
 )
@@ -46,7 +45,7 @@ def fetch_package(batch_size: int = 20) -> OfflineKnowledgePackage:
     if not listing.cves:
         raise knowledge.KnowledgeImportError("Apache 官方索引未返回 CVE 文件")
     nginx_count, apache_count = (batch_size + 1) // 2, batch_size // 2
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with download_pool() as executor:
         nginx_advisories = list(executor.map(_fetch_nginx, nginx[:nginx_count]))
         apache_ids = sorted(listing.cves, key=_cve_sort_key, reverse=True)[:apache_count]
         apache_advisories = list(executor.map(_fetch_apache, apache_ids))
