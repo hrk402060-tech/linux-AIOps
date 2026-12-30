@@ -83,6 +83,37 @@ it('keeps unchanged rows across reordering, removes missing ones, and recovers o
   expect(view.result.current.error).toBeNull();
 });
 
+it.each([
+  ['TimeoutError', '读取超时，请检查网络连接后重试'],
+  ['AbortError', '读取已取消，请重试'],
+])('identifies %s without losing the last successful read or changing retry', async (name, message) => {
+  const load = vi.fn().mockResolvedValueOnce(12)
+    .mockRejectedValueOnce(new DOMException('signal timed out', name)).mockResolvedValueOnce(13);
+  const view = renderHook(() => useResource<number>(['read-failure', name], load));
+  await waitFor(() => expect(view.result.current.data).toBe(12));
+  const updatedAt = view.result.current.updatedAt;
+  await act(async () => view.result.current.refresh());
+  expect(view.result.current).toMatchObject({ data: 12, updatedAt, refreshing: false });
+  expect(view.result.current.error?.name).toBe(name);
+  expect(view.result.current.error?.message).toBe(message);
+  await act(async () => view.result.current.refresh());
+  expect(view.result.current).toMatchObject({ data: 13, error: null });
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
+it('silently drops an aborted obsolete flight instead of reporting a timeout on the replacement', async () => {
+  const load = vi.fn((signal: AbortSignal) => new Promise<number>((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  })).mockResolvedValueOnce(1);
+  const view = renderHook(() => useResource<number>(['replace-read'], load));
+  await waitFor(() => expect(view.result.current.data).toBe(1));
+  act(() => { void view.result.current.refresh(); });
+  load.mockResolvedValueOnce(2);
+  await act(async () => invalidateResources(['replace-read']));
+  expect(load.mock.calls[1][0].aborted).toBe(true);
+  expect(view.result.current).toMatchObject({ data: 2, error: null });
+});
+
 it('evicts inactive entries and never polls a hidden or unmounted region', async () => {
   for (let i = 0; i < 100; i++) await prefetchResource(['events', i], async () => i);
   expect(readResource(['events', 0])).toBeUndefined();

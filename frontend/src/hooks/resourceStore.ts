@@ -143,8 +143,20 @@ export function denyResource(domain: string | undefined, error: Error): void {
   }
 }
 
+function readFailure(cause: unknown): Error {
+  // DOMException may not inherit Error in the current realm. Keep HTTP errors intact.
+  if (cause && typeof cause === 'object' && 'name' in cause && !('status' in cause)) {
+    const { name } = cause;
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      const message = name === 'TimeoutError' ? '读取超时，请检查网络连接后重试' : '读取已取消，请重试';
+      return Object.assign(new Error(message, { cause }), { name });
+    }
+  }
+  return cause instanceof Error ? cause : new Error(String(cause));
+}
+
 function fail(entry: Entry, cause: unknown): void {
-  const error = cause instanceof Error ? cause : new Error(String(cause));
+  const error = readFailure(cause);
   const status = 'status' in error ? error.status : null;
   if (status === 401 || status === 403) {
     // Other pages of the same list may contain data protected by the same grant.
