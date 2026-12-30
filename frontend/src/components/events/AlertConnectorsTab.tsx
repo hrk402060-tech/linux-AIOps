@@ -106,8 +106,8 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
     void list.refresh();
     void runtime.refresh();
   };
-  const create = async () => {
-    const values = await form.validateFields();
+  const create = async (values: ConnectorForm): Promise<void> => {
+    if (loading) return;
     setLoading(true);
     try {
       const created = await createAlertConnector(values);
@@ -222,7 +222,7 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
       </Space> },
     ]} /></div>
     {runtime.modal}
-    <Modal title="新建告警连接器" open={createOpen} onCancel={() => { setCreateOpen(false); form.resetFields(); }} onOk={() => void create()} okText="创建连接器" confirmLoading={loading} destroyOnHidden><Form form={form} layout="vertical"><Form.Item name="name" label="连接器名称" rules={[{ required: true }, { min: 2 }]}><Input maxLength={120} /></Form.Item><Form.Item name="source_type" label="来源类型" rules={[{ required: true }]}><Select options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} /></Form.Item></Form></Modal>
+    <Modal title="新建告警连接器" open={createOpen} onCancel={() => { setCreateOpen(false); form.resetFields(); }} onOk={() => form.submit()} okText="创建连接器" confirmLoading={loading} destroyOnHidden><Form form={form} layout="vertical" onFinish={create}><Form.Item name="name" label="连接器名称" rules={[{ required: true }, { min: 2 }]}><Input maxLength={120} /></Form.Item><Form.Item name="source_type" label="来源类型" rules={[{ required: true }]}><Select options={Object.entries(sourceLabels).map(([value, label]) => ({ value, label }))} /></Form.Item></Form></Modal>
     <Modal title="确认轮换接入密钥" open={rotateTarget !== null} onCancel={() => { if (!rotationInFlight.current) setRotateTarget(null); }} onOk={() => void rotate()} okText="确认轮换" cancelText="取消" confirmLoading={rotating} okButtonProps={{ disabled: rotating || !rotateTarget || confirmation.trim() !== rotateTarget.name }} cancelButtonProps={{ disabled: rotating }} closable={!rotating} maskClosable={!rotating} keyboard={!rotating} destroyOnHidden><p>请输入确认文本：<strong>{rotateTarget?.name}</strong></p><Input aria-label="轮换确认文本" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={rotating} /></Modal>
     <Modal title="一次性接入密钥" open={oneTimeSecret !== null} onCancel={() => setOneTimeSecret(null)} onOk={() => setOneTimeSecret(null)} okText="我已安全保存" cancelButtonProps={{ style: { display: 'none' } }} destroyOnHidden><div className="one-time-secret"><Typography.Text code copyable>{oneTimeSecret}</Typography.Text></div></Modal>
     <Modal

@@ -10,6 +10,7 @@ import { AccessGate } from './components/AccessGate';
 import { MfaRecoveryDialog } from './components/MfaRecoveryDialog';
 import { AppShell } from './components/AppShell';
 import type { SearchTarget } from './components/GlobalSearch';
+import type { IncidentTarget } from './hooks/useIncidentResources';
 import { PasswordChangeGate } from './components/PasswordChangeGate';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { AssetsPage } from './pages/AssetsPage';
@@ -35,7 +36,7 @@ import { ObservabilityPage } from './pages/ObservabilityPage';
 import { ProbesPage } from './pages/ProbesPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { openTerminalTab } from './utils/terminalNavigation';
-import { requestedPlatformPage } from './utils/userDocsNavigation';
+import { requestedPlatformPage, updateRequestedPlatformPage } from './utils/userDocsNavigation';
 import { canAccessPage, firstAccessiblePage, permissionScope } from './utils/pageAccess';
 
 const TerminalPage = deferredPage('SSH 远程', async () => (await import('./pages/TerminalPage')).TerminalPage);
@@ -47,14 +48,20 @@ const UserDocsPage = deferredPage('使用文档', async () => (await import('./p
 
 export type PageKey = 'dashboard' | 'server-monitoring' | 'cmdb' | 'terminal' | 'observability' | 'probes' | 'assets' | 'scans' | 'schedules' | 'baselines' | 'exposures' | 'credential-risks' | 'findings' | 'incidents' | 'reports' | 'audit-log' | 'patches' | 'credentials' | 'knowledge' | 'agent' | 'alerts' | 'system' | 'settings' | 'user-authorization' | 'automation' | 'ops-assistant' | 'user-security' | 'security-settings' | 'kubernetes-clusters';
 
+type NavigationTarget = SearchTarget | { page: 'incidents'; incident: IncidentTarget };
+
 export default function App() {
   const [monitorPreview, setMonitorPreview] = useState(() => import.meta.env.VITE_SERVER_MONITOR_PREVIEW === 'true'
     && new URLSearchParams(window.location.search).get('view') === 'server-monitoring-preview');
-  const [requestedPage, setPage] = useState<PageKey>(() => requestedPlatformPage() ?? 'dashboard');
+  const [requestedPage, setRequestedPage] = useState<PageKey>(() => requestedPlatformPage() ?? 'dashboard');
+  const setPage = (target: PageKey) => {
+    updateRequestedPlatformPage(target);
+    setRequestedPage(target);
+  };
   const [settingsReturnPage, setSettingsReturnPage] = useState<PageKey>('dashboard');
   const [findingAssetId, setFindingAssetId] = useState<string | null>(null);
   const [terminalAssetId, setTerminalAssetId] = useState<string | null>(null);
-  const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
+  const [searchTarget, setSearchTarget] = useState<NavigationTarget | null>(null);
   const [searchNavigationId, setSearchNavigationId] = useState(0);
   const [catalogTarget, setCatalogTarget] = useState<{ page: 'observability' | 'probes'; id: string; name: string }>();
   const [serviceProbeContext, setServiceProbeContext] = useState<{ serviceId: string; probe: { id: string; name: string } }>();
@@ -62,7 +69,8 @@ export default function App() {
   const [serviceAssistantContext, setServiceAssistantContext] = useState<{ assetId: string; context: string }>();
   const [terminalNotice, terminalNoticeHolder] = notification.useNotification();
   const resetScopedState = useCallback(() => {
-    setPage('dashboard');
+    updateRequestedPlatformPage();
+    setRequestedPage('dashboard');
     setSettingsReturnPage('dashboard');
     setFindingAssetId(null);
     setTerminalAssetId(null);
@@ -90,11 +98,11 @@ export default function App() {
   const navigate = (nextPage: PageKey) => {
     if (!allowed(nextPage)) return;
     if (['settings', 'security-settings'].includes(nextPage) && !['settings', 'security-settings'].includes(page)) setSettingsReturnPage(page);
-    if (monitorPreview) {
+    if (monitorPreview || new URLSearchParams(window.location.search).get('view') === 'dashboard-preview') {
       setMonitorPreview(false);
       const url = new URL(window.location.href);
       url.searchParams.delete('view');
-      window.history.replaceState(null, '', url);
+      window.history.replaceState(window.history.state, '', url);
     }
     if (!['settings', 'security-settings'].includes(nextPage)) {
       setSearchTarget(null);
@@ -107,13 +115,14 @@ export default function App() {
     }
     setPage(nextPage);
   };
-  const navigateToSearchResult = (target: SearchTarget) => {
+  const navigateToSearchResult = (target: NavigationTarget) => {
     if (!allowed(target.page)) return;
     navigate(target.page);
     setSearchTarget(target);
     setSearchNavigationId((value) => value + 1);
     if (target.page === 'findings') setFindingAssetId(target.assetId);
   };
+  const openIncident = (incident: IncidentTarget) => navigateToSearchResult({ page: 'incidents', incident });
   const viewAssetFindings = (assetId: string) => {
     if (!allowed('findings')) return;
     setSearchTarget(null);
@@ -192,7 +201,7 @@ export default function App() {
     return <AppShell key={scopeKey} currentUser={currentUser} onLogout={() => void signOut()} selectedPage="dashboard"
       onNavigate={navigate} onSearchNavigate={navigateToSearchResult}>
       {terminalNoticeHolder}
-      <DashboardPreviewPage onNavigate={navigate} canNavigate={allowed} />
+      <DashboardPreviewPage onNavigate={navigate} canNavigate={allowed} onOpenIncident={openIncident} />
     </AppShell>;
   }
   if (standaloneTerminalAssetId) {
@@ -210,7 +219,7 @@ export default function App() {
       {terminalNoticeHolder}
       <div className="workspace-settings-underlay" hidden={settingsOpen} key={scopeKey}>
       <ResourceVisibility.Provider value={!settingsOpen}>
-      {contentPage === 'dashboard' ? <DashboardPage onNavigate={navigate} canNavigate={allowed} onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal} />
+      {contentPage === 'dashboard' ? <DashboardPage onNavigate={navigate} canNavigate={allowed} onOpenIncident={openIncident} onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal} />
         : contentPage === 'server-monitoring' ? <ServerMonitoringPreviewPage key={scopeKey} canManage={allowed('server-monitoring', 'write')} />
         : contentPage === 'cmdb' ? <CmdbPage currentUser={currentUser}
           key={searchTarget?.page === 'cmdb' ? `${searchTarget.serviceId}:${searchNavigationId}` : 'cmdb'}
@@ -225,7 +234,8 @@ export default function App() {
         : contentPage === 'alerts' ? <EventsPage currentUser={currentUser} initialAssetId={serviceAlertContext?.assetId}
           initialTab={serviceAlertContext?.tab} initialAlertId={serviceAlertContext?.alertId}
           onOpenTerminal={openAssetTerminal} onOpenIncidents={() => navigate('incidents')} />
-        : contentPage === 'incidents' ? <IncidentsPage currentUser={currentUser} />
+        : contentPage === 'incidents' ? <IncidentsPage currentUser={currentUser}
+          initialIncident={searchTarget?.page === 'incidents' ? searchTarget.incident : undefined} />
         : contentPage === 'observability' ? <ObservabilityPage key={`observability:${catalogTarget?.id ?? ''}`}
           catalogService={catalogTarget?.page === 'observability' ? catalogTarget : undefined} onBackToService={returnToCatalog}
           onOpenProbeHistory={openServiceProbeHistory} onOpenAlerts={openServiceAlerts}
@@ -238,7 +248,9 @@ export default function App() {
         : contentPage === 'ops-assistant' ? <OperationsAssistantPage userId={currentUser.id} canReadAssets={allowed('assets')}
           initialAssetId={serviceAssistantContext?.assetId} initialContext={serviceAssistantContext?.context} />
         : contentPage === 'kubernetes-clusters' ? <KubernetesManagementPage currentUser={currentUser} />
-            : contentPage === 'assets' ? <AssetsPage onViewFindings={viewAssetFindings} onOpenTerminal={openAssetTerminal}
+            : contentPage === 'assets' ? <AssetsPage currentUser={currentUser}
+              onViewFindings={allowed('findings') ? viewAssetFindings : undefined}
+              onOpenTerminal={allowed('terminal', 'write') ? openAssetTerminal : undefined}
               key={searchTarget?.page === 'assets' ? `${searchTarget.assetId}:${searchNavigationId}` : 'assets'}
               initialAssetId={searchTarget?.page === 'assets' ? searchTarget.assetId : null}
               initialQuery={searchTarget?.page === 'assets' ? searchTarget.query : ''} /> : contentPage === 'scans' ? <ScanTasksPage currentUser={currentUser} />

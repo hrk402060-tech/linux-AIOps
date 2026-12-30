@@ -9,6 +9,9 @@ import type { CmdbEntityRow, CmdbServiceAsset, CmdbServiceDependency, CmdbServic
 const typeLabels = { business: '业务系统', application: '应用', service: '服务', api: 'API' };
 const lifecycleLabels = { active: '运行中', disabled: '已停用', archived: '已归档' };
 
+type BindingValues = { asset_id: string; relation_role: string };
+type DependencyValues = Parameters<typeof createServiceDependency>[1];
+
 interface Props {
   row: CmdbEntityRow;
   assets: Asset[];
@@ -37,8 +40,8 @@ export function CmdbDetailPanel({
 }: Props) {
   const [bindOpen, setBindOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [form] = Form.useForm<{ asset_id: string; relation_role: string }>();
-  const [dependencyForm] = Form.useForm<{ target_service_id: string; dependency_type: string; description?: string }>();
+  const [form] = Form.useForm<BindingValues>();
+  const [dependencyForm] = Form.useForm<DependencyValues>();
   const [dependencies, setDependencies] = useState<CmdbServiceDependency[] | null>(null);
   const [dependencyOpen, setDependencyOpen] = useState(false);
   const [dependencyLoading, setDependencyLoading] = useState(false);
@@ -61,9 +64,8 @@ export function CmdbDetailPanel({
     dependencyRequest.current += 1;
     return () => { dependencyRequest.current += 1; };
   }, [row.key]);
-  const submitBind = async () => {
-    if (!service) return;
-    const values = await form.validateFields();
+  const submitBind = async (values: BindingValues): Promise<void> => {
+    if (!service || submitting) return;
     setSubmitting(true);
     try { await onBind(service.id, values.asset_id, values.relation_role); setBindOpen(false); form.resetFields(); }
     catch (error) { messages.error(error instanceof Error ? error.message : '服务器绑定失败'); }
@@ -79,9 +81,8 @@ export function CmdbDetailPanel({
     } catch (error) { if (request === dependencyRequest.current) messages.error(error instanceof Error ? error.message : '服务依赖加载失败'); }
     finally { if (request === dependencyRequest.current) setDependencyLoading(false); }
   };
-  const submitDependency = async () => {
-    if (!service) return;
-    const values = await dependencyForm.validateFields();
+  const submitDependency = async (values: DependencyValues): Promise<void> => {
+    if (!service || dependencySubmitting) return;
     setDependencySubmitting(true);
     try {
       await createServiceDependency(service.id, values);
@@ -144,11 +145,11 @@ export function CmdbDetailPanel({
         </section> : null}
       </div>
     </aside>
-    <Modal title="绑定承载服务器" open={bindOpen} confirmLoading={submitting} okText="确认绑定" onOk={() => void submitBind()} onCancel={() => setBindOpen(false)} destroyOnHidden>
-      <Form form={form} layout="vertical" initialValues={{ relation_role: 'primary' }}><Form.Item name="asset_id" label="服务器" rules={[{ required: true }]}><Select showSearch optionFilterProp="label" options={availableAssets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} /></Form.Item><Form.Item name="relation_role" label="关系角色" rules={[{ required: true }]}><Select options={['primary', 'secondary', 'worker', 'database', 'other'].map((value) => ({ value, label: value }))} /></Form.Item></Form>
+    <Modal title="绑定承载服务器" open={bindOpen} confirmLoading={submitting} okText="确认绑定" onOk={() => form.submit()} onCancel={() => setBindOpen(false)} destroyOnHidden>
+      <Form form={form} layout="vertical" initialValues={{ relation_role: 'primary' }} onFinish={submitBind}><Form.Item name="asset_id" label="服务器" rules={[{ required: true }]}><Select showSearch optionFilterProp="label" options={availableAssets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} /></Form.Item><Form.Item name="relation_role" label="关系角色" rules={[{ required: true }]}><Select options={['primary', 'secondary', 'worker', 'database', 'other'].map((value) => ({ value, label: value }))} /></Form.Item></Form>
     </Modal>
-    <Modal title="添加服务依赖" open={dependencyOpen} confirmLoading={dependencySubmitting} okText="确认添加" onOk={() => void submitDependency()} onCancel={() => setDependencyOpen(false)} destroyOnHidden>
-      <Form form={dependencyForm} layout="vertical">
+    <Modal title="添加服务依赖" open={dependencyOpen} confirmLoading={dependencySubmitting} okText="确认添加" onOk={() => dependencyForm.submit()} onCancel={() => setDependencyOpen(false)} destroyOnHidden>
+      <Form form={dependencyForm} layout="vertical" onFinish={submitDependency}>
         <Form.Item name="target_service_id" label="依赖服务" rules={[{ required: true, message: '请选择依赖服务' }]}>
           <Select showSearch optionFilterProp="label" options={services.filter((item) => item.id !== service?.id && item.lifecycle_status === 'active').map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} />
         </Form.Item>

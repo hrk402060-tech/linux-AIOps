@@ -1,8 +1,156 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { KnowledgeRoundStatus, KnowledgeSchedulerStatus, KnowledgeSyncRound, SystemStatus } from '../api/system';
+import { formatPlatformDateTime } from '../utils/platformPreferences';
+import { PlatformStatus } from './PlatformStatus';
 import { SystemStatusPage } from './SystemStatusPage';
 
 afterEach(() => vi.unstubAllGlobals());
+
+function platformStatus(knowledge?: KnowledgeSchedulerStatus): SystemStatus {
+  return {
+    database_status: 'ok', database_engine: 'PostgreSQL', schema_revision: '20261218',
+    monitoring_interval_seconds: 300, knowledge_sync_interval_seconds: 3600,
+    terminal: { max_connections: 3, idle_timeout_seconds: 60, max_duration_seconds: 300, host_key_verification: true },
+    security: { scan_read_only_default: true, ai_direct_execution: false, credential_encryption: 'AES-256-GCM', authentication: 'password_session' },
+    diagnostic_scheduler: {
+      enabled: true, started_at: null, last_loop_at: '2026-12-18T01:00:00Z', last_claim_at: null,
+      status: 'running', stale_after_seconds: 60, recovered_jobs: 0, last_error: null, last_error_at: null,
+      counts_available: true, queued: 0, running: 0, retry_wait: 0, active_slots: 0,
+    },
+    schedulers: { knowledge },
+    checked_at: '2026-12-18T01:00:00Z',
+  };
+}
+
+function runtimeRound(status: KnowledgeRoundStatus, overrides: Partial<KnowledgeSyncRound> = {}): KnowledgeSyncRound {
+  return {
+    status, success_count: 2, failed_count: 0, unfinished_count: 0,
+    started_at: '2026-12-18T01:00:00Z', finished_at: '2026-12-18T01:05:00Z', basis: 'runtime',
+    ...overrides,
+  };
+}
+
+const roundStates: Array<[KnowledgeRoundStatus, string]> = [
+  ['running', '同步中'], ['succeeded', '成功'], ['partial', '部分成功'],
+  ['failed', '失败'], ['no_records', '无记录'], ['unknown', '未知'],
+];
+
+it.each(roundStates)('shows the knowledge round state %s as %s', (status, label) => {
+  render(<PlatformStatus status={platformStatus({
+    status: status === 'failed' ? 'error' : 'running', loop_status: 'running',
+    last_success_at: null, last_error_at: null, last_source_success_at: null,
+    round: runtimeRound(status, { failed_count: status === 'failed' ? 1 : 0 }),
+  })} />);
+  expect(screen.getByText(label)).toBeVisible();
+  expect(screen.getByText(/^本轮：成功 2 \/ 失败 /)).toBeVisible();
+});
+
+it('shows unknown round counts as dashes instead of zero', () => {
+  render(<PlatformStatus status={platformStatus({
+    status: 'waiting', loop_status: 'running', last_success_at: null, last_error_at: null, last_source_success_at: null,
+    round: runtimeRound('unknown', {
+      success_count: null, failed_count: null, unfinished_count: null, started_at: null, finished_at: null,
+    }),
+  })} />);
+  expect(screen.getByText('本轮：成功 — / 失败 — / 未完成 —')).toBeVisible();
+  expect(screen.queryByText(/成功 0/)).toBeNull();
+});
+
+it('does not hide a stopped or degraded knowledge scheduler behind a successful round', () => {
+  render(<PlatformStatus status={platformStatus({
+    status: 'error', loop_status: 'stopped', last_success_at: '2026-12-18T00:30:00Z',
+    last_error_at: '2026-12-18T00:40:00Z', last_source_success_at: '2026-12-18T00:35:00Z',
+    round: runtimeRound('succeeded'),
+  })} />);
+  expect(screen.getByText('已停止')).toBeVisible();
+  expect(screen.getByText('同步异常')).toBeVisible();
+  expect(screen.getByText('成功')).toBeVisible();
+  expect(screen.getByText('最近异常')).toBeVisible();
+  expect(screen.getByText(formatPlatformDateTime('2026-12-18T00:40:00Z'))).toBeVisible();
+});
+
+it('marks history-based counts as history and keeps the round result unknown', () => {
+  render(<PlatformStatus status={platformStatus({
+    status: 'running', loop_status: 'running', last_success_at: null, last_error_at: null, last_source_success_at: null,
+    round: {
+      status: 'succeeded', success_count: 4, failed_count: 1, unfinished_count: null,
+      started_at: '2026-12-17T01:00:00Z', finished_at: '2026-12-17T01:05:00Z', basis: 'history',
+    },
+  })} />);
+  expect(screen.getByText('未知')).toBeVisible();
+  expect(screen.getByText('历史记录为最近时段的在线记录（可能含手动），不推断整轮')).toBeVisible();
+  expect(screen.getByText('历史记录：成功 4 / 失败 1 / 未完成 —')).toBeVisible();
+  expect(screen.getByText(`历史记录时间：开始 ${formatPlatformDateTime('2026-12-17T01:00:00Z')} · 完成 ${formatPlatformDateTime('2026-12-17T01:05:00Z')}`)).toBeVisible();
+  expect(screen.queryByText(/^本轮：/)).toBeNull();
+});
+
+it('shows history no_records as no records instead of unknown', () => {
+  render(<PlatformStatus status={platformStatus({
+    status: 'waiting', loop_status: 'running', last_success_at: null, last_error_at: null, last_source_success_at: null,
+    round: {
+      status: 'no_records', success_count: null, failed_count: null, unfinished_count: null,
+      started_at: null, finished_at: null, basis: 'history',
+    },
+  })} />);
+  expect(screen.getByText('无记录')).toBeVisible();
+  expect(screen.queryByText('未知')).toBeNull();
+  expect(screen.getByText('暂无在线同步记录')).toBeVisible();
+  expect(screen.queryByText(/成功 0/)).toBeNull();
+});
+
+it('preserves scheduler status and degradation when knowledge permission omits round data', () => {
+  render(<PlatformStatus status={platformStatus({
+    status: 'error', loop_status: 'running', last_success_at: null, last_error_at: null,
+  })} />);
+  expect(screen.getByText('运行中', { selector: '.ant-tag' })).toBeVisible();
+  expect(screen.getByText('同步异常')).toBeVisible();
+  expect(screen.getByText('同步结果暂不可用')).toBeVisible();
+  expect(screen.getByText('未知')).toBeVisible();
+  expect(screen.getByText('最近单源成功')).toBeVisible();
+  expect(screen.queryByText('无记录')).toBeNull();
+  expect(screen.queryByText(/历史记录：/)).toBeNull();
+});
+
+it('separates latest single-source success, last whole-round success and latest error times', () => {
+  const single = '2026-12-18T01:10:00Z';
+  const whole = '2026-12-18T01:20:00Z';
+  const failure = '2026-12-18T01:30:00Z';
+  render(<PlatformStatus status={platformStatus({
+    status: 'error', loop_status: 'running', last_source_success_at: single,
+    last_success_at: whole, last_error_at: failure, round: runtimeRound('failed'),
+  })} />);
+  expect(screen.getByText('最近单源成功')).toBeVisible();
+  expect(screen.getByText(formatPlatformDateTime(single))).toBeVisible();
+  expect(screen.getByText('上次整轮成功')).toBeVisible();
+  expect(screen.getByText(formatPlatformDateTime(whole))).toBeVisible();
+  expect(screen.getByText('最近异常')).toBeVisible();
+  expect(screen.getByText(formatPlatformDateTime(failure))).toBeVisible();
+});
+
+it('keeps legacy knowledge scheduler payloads compatible without inventing a round', () => {
+  render(<PlatformStatus status={platformStatus({ status: 'running', last_success_at: null, last_error_at: null })} />);
+  expect(screen.getAllByText('正常')).toHaveLength(2);
+  expect(screen.getByText('同步结果暂不可用')).toBeVisible();
+  expect(screen.queryByText(/成功 0/)).toBeNull();
+});
+
+it('retains the displayed knowledge sync result when a refresh fails', async () => {
+  const payload = platformStatus({
+    status: 'running', loop_status: 'running', last_source_success_at: '2026-12-18T01:10:00Z',
+    last_success_at: '2026-12-18T01:20:00Z', last_error_at: null, round: runtimeRound('succeeded'),
+  });
+  const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => payload })
+    .mockRejectedValueOnce(new Error('刷新暂时失败'));
+  vi.stubGlobal('fetch', request);
+  render(<SystemStatusPage />);
+  expect(await screen.findByText('成功')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '刷新平台状态' }));
+  expect(await screen.findByText('刷新暂时失败')).toBeVisible();
+  expect(screen.getByText('成功')).toBeVisible();
+  expect(screen.getByText('本轮：成功 2 / 失败 0 / 未完成 0')).toBeVisible();
+  expect(screen.getByText('最近单源成功')).toBeVisible();
+});
 
 it('distinguishes unavailable queue counts from an empty queue', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({

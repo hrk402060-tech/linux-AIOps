@@ -12,6 +12,7 @@ import { useDashboardSnapshot } from '../hooks/useDashboardSnapshot';
 import { usePagedResource } from '../hooks/usePagedResource';
 import type { PageKey } from '../App';
 import type { DashboardAttentionItem, DashboardServiceHealthItem, DashboardSnapshot } from '../types/dashboard';
+import type { IncidentTarget } from '../hooks/useIncidentResources';
 import './overview.css';
 
 function SectionPlaceholder({ title, loading, compact }: { title: string; loading: boolean; compact?: boolean }) {
@@ -53,10 +54,12 @@ type Navigation = {
   canNavigate: (page: PageKey, action?: 'read' | 'write') => boolean;
 };
 const unrestricted = () => true;
+type TodoAction = (item: DashboardAttentionItem) => (() => void) | undefined;
 
-export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted }: {
+export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted, onOpenIncident }: {
   onNavigate: Navigation['onNavigate'];
   canNavigate?: Navigation['canNavigate'];
+  onOpenIncident?: (incident: IncidentTarget) => void;
   onViewFindings?: (assetId: string) => void;
   onOpenTerminal?: (assetId: string) => void;
   preview?: boolean;
@@ -66,6 +69,16 @@ export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted }:
   const history = useDashboardSnapshot('history');
   const sections = [activity, resources, history];
   const [attentionOpen, setAttentionOpen] = useState(false);
+  const todoAction: TodoAction = item => {
+    const target = todoTarget(item);
+    if (!canNavigate(target)) return undefined;
+    return () => {
+      setAttentionOpen(false);
+      if (target === 'incidents' && item.kind === 'incident' && item.id && item.asset_id && onOpenIncident) {
+        onOpenIncident({ id: item.id, asset_id: item.asset_id });
+      } else onNavigate(target);
+    };
+  };
   const refresh = async () => { await Promise.all(sections.map(section => section.refresh())); };
   const pending = sections.some(section => section.loading || section.refreshing);
   const unavailable = sections.every(section => !section.data && section.error);
@@ -100,9 +113,9 @@ export function DashboardPreviewPage({ onNavigate, canNavigate = unrestricted }:
     <div hidden={unavailable} className={`dashboard-preview-data${initial ? ' is-loading' : ''}`}>
       {!unavailable && <DashboardContent activity={activity.data} resources={resources.data} history={history.data}
         loadingActivity={activity.loading} loadingResources={resources.loading} loadingHistory={history.loading}
-        canNavigate={canNavigate} onNavigate={onNavigate} onOpenAttention={() => setAttentionOpen(true)} />}
+        canNavigate={canNavigate} onNavigate={onNavigate} todoAction={todoAction} onOpenAttention={() => setAttentionOpen(true)} />}
     </div>
-    {attentionOpen && <AttentionDrawer onClose={() => setAttentionOpen(false)} onNavigate={onNavigate} canNavigate={canNavigate} />}
+    {attentionOpen && <AttentionDrawer onClose={() => setAttentionOpen(false)} todoAction={todoAction} />}
   </section>;
 }
 
@@ -125,10 +138,11 @@ type ContentProps = Navigation & {
   loadingResources: boolean;
   loadingHistory: boolean;
   onOpenAttention: () => void;
+  todoAction: TodoAction;
 };
 
 const DashboardContent = memo(function DashboardContent({
-  activity, resources, history, loadingActivity, loadingResources, loadingHistory, canNavigate, onNavigate, onOpenAttention,
+  activity, resources, history, loadingActivity, loadingResources, loadingHistory, canNavigate, onNavigate, onOpenAttention, todoAction,
 }: ContentProps) {
   const operations = activity?.operations;
   const assets = resources?.assets;
@@ -169,7 +183,7 @@ const DashboardContent = memo(function DashboardContent({
           {activity && todos ? <PreviewPanel id="overview-todos" className="dash-panel-todos" title="统一待办" action={<Button type="link" onClick={onOpenAttention}>查看全部</Button>}>
             {visibleTodos.length ? <>
               <div className="preview-todo-list">{visibleTodos.map((item) =>
-                <TodoRow item={item} shortcut={shortcut} key={`${item.kind}-${item.id}`} />)}</div>
+                <TodoRow item={item} open={todoAction(item)} key={`${item.kind}-${item.id}`} />)}</div>
               {attentionTotal > visibleTodos.length && <div className="dash-more"><button type="button" onClick={onOpenAttention}>还有 {attentionTotal - visibleTodos.length} 项待办，查看全部</button></div>}
             </> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办事项" />}
           </PreviewPanel> : <SectionPlaceholder title="统一待办" loading={loadingActivity} />}
@@ -263,8 +277,7 @@ function todoPresentation(item: DashboardAttentionItem): { title: string; detail
     ? item.detail.slice(0, -item.status.length - 3) : item.detail;
   return { title, detail };
 }
-function TodoRow({ item, shortcut }: { item: DashboardAttentionItem; shortcut: (page: PageKey) => (() => void) | undefined }) {
-  const open = shortcut(todoTarget(item));
+function TodoRow({ item, open }: { item: DashboardAttentionItem; open?: () => void }) {
   const { title, detail } = todoPresentation(item);
   const content = <>
     <span className={`preview-todo-icon is-${item.severity}`}><Activity size={14} /></span>
@@ -276,8 +289,7 @@ function TodoRow({ item, shortcut }: { item: DashboardAttentionItem; shortcut: (
   return open ? <button type="button" className="preview-todo-row" onClick={open}>{content}</button>
     : <div className="preview-todo-row">{content}</div>;
 }
-function AttentionDrawerRow({ item, shortcut }: { item: DashboardAttentionItem; shortcut: (page: PageKey) => (() => void) | undefined }) {
-  const open = shortcut(todoTarget(item));
+function AttentionDrawerRow({ item, open }: { item: DashboardAttentionItem; open?: () => void }) {
   const { title, detail } = todoPresentation(item);
   const content = <>
     <span className={`attention-kind is-${item.kind}`}>{attentionKindLabels[item.kind] ?? item.kind}</span>
@@ -289,11 +301,7 @@ function AttentionDrawerRow({ item, shortcut }: { item: DashboardAttentionItem; 
   return open ? <button type="button" className="attention-drawer-row" onClick={open}>{content}</button>
     : <div className="attention-drawer-row">{content}</div>;
 }
-function AttentionDrawer({ onClose, onNavigate, canNavigate }: {
-  onClose: () => void;
-  onNavigate: (page: PageKey) => void;
-  canNavigate: (page: PageKey, action?: 'read' | 'write') => boolean;
-}) {
+function AttentionDrawer({ onClose, todoAction }: { onClose: () => void; todoAction: TodoAction }) {
   const [kind, setKind] = useState<DashboardAttentionKind | 'all'>('all');
   const query = usePagedResource<DashboardAttentionPage>(
     ['dashboard', 'attention', kind],
@@ -302,7 +310,6 @@ function AttentionDrawer({ onClose, onNavigate, canNavigate }: {
   );
   const data = query.data;
   const items = data ? data.items.slice().sort(compareAttention) : [];
-  const shortcut = (target: PageKey) => canNavigate(target) ? () => { onNavigate(target); onClose(); } : undefined;
   return <Drawer open onClose={onClose} title="全部待办" width="min(640px, 100vw)" className="attention-drawer"
     extra={data ? `共 ${data.total} 项` : undefined}>
     <p className="attention-drawer-intro">统一展示告警、故障、资源告警、失败任务与拨测异常；点击条目可前往对应工作页处理。</p>
@@ -314,7 +321,7 @@ function AttentionDrawer({ onClose, onNavigate, canNavigate }: {
     {!data && query.loading ? <Skeleton active paragraph={{ rows: 6 }} /> : null}
     {data && data.items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无待办" /> : null}
     {items.length > 0 ? <div className="attention-drawer-list">{items.map((item) =>
-      <AttentionDrawerRow key={`${item.kind}-${item.id}`} item={item} shortcut={shortcut} />)}</div> : null}
+      <AttentionDrawerRow key={`${item.kind}-${item.id}`} item={item} open={todoAction(item)} />)}</div> : null}
     {data && data.total > ATTENTION_PAGE_SIZE ? <div className="attention-drawer-pager">
       <Pagination current={query.page} pageSize={ATTENTION_PAGE_SIZE} total={data.total} showSizeChanger={false}
         disabled={query.refreshing} onChange={query.setPage} />

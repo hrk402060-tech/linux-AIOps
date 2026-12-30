@@ -28,9 +28,19 @@
 
 `GET /api/v1/system/status` 返回进程内的 `schedulers.monitoring` 和 `schedulers.knowledge`，含状态、`last_success_at`、`last_error_at`。等待首次执行为 `waiting`，成功为 `running`，异常为 `error`，调度任务退出为 `stopped`。跳过同步不算成功。队列统计失败时 `diagnostic_scheduler.counts_available=false`，四个计数为 `null`，平台状态降级。`GET /api/health` 仅在上述调度任务退出时返回 `{"status":"degraded"}`，不能代替完整状态检查。
 
+`schedulers.knowledge.loop_status` 独立表示调度任务是否存在并运行（`running`、`stopped`、`unknown`）。调度存活不代表同步全部成功。除 `system:read` 外还具备 `knowledge:read` 才返回 `last_source_success_at`（最近在线单源成功，含手动）和 `round`：
+
+- `basis=runtime`：本进程最近一轮，`status` 为 `running`、`succeeded`、`partial`、`failed`、`no_records` 或 `unknown`。`started_at`、`finished_at` 为轮次起止时间，`success_count`、`failed_count`、`unfinished_count` 分别为成功、失败和待处理数。跳过项不计成败，全部跳过时计数为 `null`。仅有成功且没有失败时更新整轮 `last_success_at`，部分失败仍保留 `status=error` 和健康降级。
+- `basis=history`：进程尚未观测到轮次。按上海时间 02:00 锚点及配置周期汇总最近有记录的在线时段，排除离线导入、历史回填。历史可能含手动或重复记录，展示记录数而非独立来源数，不能推断整轮；没有证据的计数或时间为 `null`。无在线记录时为 `no_records`。
+- `basis=unavailable`：统计读取失败且没有进程观测，结果为 `unknown`。有进程观测时保留该结果。统计失败或调度任务缺失使管理状态降级，不影响其他区块。
+
 知识库历史回填按页提交发布、运行记录和游标。服务重启后中断的 `queued`、`running` 任务标记为可续跑的失败，须人工续跑。旧的后台执行不能领取取消后重新排队的任务。
 
 `GET /api/v1/knowledge/coverage` 与综合总览按来源分别读取最近一次尝试和最近一次成功。尝试按 `started_at`、`id` 降序判定，不受 `/knowledge/sync-runs` 最近 100 条展示限制。新发生的官方同步失败在接口和运行记录中使用相同的固定分类，包括 HTTP 状态、域名解析、TLS、超时、连接、响应格式、大小和数据校验。内部异常使用通用中断提示，不返回原始异常或响应内容。历史记录不重写。
+
+## 管理时间
+
+总览、运营分区和全部待办的 `occurred_at`，以及故障列表、详情、时间线和工单的系统时间均返回带偏移的 ISO 8601 时间。仅对明确写入 UTC 而驱动返回无偏移的值补 UTC，保留原有时区偏移和空值。工单截止时间与并发校验输入仍须显式携带时区。
 
 ## Kubernetes 采集状态
 

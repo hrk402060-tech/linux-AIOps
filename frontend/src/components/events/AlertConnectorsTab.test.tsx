@@ -77,6 +77,19 @@ afterEach(() => {
 });
 
 describe('AlertConnectorsTab 接入预检', () => {
+  it('keeps invalid connector fields editable without sending a create request', async () => {
+    const request = stubApi();
+    show('admin');
+    fireEvent.click(await screen.findByRole('button', { name: '新建连接器' }));
+    fireEvent.click(await screen.findByRole('button', { name: '创建连接器' }));
+    const name = screen.getByLabelText('连接器名称');
+    await waitFor(() => expect(name).toBeInvalid());
+    expect(request.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    fireEvent.change(name, { target: { value: '备用连接器' } });
+    await waitFor(() => expect(name).toBeValid());
+    expect(name).toHaveValue('备用连接器');
+  }, 30_000);
+
   it('仅管理员显示接入预检入口并提供安全默认样例', async () => {
     const fetchMock = stubApi();
     show('admin');

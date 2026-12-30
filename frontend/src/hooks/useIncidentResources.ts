@@ -7,6 +7,7 @@ import { resourceGeneration } from './resourceStore';
 import { useResource } from './useResource';
 
 export type IncidentViewer = Pick<AuthUser, 'role' | 'permissions'>;
+export type IncidentTarget = Incident | Pick<Incident, 'id' | 'asset_id'>;
 const panel = { volatile: true, maxAgeMs: 60_000 };
 class Mismatch extends Error {}
 
@@ -52,7 +53,7 @@ function useLinkedAlert(detail: Incident | undefined, user: IncidentViewer) {
   return { alert, alertHistory: section(history, '关联告警时间线暂不可用。'), notice };
 }
 
-export function useIncidentResources(incident: Incident, user: IncidentViewer) {
+export function useIncidentResources(incident: IncidentTarget, user: IncidentViewer) {
   const { id, asset_id } = incident;
   const scope = useRef(resourceGeneration());
   const [requested, setRequested] = useState(false);
@@ -62,11 +63,14 @@ export function useIncidentResources(incident: Incident, user: IncidentViewer) {
     if (result.id !== id || result.asset_id !== asset_id) throw new Mismatch('详情与当前故障不匹配。');
     return result;
   }, panel);
-  const detail = section(info, '故障详情加载失败，请刷新重试；当前不可进行恢复验证。');
   const status = info.error && 'status' in info.error ? info.error.status : null;
+  const detail = section(info, status === 404 || status === 410 ? '该故障已不存在或不可访问。'
+    : '故障详情加载失败，请刷新重试；当前不可进行恢复验证。');
   const removed = scope.current !== resourceGeneration() || info.error instanceof Mismatch
     || status === 401 || status === 403 || status === 404 || status === 410;
-  const history = useIncidentTimeline(id, user.role, !removed);
+  // A dashboard reference has not yet been verified by the incident API.
+  const showTimeline = !removed && ('title' in incident || !!detail.data);
+  const history = useIncidentTimeline(id, user.role, showTimeline);
   const { alert, alertHistory, notice } = useLinkedAlert(detail.data, user);
   const ticketList = useResource(['incidents', 'tickets', id, user.role], async signal => {
     const rows = await getIncidentTickets(id, signal);
@@ -76,7 +80,7 @@ export function useIncidentResources(incident: Incident, user: IncidentViewer) {
   const tickets = section(ticketList, '关联工单暂不可用。');
   const parts = [detail, history, alert, alertHistory, tickets];
   return {
-    detail, history, alert, alertHistory, notice, tickets, removed, refreshVersion,
+    detail, history, showTimeline, alert, alertHistory, notice, tickets, removed, refreshVersion,
     loadTickets: () => requested ? void tickets.refresh() : setRequested(true),
     refreshing: parts.some(part => part.loading || part.refreshing),
     refresh: () => {

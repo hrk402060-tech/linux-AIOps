@@ -1,18 +1,6 @@
 import { DashboardPreviewPage } from './DashboardPreviewPage';
-import type { PageKey } from '../App';
+import type { ComponentProps } from 'react';
 
-export function DashboardPage({
-  onNavigate, canNavigate, onViewFindings, onOpenTerminal,
-}: {
-  onNavigate: (page: PageKey) => void;
-  canNavigate?: (page: PageKey, action?: 'read' | 'write') => boolean;
-  onViewFindings?: (assetId: string) => void;
-  onOpenTerminal?: (assetId: string) => void;
-}) {
-  return <DashboardPreviewPage
-    onNavigate={onNavigate}
-    canNavigate={canNavigate}
-    onViewFindings={onViewFindings}
-    onOpenTerminal={onOpenTerminal}
-  />;
+export function DashboardPage(props: ComponentProps<typeof DashboardPreviewPage>) {
+  return <DashboardPreviewPage {...props} />;
 }

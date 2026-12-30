@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from src.auth import AuthPrincipal, authenticated_operator, require_admin
 from src.database import get_session
 from src.schemas.incident import (
-    IncidentCreate, IncidentResponse, IncidentStatus, IncidentStatusUpdate,
+    IncidentCreate, IncidentListResponse, IncidentResponse, IncidentStatus, IncidentStatusUpdate,
     IncidentTicketCreate, IncidentTicketResponse, IncidentTicketStatusUpdate,
     IncidentTimelineResponse,
 )
@@ -25,7 +25,7 @@ def _error(
     return HTTPException(status_code=status_code, detail=str(exc))
 
 
-@router.get("")
+@router.get("", response_model=IncidentListResponse)
 def read_incidents(
     status: IncidentStatus | None = None,
     severity: str | None = Query(default=None, pattern="^(critical|high|medium|low)$"),

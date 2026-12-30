@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from src.auth import AuthPrincipal, require_system_admin
+from src.auth import AuthPrincipal, require_admin, require_system_admin
 from src.config import Settings
 from src.database import get_session
 from src.models.diagnostic_job import DiagnosticJob, DiagnosticSlot
@@ -16,35 +16,35 @@ from src.schemas.auth_policy import AuthPolicyResponse, AuthPolicyUpdate
 from src.schemas.ai_settings import TerminalAISettingsRequest
 from src.services import auth_policy
 from src.services import ai_settings, platform_settings
-from src.services import settings_repository
+from src.services import knowledge_status, settings_repository
 
 router = APIRouter(prefix="/system", tags=["system"])
 SYSTEM_HEALTH_STALE_AFTER_SECONDS = 300
 logger = logging.getLogger(__name__)
 
 
-@router.get("/status")
-def read_status(request: Request, session: Session = Depends(get_session)) -> dict[str, object]:
-    settings: Settings = request.app.state.runtime_settings
-    runtime = request.app.state.platform_runtime
-    database_status = "ok"
-    try:
-        session.execute(text("SELECT 1"))
-    except Exception:
-        session.rollback()
-        database_status = "unavailable"
-    revision = None
-    try:
-        revision = session.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar_one_or_none()
-    except Exception:
-        session.rollback()
-        revision = None
-    engine = str(session.get_bind().dialect.name)
-    scheduler_health = request.app.state.diagnostic_scheduler_health.snapshot()
-    schedulers = request.app.state.scheduler_health.snapshot()
-    for name, task in request.app.state.scheduler_tasks.items():
+def _scheduler_status(
+    request: Request, session: Session, principal: AuthPrincipal,
+) -> tuple[dict[str, dict[str, object]], bool]:
+    can_read = isinstance(principal, AuthPrincipal) and (
+        principal.permissions is None or "knowledge:read" in principal.permissions
+    )
+    state = request.app.state
+    schedulers = state.scheduler_health.snapshot(include_knowledge_round=can_read)
+    knowledge = schedulers["knowledge"]
+    knowledge["loop_status"] = "unknown"
+    for name, task in state.scheduler_tasks.items():
         if task.done():
             schedulers[name]["status"] = "stopped"
+        if name == "knowledge":
+            knowledge["loop_status"] = "stopped" if knowledge["status"] == "stopped" else "running"
+    available = not can_read or knowledge_status.add_observations(
+        session, knowledge, state.runtime_settings.knowledge_sync_interval_seconds,
+    )
+    return schedulers, available
+
+
+def _queue_counts(session: Session) -> tuple[dict[str, int | None], bool]:
     try:
         queue_counts = {
             'queued': session.scalar(select(func.count()).select_from(DiagnosticJob).where(
@@ -63,9 +63,34 @@ def read_status(request: Request, session: Session = Depends(get_session)) -> di
         counts_available = False
     if not counts_available:
         queue_counts = dict.fromkeys(("queued", "running", "retry_wait", "active_slots"))
+    return queue_counts, counts_available
+
+
+@router.get("/status")
+def read_status(
+    request: Request, session: Session = Depends(get_session), principal: AuthPrincipal = Depends(require_admin),
+) -> dict[str, object]:
+    settings: Settings = request.app.state.runtime_settings
+    runtime = request.app.state.platform_runtime
+    database_status = "ok"
+    try:
+        session.execute(text("SELECT 1"))
+    except Exception:
+        session.rollback()
+        database_status = "unavailable"
+    try:
+        revision = session.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar_one_or_none()
+    except Exception:
+        session.rollback()
+        revision = None
+    engine = str(session.get_bind().dialect.name)
+    scheduler_health = request.app.state.diagnostic_scheduler_health.snapshot()
+    schedulers, history_available = _scheduler_status(request, session, principal)
+    queue_counts, counts_available = _queue_counts(session)
     health = _health_snapshot(database_status, scheduler_health)
     if database_status == "ok" and (
-        not counts_available or any(s["status"] in {"stopped", "error"} for s in schedulers.values())
+        not counts_available or not history_available or schedulers["knowledge"]["loop_status"] == "unknown"
+        or any(s["status"] in {"stopped", "error"} for s in schedulers.values())
     ):
         health["status"] = "degraded"
     return {

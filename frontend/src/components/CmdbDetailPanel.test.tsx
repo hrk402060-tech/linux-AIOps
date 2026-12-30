@@ -57,13 +57,16 @@ describe('CmdbDetailPanel', () => {
     expect(screen.getByText('依赖关系尚未加载')).toBeInTheDocument();
   }, 30_000);
 
-  it('keeps service binding, unbinding and dependency operations available to writers', async () => {
+  it('keeps invalid server binding editable and saves only after correction', async () => {
     const rows = flattenCmdbTree(tree.businesses);
     const serviceRow = rows.find((row) => row.type === 'service')!;
     const nextAsset = { ...assets[0], id: 'asset-2', name: '备用节点', host: '192.0.2.20' };
     render(<ConfigProvider theme={{ token: { motion: false } }}><CmdbDetailPanel row={serviceRow} services={[serviceRow.service!]} assets={[...assets, nextAsset]} canWrite {...actions} /></ConfigProvider>);
     await user.click(screen.getByRole('button', { name: '绑定服务器' }));
     const dialog = screen.getByRole('dialog', { name: '绑定承载服务器' });
+    await user.click(within(dialog).getByRole('button', { name: '确认绑定' }));
+    await vi.waitFor(() => expect(within(dialog).getByRole('combobox', { name: '服务器' })).toBeInvalid());
+    expect(actions.onBind).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('combobox', { name: '服务器' }));
     await user.click(screen.getByText('备用节点 · 192.0.2.20'));
     await user.click(within(dialog).getByRole('button', { name: '确认绑定' }));
@@ -71,5 +74,21 @@ describe('CmdbDetailPanel', () => {
     await user.click(screen.getByRole('button', { name: '解绑 生产节点' }));
     expect(actions.onUnbind).toHaveBeenCalledWith(serviceRow.service!.assets[0]);
     expect(screen.getByRole('button', { name: '添加依赖' })).toBeInTheDocument();
+  }, 30_000);
+
+  it('keeps invalid dependency fields editable and does not submit an incomplete relation', async () => {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
+    const row = flattenCmdbTree(tree.businesses).find((item) => item.type === 'service')!;
+    render(<ConfigProvider theme={{ token: { motion: false } }}>
+      <CmdbDetailPanel row={row} services={[row.service!]} assets={assets} canWrite {...actions} />
+    </ConfigProvider>);
+    await user.click(screen.getByRole('button', { name: '添加依赖' }));
+    const dialog = within(screen.getByRole('dialog', { name: '添加服务依赖' }));
+    await user.type(dialog.getByLabelText('说明'), '读取库存');
+    await user.click(dialog.getByRole('button', { name: '确认添加' }));
+    expect(await dialog.findByText('请选择依赖服务')).toBeVisible();
+    expect(dialog.getByLabelText('说明')).toHaveValue('读取库存');
+    expect(request).not.toHaveBeenCalled();
   }, 30_000);
 });

@@ -6,8 +6,31 @@ export interface SchedulerStatus {
   last_error_at: string | null;
 }
 
+export type KnowledgeLoopStatus = 'running' | 'stopped' | 'unknown';
+export type KnowledgeRoundStatus = 'running' | 'succeeded' | 'partial' | 'failed' | 'no_records' | 'unknown';
+export type KnowledgeRoundBasis = 'runtime' | 'history' | 'unavailable';
+
+export interface KnowledgeSyncRound {
+  status: KnowledgeRoundStatus;
+  success_count: number | null;
+  failed_count: number | null;
+  unfinished_count: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  basis: KnowledgeRoundBasis;
+}
+
+export interface KnowledgeSchedulerStatus extends SchedulerStatus {
+  loop_status?: KnowledgeLoopStatus;
+  last_source_success_at?: string | null;
+  round?: KnowledgeSyncRound | null;
+}
+
 export interface SystemStatus {
-  schedulers?: Partial<Record<'monitoring' | 'knowledge', SchedulerStatus>>;
+  schedulers?: {
+    monitoring?: SchedulerStatus;
+    knowledge?: KnowledgeSchedulerStatus;
+  };
   database_status: string;
   database_engine: string;
   schema_revision: string | null;

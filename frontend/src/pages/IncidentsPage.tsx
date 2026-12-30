@@ -9,6 +9,7 @@ import { canAccessPage } from '../utils/pageAccess';
 import { getAssets } from '../api/assets';
 import { usePageState, useResource } from '../hooks/useResource';
 import { usePagedResource } from '../hooks/usePagedResource';
+import type { IncidentTarget } from '../hooks/useIncidentResources';
 import { ResourceFailure } from '../components/ResourceFailure';
 import {
   advanceIncident, createIncident, getIncidents,
@@ -63,7 +64,9 @@ function useIncidentList() {
   return { ...list, data: page > lastPage ? undefined : list.data, page, setPage, draft, setDraft, filters, updateFilter };
 }
 
-export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'role' | 'permissions'> }) {
+export function IncidentsPage({ currentUser, initialIncident }: {
+  currentUser: Pick<AuthUser, 'role' | 'permissions'>; initialIncident?: IncidentTarget;
+}) {
   const { data, filters, page, requestedPage, setPage, draft, setDraft, updateFilter, error, loading, refresh, updatedAt } = useIncidentList();
   const [submitting, setSubmitting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -72,7 +75,7 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
   const [note, setNote] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [timeline, setTimeline] = useState<Pick<Incident, 'id' | 'title'> | null>(null);
-  const [detail, setDetail] = useState<Incident | null>(null);
+  const [detail, setDetail] = useState<IncidentTarget | null>(initialIncident ?? null);
   const [form] = Form.useForm<IncidentCreate>();
   const [messages, holder] = message.useMessage();
   const readOnly = !canAccessPage(currentUser, 'incidents', 'write');
@@ -89,8 +92,8 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
     resolved: data.items.filter((item) => item.status === 'resolved').length,
     breached: data.items.filter((item) => item.sla_status === 'breached').length,
   }), [data]);
-  const submitCreate = async () => {
-    const values = await form.validateFields();
+  const submitCreate = async (values: IncidentCreate): Promise<void> => {
+    if (submitting) return;
     setSubmitting(true);
     try {
       await createIncident({ ...values, alert_id: values.alert_id?.trim() || undefined });
@@ -138,9 +141,9 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
       { title: '创建时间', dataIndex: 'created_at', width: 170, render: (value: string) => formatPlatformDateTime(value) },
       { title: '操作', fixed: 'right', width: 150, render: (_, item) => <Space>{!readOnly && nextStatus[item.status] ? <Button aria-label={`推进 ${item.title}`} icon={<StepForward size={16} />} onClick={() => { setTarget(item); setNote(''); setConfirmation(''); }} /> : null}<Button aria-label={`查看 ${item.title} 详情`} icon={<Eye size={16} />} onClick={() => setDetail(item)} /><Button aria-label={`查看 ${item.title} 时间线`} icon={<History size={16} />} onClick={() => setTimeline({ id: item.id, title: item.title })} /></Space> },
     ]} /></div>
-    <Modal title="新建故障" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => void submitCreate()} okText="创建故障" confirmLoading={submitting} destroyOnHidden>
+    <Modal title="新建故障" open={createOpen} onCancel={() => setCreateOpen(false)} onOk={() => form.submit()} okText="创建故障" confirmLoading={submitting} destroyOnHidden>
       <ResourceFailure title="受影响资产" {...servers} retained={!!servers.data} />
-      <Form form={form} layout="vertical" initialValues={{ severity: 'medium' }} clearOnDestroy>
+      <Form form={form} layout="vertical" initialValues={{ severity: 'medium' }} onFinish={submitCreate} clearOnDestroy>
         <Form.Item name="title" label="故障标题" rules={[{ required: true }, { min: 3 }]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="asset_id" label="受影响资产" rules={[{ required: true }]}><Select showSearch loading={servers.loading} optionFilterProp="label" options={servers.data?.map((item) => ({ value: item.id, label: `${item.name} · ${item.host}` }))} /></Form.Item>
         <Form.Item name="severity" label="故障级别" rules={[{ required: true }]}><Select aria-label="新建故障级别" options={selectOptions(severityLabels)} /></Form.Item>

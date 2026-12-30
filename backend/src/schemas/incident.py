@@ -1,7 +1,8 @@
-from datetime import datetime
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+from src.schemas.timestamps import StoredUtcTime
 
 IncidentSeverity = Literal["critical", "high", "medium", "low"]
 IncidentStatus = Literal["open", "acknowledged", "in_progress", "resolved", "closed"]
@@ -42,15 +43,20 @@ class IncidentResponse(BaseModel):
     task_id: str | None
     operator: str
     trace_id: str
-    created_at: datetime
-    updated_at: datetime
-    resolved_at: datetime | None
-    closed_at: datetime | None
+    created_at: StoredUtcTime
+    updated_at: StoredUtcTime
+    resolved_at: StoredUtcTime | None
+    closed_at: StoredUtcTime | None
     sla_target_minutes: int = 0
-    sla_due_at: datetime | None = None
+    sla_due_at: StoredUtcTime | None = None
     sla_status: IncidentSlaStatus = "on_track"
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class IncidentListResponse(BaseModel):
+    items: list[IncidentResponse]
+    total: int
 
 
 class IncidentTimelineResponse(BaseModel):
@@ -61,7 +67,7 @@ class IncidentTimelineResponse(BaseModel):
     note: str
     operator: str
     trace_id: str
-    created_at: datetime
+    created_at: StoredUtcTime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -94,12 +100,12 @@ class IncidentTicketResponse(BaseModel):
     status: TicketStatus
     assignee_user_id: str | None
     assignee_username: str | None
-    due_at: datetime | None
+    due_at: StoredUtcTime | None
     created_by: str
-    created_at: datetime
-    updated_at: datetime
-    resolved_at: datetime | None
-    closed_at: datetime | None = None
+    created_at: StoredUtcTime
+    updated_at: StoredUtcTime
+    resolved_at: StoredUtcTime | None
+    closed_at: StoredUtcTime | None = None
     sla_status: IncidentSlaStatus
 
     model_config = ConfigDict(from_attributes=True)

@@ -10,7 +10,7 @@ import {
   type IncidentTicketStatus,
 } from '../api/incidents';
 import type { ExternalAlert } from '../api/externalAlerts';
-import { useIncidentResources, type IncidentViewer } from '../hooks/useIncidentResources';
+import { useIncidentResources, type IncidentTarget, type IncidentViewer } from '../hooks/useIncidentResources';
 import { canAccessPage } from '../utils/pageAccess';
 import { IncidentTimeline } from './IncidentTimeline';
 import { ResourceFailure } from './ResourceFailure';
@@ -53,25 +53,24 @@ const ticketTransitions: Record<IncidentTicketStatus, IncidentTicketStatus[]> = 
 type Sections = ReturnType<typeof useIncidentResources>;
 
 export function IncidentDetailDrawer({ incident, currentUser, onClose }: {
-  incident: Incident | null; currentUser: IncidentViewer; onClose: () => void;
+  incident: IncidentTarget | null; currentUser: IncidentViewer; onClose: () => void;
 }) {
-  if (!canAccessPage(currentUser, 'incidents')) return null;
-  return <Drawer title={incident ? `故障详情 · ${incident.title}` : '故障详情'}
-    open={incident !== null} onClose={onClose} width={640} destroyOnHidden>
-    {incident ? <IncidentContext key={`${incident.id}:${incident.asset_id}:${currentUser.role}`}
-      incident={incident} currentUser={currentUser} /> : null}
-  </Drawer>;
+  if (!incident || !canAccessPage(currentUser, 'incidents')) return null;
+  return <IncidentContext key={`${incident.id}:${incident.asset_id}:${currentUser.role}`}
+    incident={incident} currentUser={currentUser} onClose={onClose} />;
 }
 
-function IncidentContext({ incident, currentUser }: {
-  incident: Incident; currentUser: IncidentViewer;
+function IncidentContext({ incident, currentUser, onClose }: {
+  incident: IncidentTarget; currentUser: IncidentViewer; onClose: () => void;
 }) {
   const sections = useIncidentResources(incident, currentUser);
   const { detail, history, alert, refresh, refreshing, refreshVersion } = sections;
   const linked = !detail.error && !alert.error && alert.data;
   const checking = detail.refreshing || alert.refreshing;
   const canWrite = canAccessPage(currentUser, 'incidents', 'write');
-  return <div className="detail-stack">
+  const title = sections.removed ? undefined : detail.data?.title ?? ('title' in incident ? incident.title : undefined);
+  return <Drawer title={title ? `故障详情 · ${title}` : '故障详情'} open onClose={onClose} width={640}>
+    <div className="detail-stack">
     <div><Button aria-label="刷新故障详情" icon={<RefreshCw size={16} />}
       loading={refreshing} onClick={refresh} /></div>
     <ResourceFailure title="故障详情" {...detail} retained={!!detail.data} />
@@ -88,14 +87,15 @@ function IncidentContext({ incident, currentUser }: {
         <RecoveryVerificationPanel alert={linked} currentUser={currentUser} onConflict={refresh}
           checking={checking} refreshVersion={refreshVersion} />
     </>}
-    {!sections.removed && <section className="ops-panel" aria-label="处置时间线">
+    {sections.showTimeline && <section className="ops-panel" aria-label="处置时间线">
       <h3>处置时间线</h3><IncidentTimeline history={history} />
     </section>}
-  </div>;
+    </div>
+  </Drawer>;
 }
 
 function useTicketActions({ detail, sections, writable }: {
-  detail: Incident; sections: Sections; writable: boolean;
+  detail: IncidentTarget; sections: Sections; writable: boolean;
 }) {
   const { tickets, loadTickets } = sections;
   const [ticketOpen, setTicketOpen] = useState(false);
@@ -197,7 +197,7 @@ function LinkedAlert({ sections }: { sections: Sections }) {
 }
 
 function IncidentTickets({ detail, sections, writable }: {
-  detail: Incident; sections: Sections; writable: boolean;
+  detail: IncidentTarget; sections: Sections; writable: boolean;
 }) {
   const zone = usePlatformTimezone();
   const { tickets, loadTickets } = sections;
@@ -220,7 +220,7 @@ function IncidentTickets({ detail, sections, writable }: {
       </section>}
       <Modal title="新建工单" open={ticketOpen} okButtonProps={{ disabled: !writable }} confirmLoading={ticketSubmitting} okText="创建工单" onOk={() => void submitTicket()} onCancel={() => setTicketOpen(false)} destroyOnHidden>
         <ResourceFailure title="故障详情" {...sections.detail} retained={!!sections.detail.data} />
-        <Form form={ticketForm} layout="vertical" initialValues={{ priority: detail.severity }} clearOnDestroy>
+        <Form form={ticketForm} layout="vertical" initialValues={{ priority: 'severity' in detail ? detail.severity : undefined }} clearOnDestroy>
           <Form.Item name="title" label="工单标题" rules={[{ required: true, min: 3 }]}><Input maxLength={160} /></Form.Item>
           <Form.Item name="description" label="处理要求" rules={[{ required: true, min: 3 }]}><Input.TextArea rows={3} maxLength={5000} /></Form.Item>
           <Form.Item name="priority" label="优先级" rules={[{ required: true }]}><Select options={Object.entries(severities).map(([value, label]) => ({ value, label }))} /></Form.Item>

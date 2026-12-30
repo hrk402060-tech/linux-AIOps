@@ -94,20 +94,18 @@ async def run_scheduler(
         for source_name in official_source_sync.SOURCE_ADAPTERS:
             jobs.append((source_name, partial(_sync_official_with_session, session_factory, source_name)))
         jobs.append((openeuler_sync.SOURCE_NAME, partial(_sync_openeuler, session_factory)))
-        published = failed = False
+        if health:
+            health.begin_knowledge_round(len(jobs))
         for source_name, job in jobs:
             if stop_event.is_set():
                 return
             try:
                 result = await asyncio.to_thread(job)
-                published = published or result is True
             except Exception as error:
                 logger.warning("Knowledge sync failed: %s (%s)", source_name, type(error).__name__)
-                failed = True
-                if health:
-                    health.record("knowledge", success=False)
-        if health and published and not failed:
-            health.record("knowledge", success=True)
+                result = False
+            if health:
+                health.observe_knowledge_source(result)
 
 
 def _seconds_until_next_sync(

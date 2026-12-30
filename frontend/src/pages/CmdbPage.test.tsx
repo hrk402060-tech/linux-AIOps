@@ -188,7 +188,7 @@ describe('CmdbPage', () => {
     expect(within(apiDetail).queryByRole('button', { name: '绑定服务器' })).not.toBeInTheDocument();
   }, 45_000);
 
-  it('allows an administrator to create a business', async () => {
+  it('keeps invalid business fields editable and saves only after correction', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(response({ businesses: [] }))
       .mockResolvedValueOnce(response(assets))
@@ -200,6 +200,10 @@ describe('CmdbPage', () => {
 
     await user.click(await screen.findByRole('button', { name: '新建业务系统' }));
     const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
+    await vi.waitFor(() => expect(within(dialog).getByLabelText('名称')).toBeInvalid());
+    expect(within(dialog).getByLabelText('编码')).toBeInvalid();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'POST' }));
     await user.type(within(dialog).getByLabelText('名称'), '订单业务');
     await user.type(within(dialog).getByLabelText('编码'), 'ORDER');
     await user.click(within(dialog).getByRole('button', { name: /保\s*存/ }));

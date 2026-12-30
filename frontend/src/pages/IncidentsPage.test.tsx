@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -11,6 +11,36 @@ const admin = { role: 'admin' as const };
 const auditor = { role: 'auditor' as const };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps invalid incident fields editable and reports a failed write after correction', async () => {
+  const writes = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      writes(url, init.body);
+      return Response.json({ detail: '故障登记暂不可用' }, { status: 503 });
+    }
+    return Response.json(url.endsWith('/assets')
+      ? [{ id: 'asset-1', name: '节点 A', host: '192.0.2.1' }] : { total: 0, items: [] });
+  }));
+  render(<ConfigProvider theme={{ token: { motion: false } }}><IncidentsPage currentUser={admin} /></ConfigProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '新建故障' }));
+  const dialog = within(await screen.findByRole('dialog', { name: '新建故障' }));
+  const submit = dialog.getByRole('button', { name: '创建故障' });
+  fireEvent.click(submit);
+  const title = dialog.getByLabelText('故障标题');
+  await waitFor(() => expect(title).toBeInvalid());
+  expect(dialog.getByLabelText('影响说明')).toBeInvalid();
+  expect(writes).not.toHaveBeenCalled();
+  fireEvent.change(title, { target: { value: '节点异常' } });
+  fireEvent.change(dialog.getByLabelText('影响说明'), { target: { value: '访问缓慢' } });
+  fireEvent.mouseDown(dialog.getByRole('combobox', { name: '受影响资产' }));
+  fireEvent.click(await screen.findByText('节点 A · 192.0.2.1'));
+  fireEvent.click(submit);
+  expect(await screen.findByText('故障登记暂不可用')).toBeVisible();
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(title).toHaveValue('节点异常');
+  expect(submit).toBeEnabled();
+});
 
 it('cancels a pending incident list when the identity changes', () => {
   const request = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => undefined));

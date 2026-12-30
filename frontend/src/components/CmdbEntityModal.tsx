@@ -38,8 +38,8 @@ export function CmdbEntityModal({ type, editing, businesses, applications, servi
   }, [editing, form, type]);
   const close = () => { form.resetFields(); onClose(); };
   return <Modal title={`${editing ? '编辑' : '新建'}${type ? titles[type] : ''}`} open={type !== null} confirmLoading={submitting}
-    okText="保存" onCancel={close} onOk={() => void form.validateFields().then((values) => type && onSubmit(type, values))} destroyOnHidden>
-    <Form form={form} layout="vertical">
+    okText="保存" onCancel={close} onOk={() => form.submit()} destroyOnHidden>
+    <Form form={form} layout="vertical" onFinish={(values) => { if (type && !submitting) void onSubmit(type, values); }}>
       {type === 'application' ? <Form.Item name="business_id" label="所属业务系统" rules={[{ required: true }]}><Select disabled={Boolean(editing)} options={businesses.filter((item) => item.lifecycle_status === 'active').map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Form.Item> : null}
       {type === 'service' ? <Form.Item name="application_id" label="所属应用" rules={[{ required: true }]}><Select disabled={Boolean(editing)} options={applications.filter((item) => item.lifecycle_status === 'active').map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Form.Item> : null}
       {type === 'api' ? <Form.Item name="service_id" label="所属服务" rules={[{ required: true }]}><Select disabled={Boolean(editing)} options={services.filter((item) => item.lifecycle_status === 'active').map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} /></Form.Item> : null}

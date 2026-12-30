@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel
 
 from src.schemas.observability import ObservableService, ObservabilitySummary
+from src.schemas.timestamps import StoredUtcTime
 
 
 class DashboardAssets(BaseModel):
@@ -150,7 +151,7 @@ class DashboardAttentionItem(BaseModel):
     detail: str
     severity: str
     status: str
-    occurred_at: datetime | None
+    occurred_at: StoredUtcTime | None
     asset_id: str | None
     asset_name: str | None
     target: str

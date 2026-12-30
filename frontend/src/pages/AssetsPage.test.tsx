@@ -333,4 +333,69 @@ describe('AssetsPage', () => {
     expect(dialog.getByRole('button', { name: '确认清理' })).toBeEnabled();
     expect(fetchMock).toHaveBeenCalledTimes(3);
   }, 15_000);
+
+  it('presents only read-only actions to an auditor with assets:read', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([{ ...asset, environment: 'test' }])));
+    render(<ConfigProvider><AssetsPage currentUser={{ role: 'auditor', permissions: ['assets:read'] }} onViewFindings={vi.fn()} /></ConfigProvider>);
+    await screen.findByText(asset.name);
+    expect(screen.getByText('只读')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '新建资产' })).toBeNull();
+    expect(screen.queryByRole('button', { name: `编辑 ${asset.name}` })).toBeNull();
+    expect(screen.queryByRole('button', { name: `打开 ${asset.name} 终端` })).toBeNull();
+    expect(screen.getByPlaceholderText('搜索名称、地址、分组或标签')).toBeVisible();
+    expect(screen.getAllByRole('combobox')).toHaveLength(3);
+    expect(screen.getByRole('button', { name: '刷新' })).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: '操作' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: `更多操作 ${asset.name}` }));
+    expect(await screen.findByRole('menuitem', { name: `查看 ${asset.name} 漏洞` })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: `检查 ${asset.name}` })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: `停用 ${asset.name}` })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: `归档 ${asset.name}` })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: `清理 ${asset.name} 测试数据` })).toBeNull();
+  });
+
+  it('omits row actions whose callbacks are not passed for read-only access', async () => {
+    render(<ConfigProvider><AssetsPage currentUser={{ role: 'auditor', permissions: ['assets:read'] }} /></ConfigProvider>);
+    await screen.findByText(asset.name);
+    expect(screen.queryByRole('button', { name: `打开 ${asset.name} 终端` })).toBeNull();
+    expect(screen.queryByRole('button', { name: `更多操作 ${asset.name}` })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull();
+  });
+
+  it('keeps view filters working in read-only mode', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([
+      asset, { ...asset, id: 'asset-2', name: '另一台服务器', host: '10.20.0.16' },
+    ])));
+    render(<ConfigProvider><AssetsPage currentUser={{ role: 'auditor', permissions: ['assets:read'] }} /></ConfigProvider>);
+    await screen.findByText(asset.name);
+    expect(screen.getByText('另一台服务器')).toBeVisible();
+    fireEvent.change(screen.getByPlaceholderText('搜索名称、地址、分组或标签'), { target: { value: asset.host } });
+    expect(screen.queryByText('另一台服务器')).toBeNull();
+    expect(screen.getByText(asset.name)).toBeVisible();
+  });
+
+  it('does not offer asset creation in the read-only empty state', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response([])));
+    render(<ConfigProvider><AssetsPage currentUser={{ role: 'auditor', permissions: ['assets:read'] }} /></ConfigProvider>);
+    expect(await screen.findByText('暂无资产')).toBeVisible();
+    expect(screen.getByText('只读')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '新建资产' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: '操作' })).toBeNull();
+  });
+
+  it('keeps creation, editing and row write actions for an operator with assets:write', async () => {
+    render(<ConfigProvider><AssetsPage
+      currentUser={{ role: 'operator', permissions: ['assets:read', 'assets:write', 'terminal:write'] }}
+      onViewFindings={vi.fn()} onOpenTerminal={vi.fn()} /></ConfigProvider>);
+    await screen.findByText(asset.name);
+    expect(screen.getByRole('button', { name: '新建资产' })).toBeVisible();
+    expect(screen.queryByText('只读')).toBeNull();
+    expect(screen.getByRole('columnheader', { name: '操作' })).toBeVisible();
+    expect(screen.getByRole('button', { name: `编辑 ${asset.name}` })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `打开 ${asset.name} 终端` })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: `更多操作 ${asset.name}` }));
+    expect(await screen.findByRole('menuitem', { name: `检查 ${asset.name}` })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: `停用 ${asset.name}` })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: `归档 ${asset.name}` })).toBeInTheDocument();
+  });
 });

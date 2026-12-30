@@ -5,11 +5,13 @@ import type { ColumnsType } from 'antd/es/table';
 import { Activity, Archive, Ellipsis, FileWarning, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search, Server, SquareTerminal, Trash2 } from 'lucide-react';
 
 import { cleanupAsset, checkAsset, createAsset, getAssetCleanupPreview, updateAsset, updateAssetLifecycle } from '../api/assets';
+import type { AuthUser } from '../api/auth';
 import { ApiError } from '../api/client';
 import { AssetFormDrawer } from '../components/AssetFormDrawer';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { useAssetList } from '../hooks/useAssetList';
 import type { Asset, AssetCleanupPreview, AssetCreate, AssetLifecycleStatus, AssetStatus } from '../types/asset';
+import { canAccessPage } from '../utils/pageAccess';
 import { assetCheckState, environmentLabels, osLabels, statusLabels } from '../utils/assets';
 import { matchesConfirmation } from '../utils/confirmation';
 
@@ -35,12 +37,14 @@ function AssetMetrics({ items }: { items?: Asset[] }) {
   </div>;
 }
 
-export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = null, initialQuery = '' }: {
+export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = null, initialQuery = '', currentUser }: {
   onViewFindings?: (assetId: string) => void;
   onOpenTerminal?: (assetId: string) => void;
   initialAssetId?: string | null;
   initialQuery?: string;
+  currentUser?: Pick<AuthUser, 'role' | 'permissions'>;
 }) {
+  const writable = currentUser ? canAccessPage(currentUser, 'assets', 'write') : true;
   const { data, loading, refreshing, error, refresh, updatedAt, filters, change, filtered, pagination, syncAsset } =
     useAssetList(initialAssetId, initialQuery);
   const [submitting, setSubmitting] = useState(false);
@@ -143,8 +147,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
   const renderActions = (item: Asset) => {
     const archived = item.lifecycle_status === 'archived';
     const enabled = item.lifecycle_status === 'enabled';
-    const moreItems: MenuProps['items'] = [
-      { key: 'findings', icon: <FileWarning size={16} />, label: `查看 ${item.name} 漏洞`, onClick: () => onViewFindings?.(item.id) },
+    const writeItems: MenuProps['items'] = writable ? [
       { key: 'check', icon: <Activity size={16} />, label: `检查 ${item.name}`, disabled: !enabled || checkingId === item.id, onClick: () => void check(item) },
       { type: 'divider' },
       archived
@@ -155,17 +158,21 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
         { type: 'divider' as const },
         { key: 'cleanup', icon: <Trash2 size={16} />, label: `清理 ${item.name} 测试数据`, danger: true, onClick: () => void openCleanup(item) },
       ] : []),
+    ] : [];
+    const moreItems: MenuProps['items'] = [
+      ...(onViewFindings ? [{ key: 'findings', icon: <FileWarning size={16} />, label: `查看 ${item.name} 漏洞`, onClick: () => onViewFindings(item.id) }] : []),
+      ...writeItems,
     ];
     return <div className="row-actions asset-actions">
-      <Tooltip title={!item.credential_id || !enabled ? '需启用资产并绑定 SSH 凭据' : '打开终端'}>
+      {onOpenTerminal ? <Tooltip title={!item.credential_id || !enabled ? '需启用资产并绑定 SSH 凭据' : '打开终端'}>
         <Button type="text" disabled={!item.credential_id || !enabled} icon={<SquareTerminal size={17} />} aria-label={`打开 ${item.name} 终端`} onClick={() => onOpenTerminal?.(item.id)} />
-      </Tooltip>
-      <Tooltip title="编辑">
+      </Tooltip> : null}
+      {writable ? <Tooltip title="编辑">
         <Button type="text" icon={<Pencil size={17} />} aria-label={`编辑 ${item.name}`} onClick={() => { setEditing(item); setDrawerOpen(true); }} />
-      </Tooltip>
-      <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreItems }}>
+      </Tooltip> : null}
+      {moreItems.length ? <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: moreItems }}>
         <Button type="text" className="row-more" icon={<Ellipsis size={17} />} aria-label={`更多操作 ${item.name}`}>更多</Button>
-      </Dropdown>
+      </Dropdown> : null}
     </div>;
   };
 
@@ -181,14 +188,21 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
           {label}{status === 'online' && item.latency_ms ? ` · ${item.latency_ms}ms` : ''}
         </Tag></Tooltip><small>{lifecycleLabels[item.lifecycle_status]}</small></div>;
     } },
-    { title: '操作', key: 'actions', width: 190, align: 'right', render: (_, item) => renderActions(item) },
   ];
+  if (writable || onViewFindings || onOpenTerminal) {
+    columns.push({ title: '操作', key: 'actions', width: 190, align: 'right', render: (_, item) => renderActions(item) });
+  }
 
-  const openCreate = () => { setEditing(null); setDrawerOpen(true); };
+  const openCreate = () => {
+    if (!writable) return;
+    setEditing(null); setDrawerOpen(true);
+  };
   return (
     <section className="assets-page">
       {contextHolder}
-      <div className="page-heading"><div><h1>服务器资产</h1><p className="page-subtitle">统一管理 SSH 接入资产，查看在线状态、系统信息与漏洞暴露。</p></div><Button type="primary" icon={<Plus size={17} />} onClick={openCreate}>新建资产</Button></div>
+      <div className="page-heading"><div><h1>服务器资产</h1><p className="page-subtitle">统一管理 SSH 接入资产，查看在线状态、系统信息与漏洞暴露。</p></div>{writable
+        ? <Button type="primary" icon={<Plus size={17} />} onClick={openCreate}>新建资产</Button>
+        : <Tag color="blue">只读</Tag>}</div>
       <AssetMetrics items={data} />
       <div className="asset-toolbar">
         <Input allowClear prefix={<Search size={16} />} placeholder="搜索名称、地址、分组或标签"
@@ -208,7 +222,7 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
         dataSource={filtered} pagination={pagination} scroll={{ x: 820 }} locale={{ emptyText: loading
           ? <Skeleton active paragraph={{ rows: 4 }} /> : !data ? null
             : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无资产">
-              <Button type="primary" icon={<Plus size={16} />} onClick={openCreate}>新建资产</Button>
+              {writable ? <Button type="primary" icon={<Plus size={16} />} onClick={openCreate}>新建资产</Button> : null}
             </Empty> }} /></div>
       <AssetFormDrawer open={drawerOpen} asset={editing} submitting={submitting} onClose={() => { setDrawerOpen(false); setEditing(null); }} onSubmit={save} />
       <Modal title="清理测试资产数据" open={cleanupTarget !== null} confirmLoading={submitting} okText="确认清理" cancelText="返回"

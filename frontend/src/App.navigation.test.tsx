@@ -53,13 +53,16 @@ vi.mock('./pages/TerminalPage', () => ({
 }));
 vi.mock('./pages/OperationsAssistantPage', () => ({ OperationsAssistantPage: () => <p>AI 运维助手测试页</p> }));
 vi.mock('./pages/AssetsPage', () => ({
-  AssetsPage: ({ onOpenTerminal, initialAssetId, initialQuery }: {
+  AssetsPage: ({ currentUser, onViewFindings, onOpenTerminal, initialAssetId, initialQuery }: {
+    currentUser?: typeof auth.user; onViewFindings?: (assetId: string) => void;
     onOpenTerminal?: (assetId: string) => void; initialAssetId?: string | null; initialQuery?: string;
   }) => {
     const [query, setQuery] = useState(initialQuery ?? '');
     return <><p>资产搜索上下文 {initialAssetId ?? '全部'} {initialQuery ?? ''}</p>
       <input aria-label="测试资产查询" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <button onClick={() => onOpenTerminal?.('asset-99')}>资产 SSH 跳转</button></>;
+      <p>资产用户 {currentUser?.role}</p>
+      {onViewFindings && <button onClick={() => onViewFindings('asset-99')}>资产漏洞跳转</button>}
+      {onOpenTerminal && <button onClick={() => onOpenTerminal('asset-99')}>资产 SSH 跳转</button>}</>;
   },
 }));
 vi.mock('./pages/CmdbPage', () => ({
@@ -111,6 +114,20 @@ afterEach(() => {
 });
 
 describe('管理员配置的功能权限', () => {
+  it.each([
+    ['terminal:read', false, false],
+    ['terminal:write', true, false],
+    ['findings:read', false, true],
+  ] as const)('nav_assets: exposes only authorized callbacks with %s', async (permission, terminal, findings) => {
+    window.history.replaceState({}, '', '/?page=assets');
+    auth.getCurrentUser.mockResolvedValue({ ...auth.user, role: 'operator', permissions: ['assets:read', permission] });
+    render(<App />);
+    await screen.findByText('资产搜索上下文 全部');
+    expect(screen.getByText('资产用户 operator')).toBeVisible();
+    expect(!!screen.queryByText('资产 SSH 跳转')).toBe(terminal);
+    expect(!!screen.queryByText('资产漏洞跳转')).toBe(findings);
+  });
+
   it('does not mount an unauthorized deep link or issue global search for managed users', async () => {
     window.history.replaceState({}, '', '/?page=dashboard');
     auth.getCurrentUser.mockResolvedValue({ ...auth.user, role: 'operator', permissions: ['assets:read'] });
@@ -208,15 +225,53 @@ describe('使用文档独立页面', () => {
 });
 
 describe('App navigation authentication boundary', () => {
+  it.each([
+    ['assets', '资产搜索上下文 全部', 'menuitem', '综合总览'],
+    ['settings', '系统设置测试页 basic admin', 'button', '返回工作台'],
+    ['security-settings', '系统设置测试页 security admin', 'button', '返回工作台'],
+  ])('nav_reload: switching away from ?page=%s survives a reload', async (page, initial, role, action) => {
+    localStorage.setItem('sentinel_navigation:nav-user-a', JSON.stringify({ activePage: 'reports' }));
+    window.history.replaceState({ entry: 42 }, '', `/console/?page=${page}&tag=a&tag=b#section`);
+    const length = window.history.length;
+    const app = render(<App />);
+    expect(await screen.findByText(initial)).toBeVisible();
+    await userEvent.click(screen.getByRole(role, { name: action }));
+    expect(screen.getByText('总览测试页')).toBeVisible();
+    app.unmount();
+    render(<App />);
+    expect(await screen.findByText('总览测试页')).toBeVisible();
+    expect(window.location.pathname + window.location.search + window.location.hash)
+      .toBe('/console/?page=dashboard&tag=a&tag=b#section');
+    expect(window.history.state).toEqual({ entry: 42 });
+    expect(window.history.length).toBe(length);
+  }, 15_000);
+
+  it.each(['logout', 'session-expired'])('nav_reload: %s clears the deep link before restoring the next user preference', async (action) => {
+    localStorage.setItem('sentinel_navigation:nav-user-b', JSON.stringify({ activePage: 'reports' }));
+    window.history.replaceState({}, '', '/?page=assets&tag=keep');
+    render(<App />);
+    await screen.findByText('资产搜索上下文 全部');
+    if (action === 'logout') {
+      await userEvent.click(screen.getByRole('button', { name: '用户菜单' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }));
+    } else act(() => window.dispatchEvent(new Event('sentinel:session-expired')));
+    await userEvent.click(await screen.findByRole('button', { name: '测试登录' }));
+    expect(await screen.findByText('报告测试页')).toBeVisible();
+    expect(window.location.search).toBe('?tag=keep');
+  }, 15_000);
+
   it('settings_return: preserves filters, selected host and detail tab when returning', async () => {
+    window.history.replaceState({}, '', '/?page=dashboard');
     render(<ConfigProvider theme={{ token: { motion: false } }}><App /></ConfigProvider>);
     await userEvent.click(await screen.findByRole('button', { name: '搜索资产跳转' }));
     const input = await screen.findByRole('textbox', { name: '测试资产查询' });
     await userEvent.clear(input); await userEvent.type(input, 'host-filter');
     await userEvent.click(screen.getByRole('button', { name: '打开系统设置' }));
     expect(await screen.findByText('系统设置测试页 basic admin')).toBeVisible();
+    expect(window.location.search).toBe('?page=settings');
     expect(input).not.toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: '返回工作台' }));
+    expect(window.location.search).toBe('?page=assets');
     expect(input).toBeVisible();
     expect(input).toHaveValue('host-filter');
     expect(screen.getByText('资产搜索上下文 asset-search 192.0.2.42')).toBeVisible();
@@ -226,6 +281,7 @@ describe('App navigation authentication boundary', () => {
     render(<ConfigProvider theme={{ token: { motion: false } }}><App /></ConfigProvider>);
     await userEvent.click(await screen.findByRole('button', { name: '测试服务告警定位' }));
     expect(await screen.findByText('告警定位 asset-service external alert-service')).toBeInTheDocument();
+    expect(window.location.search).toBe('?page=alerts');
   });
 
   it.each([
