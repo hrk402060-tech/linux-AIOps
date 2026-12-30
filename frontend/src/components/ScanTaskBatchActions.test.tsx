@@ -47,7 +47,11 @@ describe('ScanTaskBatchActions', () => {
     const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock); show();
     fireEvent.click(screen.getByRole('button', { name: '批量归档' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText(/报告和漏洞证据保留/)).toBeInTheDocument();
+    expect(dialog.getByText('可操作 1 项，跳过 2 项')).toBeInTheDocument();
+    await waitFor(() => expect(dialog.getByText(completed.name)).toBeVisible());
+    expect(dialog.queryByText(queued.name)).toBeNull();
+    expect(dialog.queryByText(archived.name)).toBeNull();
+    expect(dialog.getByRole('button', { name: '确认归档' })).toBeEnabled();
     fireEvent.click(dialog.getByRole('button', { name: /返\s*回/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(fetchMock).not.toHaveBeenCalled();
@@ -112,7 +116,8 @@ describe('ScanTaskBatchActions', () => {
     vi.stubGlobal('fetch', fetchMock); const { onComplete } = show([completed]);
     fireEvent.click(screen.getByRole('button', { name: '批量重跑' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText(/不会自动启动扫描/)).toBeInTheDocument();
+    await waitFor(() => expect(dialog.getByText(completed.name)).toBeVisible());
+    expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(dialog.getByRole('button', { name: '确认重跑' }));
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith([]));
     expect(fetchMock).toHaveBeenCalledTimes(1);

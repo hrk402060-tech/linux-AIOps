@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ExternalAlertRequestError, analyzeExternalAlert, cancelDiagnosticJob, getAlertAnalyses, getDiagnosticJobs,
+  ExternalAlertRequestError, analyzeExternalAlert, cancelDiagnosticJob, getAlertAnalyses, getDiagnosticJobs, getExternalAlerts,
 } from './externalAlerts';
 
 const payload = { confirmation: 'alert-1', reason: '人工排查' };
@@ -14,6 +14,13 @@ function stub(body: unknown, status = 202) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('external alert diagnostic API contract', () => {
+  it('requests only summaries when polling a filtered alert page', async () => {
+    const fetchMock = stub({ total: 0, items: [] }, 200);
+    await getExternalAlerts({ offset: '20', limit: '20', severity: 'high' });
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/alerts?offset=20&limit=20&severity=high&summary_only=true',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  });
+
   it('returns the accepted enqueue job using the exact alert path and human confirmation body', async () => {
     const fetchMock = stub(job);
     await expect(analyzeExternalAlert('alert-1', payload)).resolves.toEqual(job);

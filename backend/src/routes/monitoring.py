@@ -66,12 +66,16 @@ def read_fleet_trends(
 
 @router.get("/overview", response_model=MonitoringOverviewResponse)
 def read_overview(
+    request: Request,
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
 ) -> MonitoringOverviewResponse:
     visible_asset_ids = asset_access.visible_asset_ids(session, principal)
     return MonitoringOverviewResponse.model_validate(
-        service.get_overview(session, visible_asset_ids)
+        service.get_overview(
+            session, visible_asset_ids,
+            request.app.state.platform_runtime["connection"]["collection_interval_seconds"],
+        )
     )
 
 

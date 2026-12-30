@@ -19,7 +19,17 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export const getReports = () => request<ScanReport[]>(endpoint);
+export interface ReportPage {
+  total: number;
+  items: ScanReport[];
+  assets: ScanReport['asset_snapshot'];
+  summary: { total: number; pdf: number; docx: number; failed: number };
+}
+
+export function getReports(filters: Record<string, string>, page: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ offset: String((page - 1) * 10), limit: '10', ...filters });
+  return request<ReportPage>(`${endpoint}?${query}`, { signal });
+}
 
 export function createReport(payload: ReportCreate): Promise<ScanReport> {
   return request<ScanReport>(endpoint, { method: 'POST', body: JSON.stringify(payload) });

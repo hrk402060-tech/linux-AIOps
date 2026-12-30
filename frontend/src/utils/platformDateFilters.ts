@@ -6,6 +6,14 @@ import { getPlatformTimezone } from './platformPreferences';
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
+export function platformDateTimeToUtc(value: string, zone = getPlatformTimezone()): string {
+  const instant = dayjs.tz(value, zone);
+  if (!instant.isValid() || instant.format('YYYY-MM-DDTHH:mm') !== value) {
+    throw new Error('请填写平台时区内有效的到期时间');
+  }
+  return instant.toISOString();
+}
+
 export function platformDateFilters(
   filters: Record<string, string>, zone = getPlatformTimezone(),
 ): Record<string, string> {

@@ -2,6 +2,11 @@ from datetime import datetime, timezone
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from src.models.knowledge import KnowledgeRelease, KnowledgeSyncRun
 
 from src.services import knowledge, knowledge_backfill, openeuler_sync
 from src.services import knowledge_sync
@@ -224,3 +229,79 @@ def test_interrupted_backfill_can_resume_after_restart(client: TestClient) -> No
     recovered = client.get("/api/v1/knowledge/backfills").json()[0]
     assert recovered["status"] == "failed"
     assert "可从当前页续跑" in recovered["error_message"]
+
+
+def test_queued_restart_and_failed_commit_do_not_leave_or_duplicate_publications(client: TestClient) -> None:
+    path = "/api/v1/knowledge/backfills"
+    with patch("src.services.knowledge_backfill.execute_backfill"):
+        created = client.post(path, json={"batch_size": 1, "delay_seconds": 0}).json()
+    with client.app.state.session_factory() as session:
+        assert knowledge_backfill.recover_interrupted_jobs(session) == 1
+        assert "排队" in client.get(path).json()[0]["error_message"]
+    package = openeuler_sync.build_package(LIST_RESPONSE, [DETAIL_RESPONSE])
+    original = knowledge_backfill.knowledge_publish.publish_source_package
+
+    def fail_after_publication(*args, **kwargs):
+        original(*args, **kwargs)
+        raise OperationalError("private", {}, Exception())
+
+    resume = f"{path}/{created['id']}/resume"
+    with patch.object(knowledge_backfill, "fetch_page", return_value=(package, 1, 1)):
+        with patch.object(knowledge_backfill.knowledge_publish, "publish_source_package", fail_after_publication):
+            assert client.post(resume).status_code == 202
+        job = client.get(path).json()[0]
+        assert job["status"] == "failed" and job["current_page"] == 1
+        assert "private" not in job["error_message"]
+        with client.app.state.session_factory() as session:
+            assert session.query(KnowledgeRelease).count() == 0
+            assert session.query(KnowledgeSyncRun).filter_by(status="running").count() == 0
+        assert client.post(resume).status_code == 202
+    with client.app.state.session_factory() as session:
+        assert session.query(KnowledgeRelease).count() == 1
+    assert client.get(path).json()[0]["processed_notices"] == 1
+
+
+@pytest.mark.parametrize("failure", ["execute", "commit"])
+def test_failed_initial_claim_is_resumable_and_never_exposes_database_error(
+    client: TestClient, failure: str, caplog: pytest.LogCaptureFixture,
+) -> None:
+    path = "/api/v1/knowledge/backfills"
+    with patch.object(knowledge_backfill, "execute_backfill") as scheduled:
+        created = client.post(path, json={"batch_size": 1, "delay_seconds": 0}).json()
+    original = getattr(Session, failure)
+    failed = False
+
+    def fail_once(session: Session, *args: object, **kwargs: object) -> object:
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise OperationalError("claim-private-marker", {}, RuntimeError())
+        return original(session, *args, **kwargs)
+
+    with patch.object(Session, failure, fail_once), patch.object(knowledge_backfill, "fetch_page") as fetch:
+        knowledge_backfill.execute_backfill(*scheduled.call_args.args)
+        fetch.assert_not_called()
+    job = client.get(path).json()[0]
+    assert job["status"] == "failed" and job["current_page"] == 1
+    assert "claim-private-marker" not in job["error_message"] + caplog.text
+    package = openeuler_sync.build_package(LIST_RESPONSE, [DETAIL_RESPONSE])
+    with patch.object(knowledge_backfill, "fetch_page", return_value=(package, 1, 1)):
+        assert client.post(f"{path}/{created['id']}/resume").status_code == 202
+    assert client.get(path).json()[0]["status"] == "completed"
+
+
+def test_delayed_background_task_cannot_claim_a_resumed_queue(client: TestClient) -> None:
+    path = "/api/v1/knowledge/backfills"
+    with patch.object(knowledge_backfill, "execute_backfill") as scheduled:
+        created = client.post(path, json={"batch_size": 1, "delay_seconds": 0}).json()
+        assert client.post(f"{path}/{created['id']}/cancel").status_code == 200
+        assert client.post(f"{path}/{created['id']}/resume").status_code == 202
+    old, new = scheduled.call_args_list
+    package = openeuler_sync.build_package(LIST_RESPONSE, [DETAIL_RESPONSE])
+    with patch.object(knowledge_backfill, "fetch_page", return_value=(package, 1, 1)) as fetch:
+        knowledge_backfill.execute_backfill(*old.args)
+        fetch.assert_not_called()
+        assert client.get(path).json()[0]["status"] == "queued"
+        knowledge_backfill.execute_backfill(*new.args)
+        fetch.assert_called_once()
+    assert client.get(path).json()[0]["status"] == "completed"

@@ -119,7 +119,7 @@ def create_backfill(
     except knowledge_backfill.BackfillConflictError as exc:
         raise _backfill_error(exc) from exc
     background_tasks.add_task(
-        knowledge_backfill.execute_backfill, request.app.state.session_factory, job.id
+        knowledge_backfill.execute_backfill, request.app.state.session_factory, job.id, job.updated_at
     )
     return knowledge_backfill.serialize_job(job)
 
@@ -138,7 +138,7 @@ def resume_backfill(
     except knowledge_backfill.BackfillConflictError as exc:
         raise _backfill_error(exc) from exc
     background_tasks.add_task(
-        knowledge_backfill.execute_backfill, request.app.state.session_factory, job.id
+        knowledge_backfill.execute_backfill, request.app.state.session_factory, job.id, job.updated_at
     )
     return knowledge_backfill.serialize_job(job)
 

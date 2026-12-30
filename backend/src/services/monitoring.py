@@ -19,10 +19,12 @@ from src.services import monitor_collector, monitoring_alert_bridge
 from src.services.dashboard_queries import get_latest_snapshots
 from src.services.monitoring_failures import TRANSPORT, failure_message as _failure_message
 from src.services.monitoring_fleet import read_policies
-from src.services.monitoring_rules import METRICS, alert_value
+from src.services.monitoring_rules import METRICS, alert_value, is_fresh
+from src.services.observability import DEFAULT_MONITORING_INTERVAL_SECONDS, freshness_threshold_seconds
 from src.services.platform_settings import connection_policy
 from src.services.crypto import CredentialCryptoError, CredentialVault
 from src.services.scan_engine import ScanCollectionError
+from src.services.scheduler_health import SchedulerHealth
 
 LOGGER = logging.getLogger(__name__)
 
@@ -111,6 +113,28 @@ def _interrupt_pending(state: MonitoringAlertState | None) -> None:
         state.status, state.exceeded_since, state.triggered_at = "normal", None, None
 
 
+def _check_continuity(
+    session: Session, asset_id: str, policy: MonitoringPolicy,
+    states: list[MonitoringAlertState], now: datetime,
+) -> None:
+    pending = [state for state in states if state.status == "pending"]
+    if not pending:
+        return
+    previous = _aware(session.scalar(select(func.max(MonitoringSnapshot.collected_at)).where(
+        MonitoringSnapshot.asset_id == asset_id,
+    )))
+    max_gap = freshness_threshold_seconds(connection_policy(session).collection_interval_seconds)
+    start, end = _aware(policy.maintenance_start), _aware(policy.maintenance_end)
+    for state in pending:
+        since = _aware(state.exceeded_since)
+        if (
+            since is None or since > now
+            or not 0 <= (now - (previous or since)).total_seconds() <= max_gap
+            or (start and end and start <= now and end >= since)
+        ):
+            _interrupt_pending(state)
+
+
 def _availability(
     session: Session, asset: Asset, policy: MonitoringPolicy, online: bool | None, now: datetime
 ) -> None:
@@ -121,6 +145,8 @@ def _availability(
     if online is None:
         _interrupt_pending(state)
         return
+    if state is not None:
+        _check_continuity(session, asset.id, policy, [state], now)
     if state is None:
         state = MonitoringAlertState(
             id=str(uuid4()), asset_id=asset.id, metric="availability", status="normal",
@@ -137,6 +163,7 @@ def _evaluate(
         MonitoringAlertState.asset_id == asset.id, MonitoringAlertState.metric.in_(METRICS),
     ))
     states = {row.metric: row for row in rows}
+    _check_continuity(session, asset.id, policy, list(states.values()), now)
     for metric, (field, label) in METRICS.items():
         state = states.get(metric)
         threshold = float(getattr(policy, field))
@@ -154,6 +181,8 @@ def _transition(
     session: Session, asset: Asset, policy: MonitoringPolicy, state: MonitoringAlertState,
     label: str, value: float, threshold: float, now: datetime,
 ) -> None:
+    if state.threshold != threshold:
+        _interrupt_pending(state)
     state.last_value, state.threshold = value, threshold
     connection = state.metric == "availability"
     healthy = value >= threshold if connection else value <= threshold
@@ -197,6 +226,16 @@ def update_policy(
         raise MonitoringError("请同时设置或清空维护开始和结束时间")
     if start and end and end <= start:
         raise MonitoringError("维护结束时间必须晚于开始时间")
+    changed = {field for field, value in changes.items() if getattr(policy, field) != value}
+    affected = {metric for metric, (field, _) in METRICS.items() if field in changed}
+    if affected or "duration_minutes" in changed:
+        pending = select(MonitoringAlertState).where(
+            MonitoringAlertState.asset_id == asset.id, MonitoringAlertState.status == "pending",
+        )
+        if "duration_minutes" not in changed:
+            pending = pending.where(MonitoringAlertState.metric.in_(affected))
+        for state in session.scalars(pending):
+            _interrupt_pending(state)
     for field, value in changes.items():
         setattr(policy, field, value)
     session.commit()
@@ -223,9 +262,10 @@ def list_events(
 
 
 def get_overview(
-    session: Session, visible_asset_ids: set[str] | None = None
+    session: Session, visible_asset_ids: set[str] | None = None,
+    monitoring_interval_seconds: int = DEFAULT_MONITORING_INTERVAL_SECONDS,
 ) -> dict[str, object]:
-    statement = select(Asset.id, Asset.name, Asset.host).where(
+    statement = select(Asset.id, Asset.name, Asset.host, Asset.lifecycle_status).where(
         Asset.lifecycle_status != AssetLifecycleStatus.ARCHIVED
     )
     if visible_asset_ids is not None:
@@ -244,26 +284,38 @@ def get_overview(
     rows: list[dict[str, object]] = []
     maintenance = abnormal = online = offline = 0
     now = _now()
+    stale_after = freshness_threshold_seconds(monitoring_interval_seconds)
     for asset in assets:
         policy = policies[asset.id]
         latest = snapshots.get(asset.id)
         alerts = alert_counts.get(asset.id, 0)
         abnormal += int(alerts > 0)
         maintenance += int(_in_maintenance(policy, now))
-        online += int(latest is not None and latest.status == "online")
-        offline += int(latest is not None and latest.status == "offline")
-        rows.append({"asset_id": asset.id, "asset_name": asset.name, "host": asset.host, "latest_snapshot": latest, "active_alerts": alerts, "policy": policy})
+        stale = latest is not None and not is_fresh(latest, now, stale_after)
+        if latest and not stale and asset.lifecycle_status == AssetLifecycleStatus.ENABLED:
+            online += int(latest.status == "online")
+            offline += int(latest.status == "offline")
+        rows.append({"asset_id": asset.id, "asset_name": asset.name, "host": asset.host,
+                     "latest_snapshot": latest, "stale": stale, "active_alerts": alerts, "policy": policy})
     rows.sort(key=lambda row: (int(row["active_alerts"]), row["asset_name"]), reverse=True)
     return {"summary": {"total": len(rows), "online": online, "offline": offline, "abnormal": abnormal, "maintenance": maintenance}, "assets": rows}
 
 
 async def run_scheduler(
     session_factory: sessionmaker[Session], vault: CredentialVault,
-    interval: int | Callable[[], int], stop: asyncio.Event
+    interval: int | Callable[[], int], stop: asyncio.Event,
+    health: SchedulerHealth | None = None,
 ) -> None:
     last_collection = monotonic()
     while not stop.is_set():
-        current_interval = interval() if callable(interval) else interval
+        try:
+            current_interval = interval() if callable(interval) else interval
+        except Exception as exc:
+            LOGGER.error("Monitoring interval unavailable: %s", type(exc).__name__)
+            if health is not None:
+                health.record("monitoring", success=False)
+            await asyncio.sleep(1)
+            continue
         try:
             await asyncio.wait_for(stop.wait(), timeout=min(1, max(0.01, current_interval - (monotonic() - last_collection))))
             continue
@@ -271,14 +323,14 @@ async def run_scheduler(
             if monotonic() - last_collection < current_interval:
                 continue
         last_collection = monotonic()
-        with session_factory() as session:
-            statement = select(Asset.id).where(
-                Asset.credential_id.is_not(None),
-                Asset.lifecycle_status == AssetLifecycleStatus.ENABLED,
-            )
-            if connection_policy(session).collection_scope == "production_assets":
-                statement = statement.where(Asset.environment == AssetEnvironment.PRODUCTION)
-            asset_ids = list(session.scalars(statement))
+        try:
+            asset_ids = await asyncio.to_thread(_scheduled_assets, session_factory)
+        except Exception as exc:
+            LOGGER.error("Monitoring asset query failed: %s", type(exc).__name__)
+            if health is not None:
+                health.record("monitoring", success=False)
+            continue
+        success = True
         for asset_id in asset_ids:
             if stop.is_set():
                 return
@@ -287,6 +339,20 @@ async def run_scheduler(
             except Exception as exc:
                 # The worker's session is closed here. Never log exception text or query parameters.
                 LOGGER.error("Monitoring worker failed for asset %s: %s", asset_id, type(exc).__name__)
+                success = False
+        if health is not None:
+            health.record("monitoring", success=success)
+
+
+def _scheduled_assets(session_factory: sessionmaker[Session]) -> list[str]:
+    with session_factory() as session:
+        statement = select(Asset.id).where(
+            Asset.credential_id.is_not(None),
+            Asset.lifecycle_status == AssetLifecycleStatus.ENABLED,
+        )
+        if connection_policy(session).collection_scope == "production_assets":
+            statement = statement.where(Asset.environment == AssetEnvironment.PRODUCTION)
+        return list(session.scalars(statement))
 
 
 def _collect_asset_by_id(

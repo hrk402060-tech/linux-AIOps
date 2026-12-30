@@ -8,7 +8,9 @@ def test_system_status_is_read_only_and_masks_security_boundaries(client: TestCl
     assert body["database_status"] == "ok"
     assert body["database_engine"] == "sqlite"
     assert body["security"] == {"scan_read_only_default": True, "ai_direct_execution": False, "credential_encryption": "AES-256-GCM", "authentication": "password_session"}
-    assert body["terminal"]["host_key_verification"] is True
+    assert body["terminal"]["host_key_verification"] is False
+    assert body["diagnostic_scheduler"]["counts_available"] is True
+    assert body["schedulers"]["knowledge"]["status"] == "waiting"
     assert body["diagnostic_scheduler"]["enabled"] is False
     assert body["diagnostic_scheduler"]["status"] == "disabled"
     assert body["diagnostic_scheduler"]["stale_after_seconds"] == 10

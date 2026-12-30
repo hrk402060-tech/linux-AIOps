@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 IncidentSeverity = Literal["critical", "high", "medium", "low"]
 IncidentStatus = Literal["open", "acknowledged", "in_progress", "resolved", "closed"]
@@ -73,7 +73,7 @@ class IncidentTicketCreate(BaseModel):
     description: str = Field(min_length=1, max_length=5000)
     priority: TicketPriority = "medium"
     assignee_user_id: str | None = Field(default=None, max_length=36)
-    due_at: datetime | None = None
+    due_at: AwareDatetime | None = None
 
 
 class IncidentTicketStatusUpdate(BaseModel):
@@ -81,6 +81,8 @@ class IncidentTicketStatusUpdate(BaseModel):
 
     status: TicketStatus
     note: str = Field(default="", max_length=2000)
+    expected_status: TicketStatus | None = None
+    expected_updated_at: AwareDatetime | None = None
 
 
 class IncidentTicketResponse(BaseModel):
@@ -97,6 +99,7 @@ class IncidentTicketResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     resolved_at: datetime | None
+    closed_at: datetime | None = None
     sla_status: IncidentSlaStatus
 
     model_config = ConfigDict(from_attributes=True)

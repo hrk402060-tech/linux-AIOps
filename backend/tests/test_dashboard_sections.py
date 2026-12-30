@@ -11,12 +11,11 @@ from src.models.scan_task import ScanStatus
 from test_asset_scope_dashboard import _context
 from test_dashboard_api import _finding, _task
 from test_dashboard_platform import _asset
-from test_feature_permissions import save_permissions
+from test_feature_permissions import create_managed_user as create_managed_user, save_permissions
 from test_management_reads import capture_selects as capture_selects
 from test_user_asset_scope_alerts import _sign_in
 
 
-pytest_plugins = ("test_feature_permissions",)
 PATH = "/api/v1/dashboard"
 SECTIONS = {
     "operations": {"operations", "attention_items", "attention_total", "active_alerts"},
@@ -179,7 +178,10 @@ def test_scoped_attention_avoids_unrelated_task_evidence(
         selects.clear()
         result = client.get(f"{PATH}/attention?kind={kind}")
         assert result.json() == {"total": 0, "items": []}
-        forbidden = ["scan_schedules", "baseline_tasks", "exposure_tasks", "config_snapshot"]
+        forbidden = ["scan_schedules", "baseline_tasks", "exposure_tasks"]
+        if kind != "probe":
+            forbidden.append("config_snapshot")
+        assert "config_snapshot" not in result.text
         if kind != "incident":
             forbidden.append("scan_tasks")
         assert not any(table in sql for sql in selects for table in forbidden)

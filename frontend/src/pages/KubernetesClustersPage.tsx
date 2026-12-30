@@ -1,9 +1,11 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Empty, Input, Select, Space, Table, Tag, Tooltip } from 'antd';
 import { CheckCircle2, Edit3, Gauge, KeyRound, Plus, RefreshCw, ShieldOff, TestTube2 } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
 import { ApiError } from '../api/client';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { usePagedResource } from '../hooks/usePagedResource';
 import {
   createKubernetesCluster, getKubernetesClusters, kubernetesFailureMessage, kubernetesRequestError,
   rotateKubernetesClusterCredential, testKubernetesCluster, updateKubernetesCluster,
@@ -49,15 +51,9 @@ function certificateCell(value: string | null) {
 export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
   currentUser: Pick<AuthUser, 'role'>; onOpenOverview?: (cluster: KubernetesCluster) => void;
 }) {
-  const [items, setItems] = useState<KubernetesCluster[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<KubernetesClusterLifecycle | ''>('');
-  const [loading, setLoading] = useState(false);
-  const [authoritative, setAuthoritative] = useState(false);
-  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editor, setEditor] = useState<ConnectionEditor | null>(null);
@@ -66,41 +62,36 @@ export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
   const [testing, setTesting] = useState<KubernetesCluster | null>(null);
   const [testResult, setTestResult] = useState<KubernetesClusterTestResult | null>(null);
   const [busy, setBusy] = useState(false);
-  const requestId = useRef(0);
   const operationId = useRef(0);
   const mutationPending = useRef(false);
   const writable = currentUser.role === 'admin';
   const allowed = useRef(writable);
   allowed.current = writable;
 
-  const load = useCallback(async () => {
-    if (!allowed.current) return;
-    const id = ++requestId.current;
-    setLoading(true); setAuthoritative(false); setLoadError('');
-    try {
-      const result = await getKubernetesClusters({ offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE, search, status: status || undefined });
-      if (id !== requestId.current || !allowed.current) return;
-      const lastPage = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
-      if (page > lastPage) { setPage(lastPage); return; }
-      setItems(result.items); setTotal(result.total); setAuthoritative(true);
-    } catch (failure) {
-      if (id === requestId.current && allowed.current) setLoadError(kubernetesRequestError(failure));
-    } finally {
-      if (id === requestId.current && allowed.current) setLoading(false);
-    }
-  }, [page, search, status]);
+  const list = usePagedResource(['kubernetes', 'connections', search, status],
+    (next, signal) => getKubernetesClusters({
+      offset: (next - 1) * PAGE_SIZE, limit: PAGE_SIZE, search, status: status || undefined,
+    }, signal), { enabled: writable });
+  const { data, page, setPage, loading, refreshing, refresh: load } = list;
+  const total = data?.total;
+  const lastPage = total === undefined ? page : Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const loadError = list.error ? new Error(kubernetesRequestError(list.error)) : null;
+  const authoritative = !!data && !refreshing && !loadError && page <= lastPage;
   useEffect(() => {
-    if (writable) void load();
-    else { setItems([]); setTotal(0); setEditor(null); setEditing(null); setStopping(null); setTesting(null); setTestResult(null); }
-    return () => { requestId.current += 1; };
-  }, [load, writable]);
+    if (page > lastPage) setPage(lastPage);
+  }, [lastPage, page, setPage]);
+  useEffect(() => {
+    if (!writable || (list.error instanceof ApiError && [401, 403].includes(list.error.status))) {
+      setEditor(null); setEditing(null); setStopping(null); setTesting(null); setTestResult(null);
+    }
+  }, [list.error, writable]);
   useEffect(() => () => { operationId.current += 1; }, [writable]);
 
   const mutate = async (operation: () => Promise<unknown>, success: string) => {
     if (!allowed.current || mutationPending.current || !authoritative) return;
     mutationPending.current = true;
     const id = ++operationId.current;
-    requestId.current += 1; setBusy(true); setError(''); setNotice(''); setTestResult(null);
+    setBusy(true); setError(''); setNotice(''); setTestResult(null);
     try {
       await operation();
       if (id !== operationId.current || !allowed.current) return;
@@ -173,7 +164,7 @@ export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
     <div className="page-heading"><h1>集群接入</h1>
       <Button type="primary" icon={<Plus size={16} />} disabled={unavailable} onClick={() => setEditor({ cluster: null })}>接入集群</Button>
     </div>
-    {loadError ? <Alert type="error" showIcon message={loadError} /> : null}
+    <ResourceFailure title="集群接入列表" {...list} error={loadError} retained={!!data} />
     {error ? <Alert type="error" showIcon message={error} closable onClose={() => setError('')} /> : null}
     {notice ? <Alert type="success" showIcon message={notice} closable onClose={() => setNotice('')} /> : null}
     {testResult ? <ConnectionTestResult result={testResult} /> : null}
@@ -183,12 +174,12 @@ export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
         style={{ width: 'min(320px, 100%)', maxWidth: '100%' }} maxLength={100} />
       <Select aria-label="筛选集群状态" value={status} options={statusOptions} disabled={busy}
         onChange={(value: KubernetesClusterLifecycle | '') => { setPage(1); setStatus(value); }} style={{ width: 150 }} />
-      <Tooltip title="刷新集群接入列表"><Button aria-label="刷新集群接入列表" icon={<RefreshCw size={16} />} disabled={loading || busy} onClick={() => void load()} /></Tooltip>
-      <span>共 {authoritative ? total : '—'} 个集群</span>
+      <Tooltip title="刷新集群接入列表"><Button aria-label="刷新集群接入列表" icon={<RefreshCw size={16} />} disabled={loading || refreshing || busy} onClick={() => void load()} /></Tooltip>
+      <span>共 {total ?? '—'} 个集群</span>
     </Space>
-    <div className="table-frame"><Table<KubernetesCluster> rowKey="id" loading={loading} dataSource={items} columns={columns}
-      scroll={{ x: 1600 }} pagination={{ current: page, pageSize: PAGE_SIZE, total, showSizeChanger: false, disabled: busy, onChange: setPage }}
-      locale={{ emptyText: <Empty description={loadError ? '列表加载失败' : search || status ? '暂无符合条件的集群' : '暂无已接入集群'} /> }} /></div>
+    <div className="table-frame"><Table<KubernetesCluster> rowKey="id" loading={loading} dataSource={data?.items} columns={columns}
+      scroll={{ x: 1600 }} pagination={data ? { current: page, pageSize: PAGE_SIZE, total, showSizeChanger: false, disabled: busy, onChange: setPage } : false}
+      locale={{ emptyText: loading ? null : <Empty description={loadError ? '列表加载失败' : search || status ? '暂无符合条件的集群' : '暂无已接入集群'} /> }} /></div>
     {editor ? <KubernetesConnectionForm key={editor.cluster?.id ?? 'create'} cluster={editor.cluster} busy={busy}
       onCancel={() => setEditor(null)} onCreate={(payload) => mutate(() => createKubernetesCluster(payload), 'Kubernetes 集群已接入')}
       onRotate={(payload) => mutate(() => rotateKubernetesClusterCredential(editor.cluster!.id, payload), 'Kubernetes 凭据已轮换')} /> : null}

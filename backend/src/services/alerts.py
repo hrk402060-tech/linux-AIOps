@@ -3,12 +3,13 @@ from collections.abc import Callable
 import logging
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.models.alert import Alert, AlertConnector, AlertTimeline, RootCauseAnalysis
 from src.models.asset import Asset, AssetLifecycleStatus
+from src.models.diagnostic_job import DiagnosticJob
 from src.schemas.alert import AlertIngest, AlertStatus
 from src.services import alert_diagnostics, incidents
 from src.services.cmdb_context import snapshot_for_asset
@@ -116,8 +117,14 @@ def list_alerts(
     asset_id: str | None, q: str | None, analysis_status: str | None,
     offset: int, limit: int,
     visible_asset_ids: set[str] | None = None,
+    *, summary_only: bool = False,
 ) -> dict[str, object]:
-    statement = select(Alert)
+    latest_id = select(RootCauseAnalysis.id).where(
+        RootCauseAnalysis.alert_id == Alert.id,
+    ).order_by(RootCauseAnalysis.started_at.desc(), RootCauseAnalysis.id.desc()).limit(1).correlate(Alert)
+    statement = select(Alert).outerjoin(
+        AlertConnector, Alert.connector_id == AlertConnector.id,
+    ).outerjoin(RootCauseAnalysis, RootCauseAnalysis.id == latest_id.scalar_subquery())
     for column, value in (
         (Alert.status, status), (Alert.severity, severity), (Alert.asset_id, asset_id),
     ):
@@ -125,7 +132,7 @@ def list_alerts(
             statement = statement.where(column == value)
     if q:
         pattern = f"%{q.strip()}%"
-        statement = statement.join(AlertConnector, Alert.connector_id == AlertConnector.id).where(
+        statement = statement.where(
             or_(
                 Alert.title.ilike(pattern),
                 Alert.external_id.ilike(pattern),
@@ -135,42 +142,60 @@ def list_alerts(
         )
     if visible_asset_ids is not None:
         statement = statement.where(Alert.asset_id.in_(visible_asset_ids))
-    latest_status = _latest_analysis_status()
+    latest_status = RootCauseAnalysis.status
     if analysis_status == "unassessed":
         statement = statement.where(latest_status.is_(None))
     elif analysis_status is not None:
         statement = statement.where(latest_status == analysis_status)
-    total = _count(session, statement)
-    summary = {
-        "open": _count(
-            session, statement.where(Alert.status.notin_(("resolved", "closed"))),
-        ),
-        "urgent": _count(
-            session, statement.where(Alert.severity.in_(("critical", "high"))),
-        ),
-        "pending_rca": _count(
-            session, statement.where(or_(latest_status.is_(None), latest_status != "completed")),
-        ),
-        "linked": _count(session, statement.where(Alert.incident_id.is_not(None))),
-    }
-    rows = session.scalars(statement.order_by(
+    summary = dict(session.execute(statement.with_only_columns(
+        func.count(Alert.id).label("total"),
+        func.count(case((Alert.status.notin_(("resolved", "closed")), 1))).label("open"),
+        func.count(case((Alert.severity.in_(("critical", "high")), 1))).label("urgent"),
+        func.count(case((or_(latest_status.is_(None), latest_status != "completed"), 1))).label("pending_rca"),
+        func.count(Alert.incident_id).label("linked"),
+    )).mappings().one())
+    total = summary.pop("total")
+    if offset >= total:
+        return {"total": total, "items": [], "summary": summary}
+    latest_job = select(DiagnosticJob.id).where(
+        DiagnosticJob.alert_id == Alert.id,
+    ).order_by(DiagnosticJob.created_at.desc(), DiagnosticJob.id.desc()).limit(1).correlate(Alert)
+    page = statement.outerjoin(DiagnosticJob, DiagnosticJob.id == latest_job.scalar_subquery()).order_by(
         Alert.updated_at.desc(), Alert.received_at.desc(), Alert.id.desc()
-    ).offset(offset).limit(limit)).all()
-    return {"total": total, "items": [serialize(session, row) for row in rows], "summary": summary}
-
-
-def _count(session: Session, statement) -> int:
-    return session.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
-
-
-def _latest_analysis_status():
-    return (
-        select(RootCauseAnalysis.status)
-        .where(RootCauseAnalysis.alert_id == Alert.id)
-        .order_by(RootCauseAnalysis.started_at.desc(), RootCauseAnalysis.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
+    ).offset(offset).limit(limit).add_columns(AlertConnector.name, RootCauseAnalysis, DiagnosticJob)
+    if summary_only:
+        from sqlalchemy.orm import load_only
+        page = page.options(
+            load_only(Alert.id, Alert.connector_id, Alert.title, Alert.severity, Alert.status,
+                      Alert.asset_id, Alert.asset_name, Alert.incident_id, Alert.received_at, raiseload=True),
+            load_only(RootCauseAnalysis.id, RootCauseAnalysis.status, RootCauseAnalysis.error_code, raiseload=True),
+            load_only(DiagnosticJob.id, DiagnosticJob.status, DiagnosticJob.cancellation_requested_at,
+                      DiagnosticJob.last_error_code, raiseload=True),
+        )
+    rows = session.execute(page).all()
+    by_id = {alert.id: alert for alert, *_ in rows}
+    counts = {key: (count, str(cycle) if cycle is not None else "initial") for key, count, cycle
+              in session.execute(select(
+                  AlertTimeline.alert_id, func.count(),
+                  func.max(case((AlertTimeline.event_type == "reopened", AlertTimeline.id))),
+              ).where(AlertTimeline.alert_id.in_(by_id),
+                      AlertTimeline.event_type.in_(("ingested", "duplicate", "reopened")))
+              .group_by(AlertTimeline.alert_id))}
+    if not summary_only:
+        notifications = alert_notifications.summarize_many(session, {
+            alert.id: analysis.id if analysis else None for alert, _, analysis, _ in rows
+        })
+        recoveries = recovery.latest_for_alerts(session, by_id, {
+            key: counts.get(key, (0, "initial"))[1] for key in by_id
+        })
+    items = []
+    for alert, name, analysis, job in rows:
+        item = _summary(alert, name, counts.get(alert.id, (0, "initial"))[0], analysis, job)
+        if not summary_only:
+            item.update(_details(alert, analysis, diagnostic_jobs.serialize(job) if job else None,
+                                 recoveries.get(alert.id), notifications[alert.id]))
+        items.append(item)
+    return {"total": total, "items": items, "summary": summary}
 
 
 def get_alert(session: Session, alert_id: str) -> Alert:
@@ -345,22 +370,40 @@ def serialize(session: Session, alert: Alert) -> dict[str, object]:
         AlertTimeline.event_type.in_(("ingested", "duplicate", "reopened")),
     )) or 0
     return {
+        **_summary(alert, connector.name if connector else None, occurrences, latest, None),
+        **_details(alert, latest, diagnostic_jobs.latest(session, alert.id), recovery.latest(session, alert.id),
+                   alert_notifications.summarize(session, alert.id, latest.id if latest else None)),
+    }
+
+
+def _summary(
+    alert: Alert, name: str | None, occurrences: int, latest: RootCauseAnalysis | None, job: DiagnosticJob | None,
+) -> dict[str, object]:
+    return {
         "id": alert.id, "connector_id": alert.connector_id,
-        "connector_name": connector.name if connector is not None else "unknown",
-        "occurrence_count": occurrences,
-        "external_id": alert.external_id, "title": alert.title,
-        "description": alert.description, "severity": alert.severity,
+        "connector_name": name if name is not None else "unknown",
+        "occurrence_count": occurrences, "title": alert.title, "severity": alert.severity,
         "status": alert.status, "asset_id": alert.asset_id,
-        "asset_name": alert.asset_name, "payload": alert.sanitized_payload,
-        "source_type": alert.source_type, "source_key": alert.source_key,
+        "asset_name": alert.asset_name,
         "incident_id": alert.incident_id, "received_at": alert.received_at,
-        "updated_at": alert.updated_at,
+        "latest_analysis": {"status": latest.status, "error_code": latest.error_code} if latest else None,
+        "latest_job": {
+            "status": job.status, "last_error_code": job.last_error_code,
+            "cancellation_requested_at": job.cancellation_requested_at,
+            "display_status": "cancelling" if job.status == "running" and job.cancellation_requested_at else job.status,
+        } if job else None,
+    }
+
+
+def _details(
+    alert: Alert, latest: RootCauseAnalysis | None, job: dict[str, object] | None,
+    verification: dict[str, object] | None, notifications: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "external_id": alert.external_id, "description": alert.description, "payload": alert.sanitized_payload,
+        "source_type": alert.source_type, "source_key": alert.source_key, "updated_at": alert.updated_at,
         "latest_analysis": _analysis(latest) if latest else None,
-        "latest_job": diagnostic_jobs.latest(session, alert.id),
-        "latest_recovery": recovery.latest(session, alert.id),
-        "notification_summary": alert_notifications.summarize(
-            session, alert.id, latest.id if latest else None,
-        ),
+        "latest_job": job, "latest_recovery": verification, "notification_summary": notifications,
     }
 
 

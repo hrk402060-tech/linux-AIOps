@@ -10,10 +10,14 @@ from src.models.monitoring import MonitoringAlertState
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.services.probe_access import scope_context
 
+FUTURE_TOLERANCE = timedelta(seconds=60)
+PROBE_CONFIG_FIELDS = ("url", "method", "expected_status", "timeout_seconds")
+PROBE_OUTCOMES = ("healthy", "unhealthy")
+
 
 def is_stale(observed_at: datetime, now: datetime, threshold: timedelta) -> bool:
     observed_at = observed_at.replace(tzinfo=timezone.utc) if observed_at.tzinfo is None else observed_at
-    return now - observed_at > threshold or observed_at - now > timedelta(seconds=60)
+    return now - observed_at > threshold or observed_at - now > FUTURE_TOLERANCE
 
 
 def get_alerts(session: Session, asset_ids: list[str]) -> dict[str, list[dict[str, object]]]:
@@ -133,9 +137,7 @@ def evaluate_probe_evidence(
                "service_id": probe.service_id, "asset_id": probe.asset_id, "api_id": probe.api_id}
     if any(getattr(run, key) != value for key, value in context.items()):
         return {**item, "reason_code": "context_changed"}
-    if any(run.config_snapshot.get(key) != getattr(probe, key) for key in (
-        "url", "method", "expected_status", "timeout_seconds",
-    )):
+    if any(run.config_snapshot.get(key) != getattr(probe, key) for key in PROBE_CONFIG_FIELDS):
         return {**item, "reason_code": "config_changed"}
     if probe.api_id and (
         not api or api.lifecycle_status != CmdbLifecycle.ACTIVE
@@ -146,7 +148,7 @@ def evaluate_probe_evidence(
     item.update(checked_at=run.checked_at, http_status=run.http_status, latency_ms=run.latency_ms)
     if is_stale(run.checked_at, now, threshold):
         return {**item, "status": "stale", "reason_code": "evidence_expired"}
-    if run.status not in {"healthy", "unhealthy"}:
+    if run.status not in PROBE_OUTCOMES:
         return {**item, "reason_code": "invalid_result", "latency_ms": None, "http_status": None}
     return {**item, "status": "healthy" if run.status == "healthy" else "failed",
             "reason_code": None if run.status == "healthy" else _safe_error(run.error_code)}

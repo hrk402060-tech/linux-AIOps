@@ -1,4 +1,6 @@
-import { formatPlatformDateTime } from '../utils/platformPreferences';
+import { formatPlatformDateTime, usePlatformTimezone } from '../utils/platformPreferences';
+import { platformDateTimeToUtc } from '../utils/platformDateFilters';
+import { ApiError } from '../api/client';
 import { useState } from 'react';
 import { Alert, Button, Drawer, Form, Input, Modal, Select, Skeleton, Space, Table, Tag, Timeline, message } from 'antd';
 import { Plus, RefreshCw } from 'lucide-react';
@@ -44,6 +46,10 @@ const alertStatusLabels: Record<string, string> = {
 };
 const slaLabels = { on_track: '正常', at_risk: '临近', breached: '已超时', met: '已达标' };
 const slaColors = { on_track: 'green', at_risk: 'gold', breached: 'red', met: 'blue' };
+const ticketTransitions: Record<IncidentTicketStatus, IncidentTicketStatus[]> = {
+  open: ['in_progress', 'closed'], in_progress: ['resolved', 'closed'],
+  resolved: ['in_progress', 'closed'], closed: [],
+};
 type Sections = ReturnType<typeof useIncidentResources>;
 
 export function IncidentDetailDrawer({ incident, currentUser, onClose }: {
@@ -100,10 +106,11 @@ function useTicketActions({ detail, sections, writable }: {
   }>();
   const submitTicket = async () => {
     if (!writable || ticketSubmitting) return;
-    const values = await ticketForm.validateFields();
+    const values = await ticketForm.validateFields().catch(() => null);
+    if (!values) return;
     setTicketSubmitting(true);
     try {
-      await createIncidentTicket(detail.id, values);
+      await createIncidentTicket(detail.id, { ...values, due_at: values.due_at ? platformDateTimeToUtc(values.due_at) : undefined });
       ticketMessages.success('工单已创建');
       setTicketOpen(false); ticketForm.resetFields();
       if (!tickets.data) loadTickets();
@@ -111,13 +118,20 @@ function useTicketActions({ detail, sections, writable }: {
     finally { setTicketSubmitting(false); }
   };
   const advanceTicket = async (status: IncidentTicketStatus) => {
-    if (!ticketTarget || !writable || tickets.error || ticketSubmitting) return;
+    if (!ticketTarget || !writable || tickets.error || tickets.refreshing || ticketSubmitting
+      || !ticketTransitions[ticketTarget.status].includes(status)) return;
     setTicketSubmitting(true);
     try {
-      await updateIncidentTicket(ticketTarget.id, status, '人工更新工单');
+      await updateIncidentTicket(ticketTarget, status, '人工更新工单');
       ticketMessages.success('工单状态已更新');
       setTicketTarget(null);
-    } catch (error) { ticketMessages.error(error instanceof Error ? error.message : '工单更新失败'); }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setTicketTarget(null);
+        loadTickets();
+        ticketMessages.warning('工单状态已变化，请核对最新状态后重试');
+      } else ticketMessages.error(error instanceof Error ? error.message : '工单更新失败');
+    }
     finally { setTicketSubmitting(false); }
   };
 
@@ -172,6 +186,7 @@ function LinkedAlert({ sections }: { sections: Sections }) {
 function IncidentTickets({ detail, sections, writable }: {
   detail: Incident; sections: Sections; writable: boolean;
 }) {
+  const zone = usePlatformTimezone();
   const { tickets, loadTickets } = sections;
   const { ticketHolder, ticketOpen, setTicketOpen, ticketTarget, setTicketTarget, ticketSubmitting,
     ticketForm, submitTicket, advanceTicket } = useTicketActions({ detail, sections, writable });
@@ -185,6 +200,7 @@ function IncidentTickets({ detail, sections, writable }: {
           { title: '工单', render: (_, item) => <div className="stacked-cell"><strong>{item.title}</strong><small>{item.description}</small></div> },
           { title: '优先级', dataIndex: 'priority', render: (value: IncidentSeverity) => <Tag color={colors[value]}>{severities[value]}</Tag> },
           { title: '状态', dataIndex: 'status', render: (value: IncidentTicketStatus) => <Tag>{value === 'open' ? '待处理' : value === 'in_progress' ? '处理中' : value === 'resolved' ? '已解决' : '已关闭'}</Tag> },
+          { title: 'SLA 到期', render: (_, item) => item.due_at ? <><Tag color={slaColors[item.sla_status]}>{slaLabels[item.sla_status]}</Tag><small>{formatPlatformDateTime(item.due_at)}</small></> : '—' },
           ...(writable && !tickets.error ? [{ title: '操作', width: 90, render: (_: unknown, item: IncidentTicket) => item.status !== 'closed' ? <Button type="link" onClick={() => setTicketTarget(item)}>推进</Button> : null }] : []),
         ]} /> : !tickets.loading && !tickets.error && <Alert type="info" showIcon message="工单尚未加载" />}
       <Modal title="新建工单" open={ticketOpen} okButtonProps={{ disabled: !writable }} confirmLoading={ticketSubmitting} okText="创建工单" onOk={() => void submitTicket()} onCancel={() => setTicketOpen(false)} destroyOnHidden>
@@ -192,15 +208,16 @@ function IncidentTickets({ detail, sections, writable }: {
           <Form.Item name="title" label="工单标题" rules={[{ required: true, min: 3 }]}><Input maxLength={160} /></Form.Item>
           <Form.Item name="description" label="处理要求" rules={[{ required: true, min: 3 }]}><Input.TextArea rows={3} maxLength={5000} /></Form.Item>
           <Form.Item name="priority" label="优先级" rules={[{ required: true }]}><Select options={Object.entries(severities).map(([value, label]) => ({ value, label }))} /></Form.Item>
-          <Form.Item name="due_at" label="SLA 到期时间"><Input type="datetime-local" /></Form.Item>
+          <Form.Item name="due_at" label={`SLA 到期时间（${zone}）`}><Input type="datetime-local" /></Form.Item>
         </Form>
       </Modal>
       <Modal title="推进工单" open={ticketTarget !== null} confirmLoading={ticketSubmitting} onCancel={() => setTicketTarget(null)} footer={null} destroyOnHidden>
         {ticketTarget ? <Space direction="vertical" style={{ width: '100%' }}>
           <p><strong>{ticketTarget.title}</strong></p>
-          {(['in_progress', 'resolved', 'closed'] as IncidentTicketStatus[]).filter((value) => value !== ticketTarget.status).map((value) => (
-            <Button key={value} block disabled={!writable || !!tickets.error || ticketSubmitting} onClick={() => void advanceTicket(value)}>
-              {value === 'in_progress' ? '开始处理' : value === 'resolved' ? '标记已解决' : '关闭工单'}
+          {ticketTransitions[ticketTarget.status].map((value) => (
+            <Button key={value} block disabled={!writable || !!tickets.error || tickets.refreshing || ticketSubmitting} onClick={() => void advanceTicket(value)}>
+              {value === 'in_progress' ? (ticketTarget.status === 'resolved' ? '重新处理' : '开始处理')
+                : value === 'resolved' ? '标记已解决' : '关闭工单'}
             </Button>
           ))}
         </Space> : null}

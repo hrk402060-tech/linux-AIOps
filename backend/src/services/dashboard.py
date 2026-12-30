@@ -17,7 +17,7 @@ from src.services import knowledge_coverage
 from src.services.dashboard_access import RECENT_SCAN_LIMIT, DashboardScope, DashboardSection, resolve_scope
 from src.services.scan_task_lifecycle import not_removed
 from src.services.dashboard_queries import DashboardRows, read_dashboard_rows
-from src.services.monitoring_rules import metric_value
+from src.services.monitoring_rules import is_current, is_fresh, metric_value
 from src.services.observability import freshness_threshold_seconds
 
 KNOWLEDGE_STALE_AFTER = timedelta(hours=24)
@@ -29,10 +29,12 @@ def get_monitoring_summary(
     session: Session, visible_asset_ids: set[str] | None, monitoring_interval_seconds: int,
 ) -> dict[str, object]:
     rows = read_dashboard_rows(session, visible_asset_ids)
+    now = datetime.now(timezone.utc)
+    stale_after = freshness_threshold_seconds(monitoring_interval_seconds)
     return {
-        "assets": _asset_summary(rows),
+        "assets": _asset_summary(rows, now, stale_after),
         "monitoring_assets": _monitoring_assets(
-            session, rows, monitoring_interval_seconds,
+            session, rows, now, stale_after,
             _resource_thresholds(session, rows.assets[:MONITORING_DETAIL_LIMIT]),
         ),
         "resource_trends": _resource_trends(session, visible_asset_ids),
@@ -52,14 +54,16 @@ def get_snapshot(
             return result
     if section in (None, "operations"):
         scans = _scan_summary(session, scope)
-        result.update(dashboard_platform.get_operations_snapshot(session, scope, scans))
+        result.update(dashboard_platform.get_operations_snapshot(session, scope, scans, monitoring_interval_seconds))
         result["active_alerts"] = _active_alerts(session, scope)
         if section == "operations":
             return result
         result["scans"] = scans
     rows = read_dashboard_rows(session, scope.asset_ids)
+    now = datetime.now(timezone.utc)
+    stale_after = freshness_threshold_seconds(monitoring_interval_seconds)
     result.update(
-        assets=_asset_summary(rows), vulnerabilities=_vulnerability_summary(rows.findings),
+        assets=_asset_summary(rows, now, stale_after), vulnerabilities=_vulnerability_summary(rows.findings),
         resource_trends=_resource_trends(session, scope.asset_ids),
         **dashboard_platform.get_service_snapshot(session, scope, monitoring_interval_seconds, rows),
     )
@@ -68,24 +72,25 @@ def get_snapshot(
     thresholds = _resource_thresholds(session, rows.assets)
     return {
         **result, "affected_assets": _affected_assets(rows.counts),
-        "resource_alerts": _resource_alert_summary(rows, thresholds),
+        "resource_alerts": _resource_alert_summary(rows, thresholds, now, stale_after),
         "monitoring_mode": "ssh_agentless_near_realtime",
         "monitoring_assets": _monitoring_assets(
-            session, rows, monitoring_interval_seconds, thresholds, scope=scope,
+            session, rows, now, stale_after, thresholds, scope=scope,
         ),
     }
 
 
-def _asset_summary(rows: DashboardRows) -> dict[str, int]:
-    assets, latest = rows.assets, rows.snapshots
-    enabled = [item for item in assets if item.lifecycle_status == AssetLifecycleStatus.ENABLED]
-    return {
-        "total": len(assets),
-        "online": sum(latest.get(item.id) is not None and latest[item.id].status == "online" for item in enabled),
-        "offline": sum(latest.get(item.id) is not None and latest[item.id].status == "offline" for item in enabled),
-        "unknown": sum(item.id not in latest or latest[item.id].status not in {"online", "offline"} for item in enabled),
-        "disabled": sum(item.lifecycle_status == AssetLifecycleStatus.DISABLED for item in assets),
-    }
+def _asset_summary(rows: DashboardRows, now: datetime, stale_after: int) -> dict[str, int]:
+    counts = {"total": len(rows.assets), "online": 0, "offline": 0, "unknown": 0, "disabled": 0}
+    for asset in rows.assets:
+        snapshot = rows.snapshots.get(asset.id)
+        if asset.lifecycle_status != AssetLifecycleStatus.ENABLED:
+            counts["disabled"] += 1
+        elif snapshot and snapshot.status in {"online", "offline"} and is_fresh(snapshot, now, stale_after):
+            counts[snapshot.status] += 1
+        else:
+            counts["unknown"] += 1
+    return counts
 
 
 def _vulnerability_summary(findings: list[VulnerabilityFinding]) -> dict[str, int]:
@@ -192,7 +197,7 @@ def _resource_thresholds(session: Session, assets: list[Asset]) -> dict[str, dic
 
 
 def _monitoring_assets(
-    session: Session, data: DashboardRows, monitoring_interval_seconds: int,
+    session: Session, data: DashboardRows, now: datetime, stale_after: int,
     thresholds: dict[str, dict[str, float]], *,
     scope: DashboardScope | None = None,
 ) -> list[dict[str, object]]:
@@ -215,10 +220,6 @@ def _monitoring_assets(
         .where(ScanTask.archived.is_(False), not_removed())
         .order_by(ScanTask.created_at.desc()).limit(100)
     ).all() if scope else []
-    now = datetime.now(timezone.utc)
-    freshness_after = timedelta(
-        seconds=freshness_threshold_seconds(monitoring_interval_seconds)
-    )
     rows = []
     for asset in assets:
         snapshot = latest.get(asset.id)
@@ -231,7 +232,7 @@ def _monitoring_assets(
             "asset_id": asset.id, "asset_name": asset.name, "host": asset.host,
             "lifecycle_status": lifecycle, "connection_status": status, "metrics": metrics,
             "collected_at": snapshot.collected_at if snapshot and enabled else None,
-            "stale": bool(snapshot and enabled and now - _aware(snapshot.collected_at) > freshness_after),
+            "stale": bool(snapshot and enabled and not is_fresh(snapshot, now, stale_after)),
             "active_alerts": int(alerts.get(asset.id, 0)), "critical": int(vulnerabilities["critical"]),
             "high": int(vulnerabilities["high"]), "pending_vulnerabilities": int(vulnerabilities["total"]),
             "recent_scan_at": next((item.created_at for item in scans if asset.id in item.asset_ids), None),
@@ -253,13 +254,14 @@ def _service_context(session: Session, asset_ids: list[str]) -> dict[str, list[d
 
 
 def _resource_alert_summary(
-    rows: DashboardRows, thresholds: dict[str, dict[str, float]],
+    rows: DashboardRows, thresholds: dict[str, dict[str, float]], now: datetime, stale_after: int,
 ) -> dict[str, int]:
     result = {"cpu": 0, "memory": 0, "disk": 0}
     for asset in rows.assets:
         snapshot = rows.snapshots.get(asset.id)
-        if asset.lifecycle_status != AssetLifecycleStatus.ENABLED or not snapshot or snapshot.status != "online":
+        if asset.lifecycle_status != AssetLifecycleStatus.ENABLED or not is_current(snapshot, now, stale_after):
             continue
+        assert snapshot is not None
         limits = thresholds.get(asset.id, DEFAULT_THRESHOLDS)
         for name in result:
             value = metric_value(snapshot.metrics, name)
@@ -292,9 +294,3 @@ def _active_alerts(session: Session, scope: DashboardScope) -> list[dict[str, ob
         current_ids = current_ids.where(Asset.id.in_(scope.asset_ids))
     rows = session.execute(select(MonitoringAlertState, Asset.name).join(Asset, Asset.id == MonitoringAlertState.asset_id).where(MonitoringAlertState.asset_id.in_(current_ids), MonitoringAlertState.status == "triggered").order_by(MonitoringAlertState.triggered_at.desc()).limit(20)).all()
     return [{"asset_id": item.asset_id, "asset_name": name, "metric": item.metric, "value": item.last_value, "threshold": item.threshold, "triggered_at": item.triggered_at} for item, name in rows]
-
-
-def _aware(value: datetime | None) -> datetime:
-    if value is None:
-        return datetime.min.replace(tzinfo=timezone.utc)
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)

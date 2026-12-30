@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+import paramiko
 
 
 def create_credential(client: TestClient) -> str:
@@ -94,10 +95,28 @@ def test_tcp_reachability_cannot_replace_ssh_authentication(client: TestClient) 
         response = client.post(f"/api/v1/assets/{asset_id}/check")
 
     assert response.status_code == 200
-    assert response.json()["status"] == "offline"
+    assert response.json()["status"] == "unknown"
     assert response.json()["latency_ms"] is None
     assert response.json()["check_message"] == "未配置 SSH 凭据"
     check.assert_not_called()
+
+
+def test_asset_check_distinguishes_unreachable_from_unverified(client: TestClient) -> None:
+    with patch("src.services.assets.open_client") as connect:
+        asset = client.post("/api/v1/assets", json=create_asset_payload(create_credential(client))).json()
+        for error, expected, message in (
+            (paramiko.AuthenticationException, "unknown", "认证失败"),
+            (paramiko.SSHException, "unknown", "SSH 连接失败"),
+            (TimeoutError, "offline", "超时"),
+            (ConnectionRefusedError, "offline", "网络"),
+            (ValueError, "unknown", "SSH"),
+            (RuntimeError, "unknown", "SSH"),
+        ):
+            connect.side_effect = error("sensitive detail")
+            result = client.post(f"/api/v1/assets/{asset['id']}/check").json()
+            assert result["status"] == expected
+            assert message in result["check_message"] and "sensitive detail" not in str(result)
+            assert result["latency_ms"] is None
 
 
 def test_duplicate_asset_name_is_rejected(client: TestClient) -> None:

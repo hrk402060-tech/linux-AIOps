@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -107,12 +107,18 @@ def update_status(
     previous_status = incident.status
     now = datetime.now(timezone.utc)
     trace_id = str(uuid4())
-    incident.status = status
-    incident.updated_at = now
+    changes: dict[str, object] = {"status": status, "updated_at": now}
     if status == "resolved":
-        incident.resolved_at = now
+        changes["resolved_at"] = now
     if status == "closed":
-        incident.closed_at = now
+        changes["closed_at"] = now
+    result = session.execute(
+        update(Incident).where(Incident.id == incident_id, Incident.status == previous_status)
+        .values(**changes).execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        session.rollback()
+        raise IncidentConflictError("故障状态已变化，请刷新后重试")
     session.add(IncidentTimeline(
         incident_id=incident.id, previous_status=previous_status, status=status,
         note=normalized_note, operator=operator, trace_id=trace_id,
@@ -146,7 +152,7 @@ def get_incident(
 def _serialize(incident: Incident) -> dict[str, object]:
     target_minutes = SLA_TARGET_MINUTES.get(incident.severity, SLA_TARGET_MINUTES["medium"])
     due_at = _aware(incident.created_at) + timedelta(minutes=target_minutes)
-    finished_at = incident.closed_at or incident.resolved_at
+    finished_at = incident.resolved_at or incident.closed_at
     if finished_at is not None:
         sla_status = "met" if _aware(finished_at) <= due_at else "breached"
     else:

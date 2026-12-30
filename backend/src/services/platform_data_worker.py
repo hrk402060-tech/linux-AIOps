@@ -145,20 +145,20 @@ def enqueue_scheduled(factory: sessionmaker[Session], settings: Settings) -> Non
         ):
             if not storage.get(enabled_key):
                 continue
-            latest = session.scalar(select(PlatformDataJob).where(
-                PlatformDataJob.kind == kind,
-            ).order_by(PlatformDataJob.created_at.desc()).limit(1))
-            if latest and now - utc(latest.created_at) < timedelta(hours=int(storage.get(hours_key, 24))):
-                continue
             try:
+                latest = session.scalar(select(PlatformDataJob).where(
+                    PlatformDataJob.kind == kind,
+                ).order_by(PlatformDataJob.created_at.desc()).limit(1))
+                if latest and now - utc(latest.created_at) < timedelta(hours=int(storage.get(hours_key, 24))):
+                    continue
                 platform_data.enqueue(
                     session, settings, DataJobCreate(
                         kind=kind, confirmation="delete" if kind == "cleanup" else "yes",
                     ), "system", None,
                 )
-            except ValueError:
+            except Exception as error:
                 session.rollback()
-                return
+                logger.warning("Scheduled %s enqueue failed: %s", kind, type(error).__name__)
 
 
 async def run_scheduler(
@@ -168,6 +168,9 @@ async def run_scheduler(
     while not stop.is_set():
         try:
             await asyncio.to_thread(enqueue_scheduled, factory, settings)
+        except Exception as error:
+            logger.warning("Data scheduling failed: %s", type(error).__name__)
+        try:
             await asyncio.to_thread(run_one, factory, settings, vault)
         except Exception as error:
             logger.warning("Platform data scheduler failed: %s", type(error).__name__)

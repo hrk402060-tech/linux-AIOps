@@ -8,6 +8,10 @@
 
 故障列表支持 `query` 标题筛选，最大 160 字符，可与 `status`、`severity`、`asset_id`、`offset` 和 `limit` 组合。`limit` 允许 1 至 100，默认 50，管理页面每次取 20 条。服务端在授权范围内完成筛选，`total` 统计所有匹配记录，`items` 只返回当前页。
 
+工单的 `due_at` 必须有时区偏移，管理界面按平台时区输入并以 UTC 提交。`PATCH /api/v1/incidents/tickets/{id}/status` 支持 `expected_status`、`expected_updated_at`，界面原样回传打开操作框时读取的状态和版本。版本不符、流转非法或并发更新失败返回 409，不写入时间线。待处理只能开始或关闭；已解决可重新处理或关闭。重开清除解决时间，SLA 按原截止时间重新评估。再次解决采用最新解决时间；关闭时保留解决时间，未解决直接关闭按 `closed_at` 判定。
+
+`GET /api/v1/alerts?summary_only=true` 批量读取列表摘要，详情按需读取。省略参数仍可读取原列表结构。摘要和详情采用相同的授权范围。
+
 ## 审计和报告
 
 `GET /api/v1/audit-log` 支持 `source`、`operator`、`action`、`since`、`until`、`page` 和 `page_size`。操作人按包含匹配，`%` 和 `_` 作为普通字符。指定 `client_ip`、`failure_reason` 或 `login_success` 时只查询登录审计。时间按 UTC 闭区间过滤。客户端分别解析平台时区中首日零点和末日次日零点，结束时间取后者前一微秒。无时区的历史记录按 UTC 读取，缺失时间排在末尾，沿用原接口最小时间值，页面显示“时间未知”。
@@ -17,6 +21,14 @@
 `POST /api/v1/reports` 返回 201，`POST /api/v1/reports/{id}/retry` 返回 200。两者的 `status=failed` 均表示生成失败，只有 `completed` 表示文件已生成。重试在同一事务内核对旧状态和审计长度，只允许一个请求生成同一版本，竞争失败返回 409。操作中断会回滚本次领取。生成期间持有该报告的写锁。
 
 `GET /api/v1/reports` 列表查询不读取二进制文件正文。`GET /api/v1/reports/{id}/download` 会提交下载计数和对应审计。成功响应使用 `Cache-Control: no-store`。计数表示服务端已提供下载响应，无法证明浏览器已将文件写入磁盘。
+
+`GET /api/v1/reports` 不带参数时兼容原数组。显式指定 `offset`、`limit` 或有效筛选 `q`、`asset_id`、`format`、`status` 时返回 `{items,total,summary,assets}`。`offset` 默认 0，`limit` 默认 10，范围 1 至 100。`total` 为筛选匹配数；`summary`（`total/pdf/docx/failed`）和 `assets` 为筛选前可见报告的统计和资产选项。权限按任务目标、任务与报告快照和关联证据的全部资产校验。分页仍需遍历授权和统计所需的索引字段，仅当前页加载报告明细。
+
+## 调度状态
+
+`GET /api/v1/system/status` 返回进程内的 `schedulers.monitoring` 和 `schedulers.knowledge`，含状态、`last_success_at`、`last_error_at`。等待首次执行为 `waiting`，成功为 `running`，异常为 `error`，调度任务退出为 `stopped`。跳过同步不算成功。队列统计失败时 `diagnostic_scheduler.counts_available=false`，四个计数为 `null`，平台状态降级。`GET /api/health` 仅在上述调度任务退出时返回 `{"status":"degraded"}`，不能代替完整状态检查。
+
+知识库历史回填按页提交发布、运行记录和游标。服务重启后中断的 `queued`、`running` 任务标记为可续跑的失败，须人工续跑。旧的后台执行不能领取取消后重新排队的任务。
 
 ## 监控和资产
 
@@ -36,7 +48,11 @@
 
 待办要求 `dashboard:read`，资产范围、任务证据和拨测历史权限与总览一致。同一资产和指标已转为平台活动告警时，不再把原始触发状态重复计入 `monitoring`。外部告警独立计数。拨测仅计启用目标最近一次可见结果异常的记录，未执行不计入待办。预览和列表均先按严重程度（严重、高危、中危、低危、其他），再按时间倒序（空值在后）、来源及 ID 排序。单次请求的总数和明细共用数据库快照；不同请求之间新增、关闭或更新事项可能改变分页位置。
 
-`GET /api/v1/monitoring/overview` 批量读取可见资产、监控策略、最新快照和已触发的告警计数。缺少策略时与 `/monitoring/fleet` 共用默认值，`updated_at` 为 `null`，读取不会创建策略或提交事务。资产列表只关联凭据摘要，查询不取密文和随机数。
+拨测待办和失败数在分页前核对最近一次结果的可见范围、启用状态、时效、服务上下文与配置。失效的历史结果仍可查看，但不再代表当前异常。
+
+`GET /api/v1/monitoring/overview` 批量读取可见资产、监控策略、最新快照和已触发的告警计数。`stale` 与 `/monitoring/fleet`、综合总览共用时效规则，过期快照不计入当前在线或离线。缺少策略时共用默认值，`updated_at` 为 `null`，读取不会创建策略或提交事务。资产列表只关联凭据摘要，查询不取密文和随机数。
+
+超出时效的采样间隔、维护窗口和相关阈值变更会中断待确认计时，既有活动告警不因此自动解除。内存和交换空间缺测不按满载或零使用率处理。资产连接检查需结合返回的业务结果判断，认证失败或缺少凭据不等同于网络离线。
 
 监控采集遇到 SSH 握手中断时关闭连接并按既有失败格式记录快照，`status` 为 `offline`，`metrics` 为空对象。该状态表示本次 SSH 采集无法取得指标，不能据此认定机器已经关机。定时任务按资产隔离异常。单台资产发生意外错误时，未提交的事务随会话关闭回滚，日志仅记录资产 ID 和异常类型。同轮其余资产与下一轮仍可执行。停机与取消信号保持有效。
 

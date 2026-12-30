@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 def test_operator_cannot_access_admin_writes(client: TestClient, method: str, path: str) -> None:
     client.headers.pop("Authorization", None)
     client.cookies.set(client.app.state.runtime_settings.auth_cookie_name, "review-session")
-    user = SimpleNamespace(username="operator", role="operator", id="operator-id", must_change_password=False)
-    with patch("src.auth.get_session_user", return_value=(None, user)):
+    user = SimpleNamespace(username="operator", role="operator", id="operator-id",
+                           must_change_password=False, asset_scope="all", access_revision=1)
+    with patch("src.auth.get_session_user", return_value=(SimpleNamespace(id="test-session"), user)):
         assert client.request(method, path, json={}).status_code == 403

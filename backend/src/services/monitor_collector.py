@@ -105,7 +105,7 @@ def _cpu_percent(client: paramiko.SSHClient) -> float:
     return round((total - idle) * 100 / total, 1)
 
 
-def _parse_meminfo(value: str) -> dict[str, float | int]:
+def _parse_meminfo(value: str) -> dict[str, object]:
     data: dict[str, int] = {}
     for line in value.splitlines():
         key, separator, tail = line.partition(":")
@@ -115,16 +115,22 @@ def _parse_meminfo(value: str) -> dict[str, float | int]:
             except (ValueError, IndexError):
                 continue
     total = data.get("MemTotal", 0)
-    available = data.get("MemAvailable", data.get("MemFree", 0))
-    swap_total = data.get("SwapTotal", 0)
-    swap_used = max(0, swap_total - data.get("SwapFree", 0))
-    if not total:
+    if total <= 0:
         raise ScanCollectionError("内存指标格式无效")
+    available = data.get("MemAvailable", data.get("MemFree"))
+    used = total - available if available is not None and 0 <= available <= total else None
+    swap_total, swap_free = data.get("SwapTotal"), data.get("SwapFree")
+    if swap_total is not None and swap_total < 0:
+        swap_total = None
+    swap_used = swap_percent = None
+    if swap_total is not None and swap_free is not None and 0 <= swap_free <= swap_total:
+        swap_used = swap_total - swap_free
+        swap_percent = round(swap_used * 100 / swap_total, 1) if swap_total else 0.0
     return {
-        "memory_percent": round((total - available) * 100 / total, 1),
-        "memory_used_bytes": total - available,
+        "memory_percent": round(used * 100 / total, 1) if used is not None else None,
+        "memory_used_bytes": used,
         "memory_total_bytes": total,
-        "swap_percent": round(swap_used * 100 / swap_total, 1) if swap_total else 0.0,
+        "swap_percent": swap_percent,
         "swap_used_bytes": swap_used,
         "swap_total_bytes": swap_total,
     }

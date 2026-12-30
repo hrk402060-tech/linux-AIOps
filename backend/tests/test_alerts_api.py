@@ -7,11 +7,14 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
 
 from src.models.alert import Alert, AlertConnector
+from src.models.auth import User
 from test_diagnostic_grants import login_role
+from test_user_asset_access import grant_features
 from src.services import diagnostic_job_claims, diagnostic_job_worker
 
 
@@ -21,14 +24,6 @@ def _process(client: TestClient, alert: dict) -> dict:
     assert claim is not None
     assert diagnostic_job_worker.execute_claim(client.app.state.session_factory, client.app.state.credential_vault, claim)
     return client.get(f"/api/v1/alerts/{alert['id']}").json()
-
-
-@pytest.fixture(autouse=True)
-def _registered_host_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "src.services.alerts.ssh_host_key_registry.require_registered",
-        lambda *_: Mock(),
-    )
 
 
 def _asset(
@@ -343,6 +338,13 @@ def test_alert_lifecycle_manual_diagnostic_and_incident_conversion(
         'confirmation': alert['id'], 'reason': 'manual rerun'})
     assert rerun.status_code == 202
     assert rerun.json()["status"] == "failed"
+    assert client.post(
+        f"/api/v1/alerts/{alert['id']}/incident",
+        json={"description": "Escalated after human review"},
+    ).status_code == 403
+    operator_id = database_session.scalar(select(User.id).where(User.username == "diagnostic-operator"))
+    assert operator_id is not None
+    grant_features(client, {"id": operator_id}, ["alerts:write", "incidents:write"])
     incident = client.post(
         f"/api/v1/alerts/{alert['id']}/incident",
         json={"description": "Escalated after human review"},
@@ -378,22 +380,20 @@ def test_incident_conversion_rolls_back_linkage_when_final_commit_fails(
     assert refreshed.incident_id is None
 
 
-def test_alert_diagnostic_rejects_unregistered_host_key(
+def test_alert_diagnostic_rejects_invalid_configured_host_key(
     client: TestClient, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr('src.services.diagnostic_grants.require_grant', lambda *_: Mock(revision=1))
     monkeypatch.setattr("src.services.alert_diagnostics.require_authorization", lambda *_: None)
     asset = _asset(client, "alert-key-gate")
     connector = _connector(client)
-    monkeypatch.setattr(
-        "src.services.alerts.ssh_host_key_registry.require_registered",
-        lambda *_: (_ for _ in ()).throw(
-            RuntimeError("未登记 SSH 主机指纹")
-        ),
-    )
     body, headers = _ingest(client, connector, str(asset["id"]))
 
-    with patch("src.services.alert_diagnostics.collect") as collect:
+    with (
+        patch("src.services.diagnostic_transport.configured_host_key", side_effect=ValueError) as host_key,
+        patch("src.services.diagnostic_transport._private_key") as private_key,
+        patch("paramiko.SSHClient") as connection,
+    ):
         response = client.post(
             f"/api/v1/alert-ingest/{connector['id']}",
             content=body,
@@ -407,9 +407,12 @@ def test_alert_diagnostic_rejects_unregistered_host_key(
     assert analysis["evidence"] == {
         "collection_mode": "fixed_read_only_ssh",
         "remediation": "disabled",
-        "error_code": "RuntimeError",
+        "error_code": "host_key_mismatch",
+        "grant_revision": "1",
     }
-    collect.assert_not_called()
+    host_key.assert_called_once()
+    private_key.assert_not_called()
+    connection.assert_not_called()
 
 
 def test_unconfigured_read_only_identity_blocks_before_host_key_and_collection(
@@ -425,7 +428,7 @@ def test_unconfigured_read_only_identity_blocks_before_host_key_and_collection(
     }).status_code == 200
     connector = _connector(client)
     body, headers = _ingest(client, connector, str(asset["id"]))
-    with patch("src.services.alerts.ssh_host_key_registry.require_registered") as host_key:
+    with patch("src.services.diagnostic_transport.configured_host_key") as host_key:
         with patch("src.services.alert_diagnostics.collect") as collect:
             response = client.post(
                 f"/api/v1/alert-ingest/{connector['id']}", content=body, headers=headers,

@@ -34,36 +34,53 @@ const reports = Array.from({ length: 23 }, (_, index) => ({
   status: index < 12 ? 'completed' : 'failed',
 }));
 
+function reportPage(url: string, rows = reports) {
+  const params = new URL(url, 'http://localhost').searchParams;
+  const filtered = rows.filter(item => item.scan_task_name.includes(params.get('q') ?? '')
+    && (!params.has('asset_id') || item.asset_snapshot[0].id === params.get('asset_id'))
+    && (!params.has('status') || item.status === params.get('status'))
+    && (!params.has('format') || item.format === params.get('format')));
+  const offset = Number(params.get('offset'));
+  return { total: filtered.length, items: filtered.slice(offset, offset + Number(params.get('limit'))),
+    assets: rows.flatMap(item => item.asset_snapshot).filter((v, i, a) => a.findIndex(b => b.id === v.id) === i),
+    summary: { total: rows.length, pdf: rows.filter(row => row.format === 'pdf').length,
+      docx: rows.filter(row => row.format === 'docx').length, failed: rows.filter(row => row.status === 'failed').length } };
+}
+const firstPage = '/api/v1/reports?offset=0&limit=10';
+
 async function openThirdPage() {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json(reports)));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(reportPage(url))));
   render(<ReportsPage canReadTasks={false} />);
   fireEvent.click(await screen.findByTitle('3'));
-  expect(screen.getByText('测试扫描 21')).toBeVisible();
+  expect(await screen.findByText('测试扫描 21')).toBeVisible();
 }
 
 describe('ReportsPage', () => {
   beforeEach(() => {
     sessionStorage.setItem('sentinel-session-token', 'test-token');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response([report])).mockResolvedValueOnce(response([scan])));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(reportPage(firstPage, [report]))).mockResolvedValueOnce(response([scan])));
   });
   afterEach(() => { sessionStorage.clear(); vi.unstubAllGlobals(); });
 
   it('starts new searches on page one even when matching 12 of 23 reports', async () => {
     await openThirdPage();
     fireEvent.change(screen.getByPlaceholderText('搜索任务、资产名或 IP'), { target: { value: '生产' } });
-    expect(screen.getByText('生产扫描 1')).toBeVisible();
+    expect(await screen.findByText('生产扫描 1')).toBeVisible();
     expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(10);
     expect(screen.queryByTitle('3')).not.toBeInTheDocument();
   });
 
   it('keeps the filtered page on refresh and navigation until the search is cleared', async () => {
     const updated = reports.map(item => ({ ...item, scan_task_name: `${item.scan_task_name} 更新` }));
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(reports)).mockResolvedValueOnce(response(updated)));
+    let rows = reports;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(reportPage(url, rows))));
     const view = render(<ReportsPage canReadTasks={false} />);
     fireEvent.change(screen.getByPlaceholderText('搜索任务、资产名或 IP'), { target: { value: '生产' } });
     await screen.findByText('生产扫描 1');
     fireEvent.click(screen.getByTitle('2'));
+    await screen.findByText('生产扫描 11');
     expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(2);
+    rows = updated;
     fireEvent.click(screen.getByLabelText('刷新'));
     expect(await screen.findByText('生产扫描 11 更新')).toBeVisible();
     view.unmount();
@@ -72,7 +89,7 @@ describe('ReportsPage', () => {
     expect(screen.getByText('生产扫描 11 更新')).toBeVisible();
     expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(2);
     fireEvent.change(screen.getByPlaceholderText('搜索任务、资产名或 IP'), { target: { value: '' } });
-    expect(screen.getByText('生产扫描 1 更新')).toBeVisible();
+    expect(await screen.findByText('生产扫描 1 更新')).toBeVisible();
   });
 
   it.each([
@@ -83,13 +100,13 @@ describe('ReportsPage', () => {
     await openThirdPage();
     fireEvent.mouseDown(screen.getByText(filter));
     fireEvent.click(await screen.findByText(option, { selector: '.ant-select-item-option-content' }));
-    expect(screen.getByText('生产扫描 1')).toBeVisible();
+    expect(await screen.findByText('生产扫描 1')).toBeVisible();
     expect(screen.getAllByLabelText(/^预览 /)).toHaveLength(10);
     expect(screen.queryByTitle('3')).not.toBeInTheDocument();
   });
 
   it('does not wait for task choices or show placeholder totals', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json([report]))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(reportPage(firstPage, [report])))
       .mockReturnValue(new Promise(() => undefined)));
     const view = render(<ReportsPage />);
     expect(screen.queryByText('报告总数')).not.toBeInTheDocument();

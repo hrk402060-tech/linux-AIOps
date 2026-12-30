@@ -37,13 +37,6 @@ def sync_source(
     adapter = SOURCE_ADAPTERS.get(source.name)
     if adapter is None:
         raise knowledge.KnowledgeConflictError("该数据源没有官方适配器")
-    run = knowledge_publish.start_source_run(session, source, "official_https_api")
-    try:
-        package = adapter(batch_size)
-        knowledge_publish.publish_source_package(
-            session, source, package, run, "official-https-adapter",
-        )
-        return run
-    except (knowledge.KnowledgeImportError, ValueError) as exc:
-        knowledge_publish.fail_source_run(session, run, str(exc))
-        raise knowledge.KnowledgeImportError(str(exc)) from exc
+    return knowledge_publish.sync_official_package(
+        session, source, adapter, batch_size, "official-https-adapter",
+    )

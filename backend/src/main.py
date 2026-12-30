@@ -74,6 +74,7 @@ from src.services import platform_settings
 from src.services.scan_schedules import run_scheduler as run_scan_schedule_scheduler
 from src.services.alert_notification_delivery import run_scheduler as run_notification_scheduler
 from src.services.platform_data_worker import run_scheduler as run_data_scheduler
+from src.services.scheduler_health import SchedulerHealth
 
 PROJECT_NAME = "app-linux-vuln-sentinel"
 
@@ -115,13 +116,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         scheduler = asyncio.create_task(run_scheduler(
             session_factory, runtime_settings.trusted_key_map,
             runtime_settings.connector_map, runtime_settings.knowledge_sync_interval_seconds,
-            stop_event,
+            stop_event, application.state.scheduler_health,
         ))
         monitoring_scheduler = asyncio.create_task(run_monitoring_scheduler(
             session_factory, application.state.credential_vault,
             lambda: application.state.platform_runtime["connection"]["collection_interval_seconds"],
-            stop_event,
+            stop_event, application.state.scheduler_health,
         ))
+        application.state.scheduler_tasks = {"monitoring": monitoring_scheduler, "knowledge": scheduler}
         scan_schedule_scheduler = asyncio.create_task(run_scan_schedule_scheduler(
             session_factory, application.state.credential_vault, stop_event,
         ))
@@ -172,6 +174,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             platform_data_router, notification_channels_router):
         application.include_router(settings_router, prefix="/api/v1")
     application.state.session_factory = session_factory
+    application.state.scheduler_health = SchedulerHealth()
+    application.state.scheduler_tasks = {}
     application.state.api_admin_token = runtime_settings.api_admin_token.get_secret_value()
     application.state.runtime_settings = runtime_settings
     platform_settings.apply_runtime(application, platform_settings.defaults(runtime_settings))
@@ -281,7 +285,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        stopped = any(task.done() for task in application.state.scheduler_tasks.values())
+        return {"status": "degraded" if stopped else "ok"}
 
     @application.get("/api/v1/system/preferences", dependencies=[Depends(require_authenticated)])
     def preferences() -> dict[str, object]:

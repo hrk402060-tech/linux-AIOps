@@ -248,6 +248,7 @@ def test_auditor_is_read_only_and_operator_cannot_archive(
 ) -> None:
     _activate_admin(auth_client)
     business = _create_business(auth_client)
+    grants = []
     for username, role in (("ops-user", "operator"), ("audit-user", "auditor")):
         created = auth_client.post(
             "/api/v1/auth/users",
@@ -259,6 +260,15 @@ def test_auditor_is_read_only_and_operator_cannot_archive(
             },
         )
         assert created.status_code == 201
+        grants.append({
+            "user_id": created.json()["id"], "role_ids": [], "group_ids": [],
+            "permissions": ["cmdb:write"] if role == "operator" else ["cmdb:read"],
+        })
+    policy = "/api/v1/auth/access-policy"
+    assert auth_client.put(
+        policy, headers={"If-Match": auth_client.get(policy).json()["revision"]},
+        json={"roles": [], "groups": [], "users": grants},
+    ).status_code == 200
     auth_client.post("/api/v1/auth/logout")
     _login(auth_client, "ops-user", "Operator-Password-2026")
     assert auth_client.patch(

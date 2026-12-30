@@ -92,6 +92,7 @@ class MonitoringAssetResponse(BaseModel):
     asset_name: str
     host: str
     latest_snapshot: MonitoringSnapshotResponse | None
+    stale: bool
     active_alerts: int
     policy: MonitoringPolicyResponse
 

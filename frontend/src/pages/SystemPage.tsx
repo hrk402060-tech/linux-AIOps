@@ -23,6 +23,7 @@ import { PASSWORD_POLICY_MESSAGE, validatePassword } from '../passwordPolicy';
 import { RevokeUserSessionsModal, UserSessionsModal } from '../components/UserSessionsModal';
 import { UserMfaModal } from '../components/UserMfaModal';
 import { useUserMfa } from '../hooks/useUserMfa';
+import { useDialogTarget } from '../hooks/useDialogTarget';
 import { IdentityBindingsPanel } from '../components/settings/IdentityBindingsPanel';
 import { FeatureAccessPanel } from '../components/FeatureAccessPanel';
 
@@ -34,7 +35,7 @@ function duration(seconds: number) {
 
 const roleLabels = { admin: '管理员', operator: '操作员', auditor: '审计员' };
 
-interface SystemPageProps { currentUser: AuthUser; onLogout?: () => void; usersOnly?: boolean }
+interface SystemPageProps { currentUser: AuthUser; onLogout?: () => void; usersOnly?: boolean; onRecoveryCodes?: (codes: string[]) => void }
 
 export function SystemPage(props: SystemPageProps) {
   const { currentUser, usersOnly } = props;
@@ -69,7 +70,7 @@ export function SystemPage(props: SystemPageProps) {
   </section>;
 }
 
-function UserManagement({ currentUser, onLogout, usersOnly, users, userLoading, userError, loadUsers, assets, assetsLoading, assetsError }:
+function UserManagement({ currentUser, onLogout, onRecoveryCodes, usersOnly, users, userLoading, userError, loadUsers, assets, assetsLoading, assetsError }:
   SystemPageProps & { users: AuthUser[]; userLoading: boolean; userError: Error | null; loadUsers: () => Promise<void>;
     assets: Asset[]; assetsLoading: boolean; assetsError: Error | null }) {
   const [featureAccessOpen, setFeatureAccessOpen] = useState(false);
@@ -87,26 +88,35 @@ function UserManagement({ currentUser, onLogout, usersOnly, users, userLoading, 
   const [resetForm] = Form.useForm<{ password: string; must_change_password: boolean }>();
   const [accessForm] = Form.useForm<{ confirmation: string; reason: string }>();
   const [messages, holder] = message.useMessage();
-  const mfa = useUserMfa({ currentUser, loadUsers, messages, onLogout });
+  const mfa = useUserMfa({ currentUser, loadUsers, messages, onLogout, onRecoveryCodes });
+  const accessDialog = useDialogTarget();
+  const closeAccess = () => {
+    accessDialog.close();
+    setAccessTarget(null);
+    setAccess(null);
+    setAccessEntries([]);
+    setAccessScope('assigned');
+    setAccessLoading(false);
+    setAccessSaving(false);
+    accessForm.resetFields();
+  };
   const openAccess = async (user: AuthUser) => {
+    closeAccess();
+    const session = accessDialog.open(user.id);
     setAccessTarget(user);
     setAccessLoading(true);
-    accessForm.resetFields();
     try {
       const result = await getUserAssetAccess(user.id);
+      if (!session.current()) return;
+      if (result.user_id !== user.id) throw new Error('返回的资产权限与当前用户不符');
       setAccess(result);
       setAccessScope(result.asset_scope);
       setAccessEntries(result.entries);
     } catch (error) {
-      setAccessTarget(null);
+      if (!session.current()) return;
+      closeAccess();
       messages.error(error instanceof Error ? error.message : '资产权限加载失败');
-    } finally { setAccessLoading(false); }
-  };
-  const closeAccess = () => {
-    setAccessTarget(null);
-    setAccess(null);
-    setAccessEntries([]);
-    accessForm.resetFields();
+    } finally { if (session.current()) setAccessLoading(false); }
   };
   const setAssetView = (assetId: string, enabled: boolean) => {
     setAccessEntries((items) => {
@@ -122,7 +132,9 @@ function UserManagement({ currentUser, onLogout, usersOnly, users, userLoading, 
     )));
   };
   const submitAccess = async (values: { confirmation: string; reason: string }) => {
-    if (!accessTarget || !access) return;
+    if (!accessTarget || access?.user_id !== accessTarget.id || accessLoading) return;
+    const session = accessDialog.startSave(accessTarget.id);
+    if (!session) return;
     setAccessSaving(true);
     try {
       await updateUserAssetAccess(accessTarget.id, {
@@ -130,11 +142,16 @@ function UserManagement({ currentUser, onLogout, usersOnly, users, userLoading, 
         expected_revision: access.revision, reason: values.reason,
         confirmation: values.confirmation,
       });
+      if (!session.current()) return;
       messages.success('资产权限已保存，旧 SSH 票据已失效');
       closeAccess();
       await loadUsers();
-    } catch (error) { messages.error(error instanceof Error ? error.message : '资产权限保存失败'); }
-    finally { setAccessSaving(false); }
+    } catch (error) {
+      if (session.current()) messages.error(error instanceof Error ? error.message : '资产权限保存失败');
+    } finally {
+      session.saving = false;
+      if (session.current()) setAccessSaving(false);
+    }
   };
   const submitUser = async (values: UserCreate) => {
     try {
@@ -247,7 +264,7 @@ function UserManagement({ currentUser, onLogout, usersOnly, users, userLoading, 
       width={720}
     >
       <Spin spinning={accessLoading}>
-        <Form form={accessForm} layout="vertical" onFinish={(values) => void submitAccess(values)} style={{ marginTop: 16 }}>
+        <Form form={accessForm} layout="vertical" disabled={accessLoading || accessSaving} onFinish={(values) => void submitAccess(values)} style={{ marginTop: 16 }}>
           <Form.Item label="资产范围">
             <Select value={accessScope} onChange={(value: 'all' | 'assigned') => { setAccessScope(value); if (value === 'all') setAccessEntries([]); }} options={[{ value: 'assigned', label: '指定资产' }, { value: 'all', label: '全部资产' }]} />
           </Form.Item>

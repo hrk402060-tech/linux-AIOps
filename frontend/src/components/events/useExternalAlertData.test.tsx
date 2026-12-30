@@ -61,7 +61,7 @@ describe('external alert authoritative data', () => {
     const pending = new Promise<ExternalAlert>((resolve) => { finish = resolve; });
     vi.mocked(getExternalAlert).mockResolvedValueOnce(first).mockReturnValueOnce(pending);
     const filters = { asset_id: 'asset-2' };
-    const { result } = renderHook(() => useExternalAlertData(filters, 1, vi.fn()));
+    const { result } = renderHook(() => useExternalAlertData(filters, null, vi.fn()));
     await act(async () => { await result.current.showDetail(first); });
     act(() => { void result.current.showDetail({ id: second.id, asset_id: second.asset_id }); });
     expect(result.current.detail).toBeNull();
@@ -69,7 +69,7 @@ describe('external alert authoritative data', () => {
     await act(async () => { finish(second); await pending; });
     expect(result.current.detail?.alert).toBe(second);
     expect(result.current.detailAuthoritative).toBe(true);
-    expect(getExternalAlerts).toHaveBeenCalledWith({ asset_id: 'asset-2', offset: '0', limit: '20' });
+    expect(getExternalAlerts).toHaveBeenCalledWith({ asset_id: 'asset-2', offset: '0', limit: '20' }, expect.any(AbortSignal));
   });
 
   it.each(['id', 'asset_id'] as const)('rejects mismatched detail %s rather than opening unrelated evidence', async (field) => {
@@ -79,7 +79,7 @@ describe('external alert authoritative data', () => {
     vi.mocked(getExternalAlert).mockResolvedValueOnce(expected)
       .mockResolvedValueOnce({ ...expected, [field]: 'other' });
     const errors = vi.fn(), filters = {};
-    const { result } = renderHook(() => useExternalAlertData(filters, 1, errors));
+    const { result } = renderHook(() => useExternalAlertData(filters, null, errors));
     await act(async () => { await result.current.showDetail({ id: 'alert-1', asset_id: 'asset-1' }); });
     expect(result.current.detail?.alert.id).toBe('alert-1');
     await act(async () => { await result.current.showDetail({ id: 'alert-1', asset_id: 'asset-1' }); });
@@ -95,7 +95,7 @@ describe('external alert authoritative data', () => {
     vi.mocked(getExternalAlert).mockResolvedValueOnce(alert)
       .mockRejectedValueOnce(Object.assign(new Error('告警不可访问'), { status }));
     const errors = vi.fn(), filters = {};
-    const { result } = renderHook(() => useExternalAlertData(filters, 1, errors));
+    const { result } = renderHook(() => useExternalAlertData(filters, null, errors));
     await act(async () => { await result.current.showDetail(alert); });
     expect(result.current.detail?.alert.id).toBe(alert.id);
     await act(async () => { await result.current.showDetail(alert); });
@@ -111,7 +111,7 @@ describe('external alert authoritative data', () => {
     const pending = new Promise<ExternalAlert>((resolve) => { finish = resolve; });
     vi.mocked(getExternalAlert).mockReturnValue(pending);
     const filters = {}, alert = { id: 'alert-1' } as ExternalAlert;
-    const { result } = renderHook(() => useExternalAlertData(filters, 1, vi.fn()));
+    const { result } = renderHook(() => useExternalAlertData(filters, null, vi.fn()));
     act(() => { void result.current.showDetail(alert); result.current.closeDetail(); });
     await act(async () => { finish(alert); await pending; });
     expect(result.current.detail).toBeNull();
@@ -123,7 +123,7 @@ describe('external alert authoritative data', () => {
     const pending = new Promise<{ total: number; items: ExternalAlert[] }>((resolve) => { finish = resolve; });
     vi.mocked(getExternalAlerts).mockReturnValue(pending);
     const filters = {};
-    const { result } = renderHook(() => useExternalAlertData(filters, 1, vi.fn()));
+    const { result } = renderHook(() => useExternalAlertData(filters, null, vi.fn()));
     act(() => { void result.current.refresh(); void result.current.refresh(); });
     expect(getExternalAlerts).toHaveBeenCalledTimes(1);
     await act(async () => { finish({ total: 0, items: [] }); await pending; });
@@ -139,7 +139,7 @@ describe('external alert authoritative data', () => {
     const second = { id: 'alert-2', title: '当前告警' } as ExternalAlert;
     vi.mocked(getExternalAlert).mockImplementation((id) => id === first.id ? pending : Promise.resolve(second));
     const filters = {};
-    const { result } = renderHook(() => useExternalAlertData(filters, 1, vi.fn()));
+    const { result } = renderHook(() => useExternalAlertData(filters, null, vi.fn()));
     act(() => { void result.current.showDetail(first); void result.current.showDetail(second); });
     await waitFor(() => expect(result.current.detail?.alert.id).toBe(second.id));
     await act(async () => { finish(first); await pending; });

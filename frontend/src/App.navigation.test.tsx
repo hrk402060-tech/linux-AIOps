@@ -390,14 +390,15 @@ describe('App navigation authentication boundary', () => {
 
   it.each(['logout', 'session-expired'])('nav_ssh_auth: %s removes the previous user fallback action', async (action) => {
     render(<ConfigProvider theme={{ token: { motion: false } }}><App /></ConfigProvider>);
-    await userEvent.click(await screen.findByRole('button', { name: '打开测试资产终端' }));
-    await screen.findByRole('button', { name: '在当前页打开 SSH' });
+    await userEvent.click(await screen.findByText('打开测试资产终端', { selector: 'button' }));
+    const fallback = await screen.findByText('在当前页打开 SSH');
+    expect(fallback.closest('button')).toBeEnabled();
     if (action === 'logout') {
-      await userEvent.click(screen.getByRole('button', { name: '用户菜单' }));
+      await userEvent.click(screen.getByLabelText('用户菜单'));
       await userEvent.click(screen.getByRole('menuitem', { name: '退出登录' }));
     }
     else act(() => { window.dispatchEvent(new Event('sentinel:session-expired')); });
-    await userEvent.click(await screen.findByRole('button', { name: '测试登录' }));
+    await userEvent.click(await screen.findByText('测试登录', { selector: 'button' }));
     expect(await screen.findByText('总览测试页')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '在当前页打开 SSH' })).not.toBeInTheDocument();
     expect(screen.queryByText('终端测试页 asset-99')).not.toBeInTheDocument();

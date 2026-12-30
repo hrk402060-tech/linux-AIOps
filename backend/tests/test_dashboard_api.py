@@ -254,16 +254,11 @@ def test_dashboard_aggregates_platform_attention_queue(
         expected_status=200, timeout_seconds=3, status="active",
         operator_username="admin", created_at=now,
     )
-    run = HttpProbeRun(
-        id=str(uuid4()), probe_id=probe.id, business_id=business.id,
-        application_id=application.id, service_id=service.id, asset_id=asset.id,
-        status="error", latency_ms=3000, error_code="timeout",
-        config_snapshot={}, operator_username="admin", trace_id=str(uuid4()),
-        checked_at=now,
-    )
+    run = _probe_run(probe, business, application, service, "unhealthy", now)
     failed_scan = _task("task-failed-platform", "生产巡检", ScanStatus.FAILED, now, 0)
     database_session.add_all([
         asset, business, application, service, connector, alert, incident,
+        CmdbServiceAsset(service_id=service.id, asset_id=asset.id),
         probe, run, failed_scan,
         MonitoringAlertState(
             id=str(uuid4()), asset_id=asset.id, metric="memory_percent",
@@ -299,18 +294,20 @@ def test_dashboard_uses_latest_probe_result(
     )
     runs = [
         _probe_run(
-            probe, business, application, service, "error",
+            probe, business, application, service, "unhealthy",
             now - timedelta(minutes=5),
         ),
         _probe_run(probe, business, application, service, "healthy", now),
     ]
-    database_session.add_all([asset, business, application, service, probe, *runs])
+    database_session.add_all([asset, business, application, service, probe, *runs,
+                              CmdbServiceAsset(service_id=service.id, asset_id=asset.id)])
     database_session.commit()
 
     body = client.get("/api/v1/dashboard").json()
 
     assert body["operations"]["active_probes"] == 1
     assert body["operations"]["failing_probes"] == 0
+    assert body["operations"]["unobserved_probes"] == 0
     assert all(item["kind"] != "probe" for item in body["attention_items"])
 
 
@@ -446,9 +443,11 @@ def _probe_run(
     return HttpProbeRun(
         id=str(uuid4()), probe_id=probe.id, business_id=business.id,
         application_id=application.id, service_id=service.id,
-        asset_id=probe.asset_id, status=status, latency_ms=20,
-        error_code="timeout" if status == "error" else None,
-        config_snapshot={}, operator_username="admin", trace_id=str(uuid4()),
+        asset_id=probe.asset_id, api_id=probe.api_id, status=status, latency_ms=20,
+        error_code="timeout" if status == "unhealthy" else None,
+        config_snapshot={key: getattr(probe, key) for key in (
+            "url", "method", "expected_status", "timeout_seconds",
+        )}, operator_username="admin", trace_id=str(uuid4()),
         checked_at=checked_at,
     )
 

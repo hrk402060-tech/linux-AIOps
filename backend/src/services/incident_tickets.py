@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -45,7 +45,8 @@ def create_ticket(
         description=payload.description, priority=payload.priority,
         status="open", assignee_user_id=assignee.id if assignee else None,
         assignee_username=assignee.username if assignee else None,
-        due_at=payload.due_at, created_by=operator,
+        due_at=payload.due_at.astimezone(timezone.utc) if payload.due_at else None,
+        created_by=operator,
     )
     session.add(ticket)
     session.add(IncidentTimeline(
@@ -68,16 +69,31 @@ def update_ticket(
     incident = incidents.get_incident(
         session, ticket.incident_id, visible_asset_ids=visible_asset_ids,
     )
+    if (
+        payload.expected_status is not None and payload.expected_status != ticket.status
+        or payload.expected_updated_at is not None and payload.expected_updated_at != _aware(ticket.updated_at)
+    ):
+        raise incidents.IncidentConflictError("工单状态已变化，请刷新后重试")
     if payload.status not in TICKET_TRANSITIONS.get(ticket.status, set()):
         raise incidents.IncidentConflictError(
             f"Invalid ticket transition: {ticket.status} -> {payload.status}"
         )
     now = datetime.now(timezone.utc)
     previous = ticket.status
-    ticket.status = payload.status
-    ticket.updated_at = now
-    if payload.status in {"resolved", "closed"}:
-        ticket.resolved_at = now
+    changes: dict[str, object] = {"status": payload.status, "updated_at": now}
+    if payload.status == "resolved":
+        changes["resolved_at"] = now
+    elif payload.status == "in_progress" or previous != "resolved":
+        changes["resolved_at"] = None
+    result = session.execute(
+        update(IncidentTicket).where(
+            IncidentTicket.id == ticket_id, IncidentTicket.status == previous,
+            IncidentTicket.updated_at == ticket.updated_at,
+        ).values(**changes).execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        session.rollback()
+        raise incidents.IncidentConflictError("工单状态已变化，请刷新后重试")
     session.add(IncidentTimeline(
         incident_id=incident.id, previous_status=incident.status,
         status=incident.status,
@@ -96,7 +112,11 @@ def serialize_ticket(ticket: IncidentTicket) -> dict[str, object]:
 def _serialize(ticket: IncidentTicket) -> dict[str, object]:
     now = datetime.now(timezone.utc)
     due = _aware(ticket.due_at) if ticket.due_at else None
-    finished = _aware(ticket.resolved_at) if ticket.resolved_at else None
+    resolved = (_aware(ticket.resolved_at)
+                if ticket.status in {"resolved", "closed"} and ticket.resolved_at else None)
+    # Closed is terminal. Its last update is the closure, not necessarily the resolution.
+    closed = _aware(ticket.updated_at) if ticket.status == "closed" else None
+    finished = resolved or closed
     if due is None:
         sla_status = "on_track"
     elif finished is not None:
@@ -110,7 +130,10 @@ def _serialize(ticket: IncidentTicket) -> dict[str, object]:
     return {
         column.name: getattr(ticket, column.name)
         for column in ticket.__table__.columns
-    } | {"sla_status": sla_status}
+    } | {
+        "sla_status": sla_status, "due_at": due, "resolved_at": resolved,
+        "closed_at": closed, "updated_at": _aware(ticket.updated_at),
+    }
 
 
 def _assignee(session: Session, user_id: str | None) -> User | None:

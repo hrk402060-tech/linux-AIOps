@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from src.models.alert import Alert, AlertConnector
 from src.models.baseline import BaselineStatus, BaselineTask
-from src.models.cmdb import CmdbServiceAsset
+from src.models.cmdb import CmdbServiceApi, CmdbServiceAsset
 from src.models.credential_risk import CredentialRiskStatus, CredentialRiskTask
 from src.models.exposure import ExposureStatus, ExposureTask
 from src.models.incident import Incident
@@ -43,11 +43,12 @@ def test_oldest_probe_beyond_500_included_without_counting_old_failures(
     asset, business, application, service = _probe_context("large")
     probes = [_probe(asset.id, service.id, now - timedelta(minutes=i)) for i in range(503)]
     probes[0].status = "disabled"
-    failure = _probe_run(probes[-1], business, application, service, "error", now)
+    failure = _probe_run(probes[-1], business, application, service, "unhealthy", now)
     database_session.add_all([
         asset, business, application, service, *probes, failure,
-        _probe_run(probes[0], business, application, service, "error", now),
-        _probe_run(probes[1], business, application, service, "error", now - timedelta(seconds=1)),
+        CmdbServiceAsset(service_id=service.id, asset_id=asset.id),
+        _probe_run(probes[0], business, application, service, "unhealthy", now),
+        _probe_run(probes[1], business, application, service, "unhealthy", now - timedelta(seconds=1)),
         _probe_run(probes[1], business, application, service, "healthy", now),
     ])
     database_session.commit()
@@ -62,6 +63,48 @@ def test_oldest_probe_beyond_500_included_without_counting_old_failures(
     }
 
 
+def test_dashboard_filters_invalid_evidence_before_paging_without_losing_history(
+    client: TestClient, database_session: Session,
+) -> None:
+    now = datetime.now(timezone.utc)
+    asset, business, app, service = _probe_context("current")
+    api = CmdbServiceApi(id=str(uuid4()), service_id=service.id, http_method="HEAD",
+                         path="/health", code="current", name="current")
+    database_session.add_all([asset, business, app, service, api,
+                              CmdbServiceAsset(asset_id=asset.id, service_id=service.id)])
+    probes = [_probe(asset.id, service.id, now) for _ in range(9)]
+    probes[0].api_id = probes[1].api_id = api.id
+    probes[0].url += "?sample=1"
+    probes[1].url += "z"
+    runs = [_probe_run(p, business, app, service, "unhealthy", now - timedelta(seconds=i))
+            for i, p in enumerate(probes)]
+    runs[2].checked_at = runs[3].checked_at = now - timedelta(hours=2)
+    runs[3].status = "healthy"
+    probes[4].timeout_seconds += 1
+    runs[5].business_id = str(uuid4())
+    runs[6].checked_at = now + timedelta(minutes=2)
+    runs[7].status = "error"
+    runs[8].checked_at = now - timedelta(minutes=20)
+    previous = _probe_run(probes[4], business, app, service, "unhealthy", now - timedelta(minutes=1))
+    database_session.add_all([*probes, *runs, previous])
+    database_session.commit()
+    for interval, expected in ((300, [runs[0].id]), (600, [runs[0].id, runs[8].id])):
+        client.app.state.platform_runtime["connection"]["collection_interval_seconds"] = interval
+        listed = client.get("/api/v1/probes").json()["items"]
+        assert {row["latest_run"]["id"] for row in listed} == {run.id for run in runs}
+        assert {row["latest_run"]["id"] for row in listed if row["current_status"] == "failed"} == set(expected)
+        for url in (OPERATIONS, "/api/v1/dashboard"):
+            body = client.get(url).json()
+            assert body["operations"]["active_probes"] == len(probes)
+            assert body["operations"]["unobserved_probes"] == len(probes) - len(expected)
+            assert body["operations"]["failing_probes"] == body["attention_total"] == len(expected)
+            assert [item["id"] for item in body["attention_items"]] == expected
+        for offset in range(len(expected) + 1):
+            page = client.get(f"{PATH}?kind=probe&limit=1&offset={offset}").json()
+            assert page["total"] == len(expected)
+            assert [item["id"] for item in page["items"]] == expected[offset:offset + 1]
+
+
 def test_scoped_probe_checks_both_target_and_historical_evidence(
     client: TestClient, database_session: Session,
 ) -> None:
@@ -69,7 +112,7 @@ def test_scoped_probe_checks_both_target_and_historical_evidence(
     now = datetime.now(timezone.utc)
     _, business, application, service = _probe_context("history")
     probe = _probe(allowed, service.id, now)
-    visible = _probe_run(probe, business, application, service, "error", now - timedelta(seconds=1))
+    visible = _probe_run(probe, business, application, service, "unhealthy", now - timedelta(seconds=1))
     foreign = _probe_run(probe, business, application, service, "healthy", now)
     foreign.asset_id = hidden
     link = CmdbServiceAsset(id=str(uuid4()), service_id=service.id, asset_id=allowed)
@@ -194,6 +237,7 @@ def test_postgresql_large_scope_uses_bounded_bind_parameters() -> None:
     compiled = query.compile(dialect=psycopg.dialect(), compile_kwargs={"render_postcompile": True})
     assert len(compiled.params) < 150
     assert "unnest(" in str(compiled)
+    assert "strpos(" in str(compiled) and "instr(" not in str(compiled)
     assert {len(v) for v in compiled.params.values() if isinstance(v, list)} >= {14000, 33000}
 
 
@@ -204,4 +248,5 @@ def test_mysql_attention_preserves_source_key_and_enum_bindings() -> None:
     assert "concat(monitoring_alert_states.asset_id, ':', monitoring_alert_states.metric)" in sql
     assert "scan_tasks.status = 'failed'" in sql
     assert "baseline_tasks.status = 'FAILED'" in sql
+    assert "instr(" in sql and "strpos(" not in sql
     assert "unnest(" not in sql

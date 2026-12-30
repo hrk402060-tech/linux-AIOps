@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
@@ -19,6 +20,7 @@ from src.services import settings_repository
 
 router = APIRouter(prefix="/system", tags=["system"])
 SYSTEM_HEALTH_STALE_AFTER_SECONDS = 300
+logger = logging.getLogger(__name__)
 
 
 @router.get("/status")
@@ -29,29 +31,43 @@ def read_status(request: Request, session: Session = Depends(get_session)) -> di
     try:
         session.execute(text("SELECT 1"))
     except Exception:
+        session.rollback()
         database_status = "unavailable"
     revision = None
     try:
         revision = session.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar_one_or_none()
     except Exception:
+        session.rollback()
         revision = None
     engine = str(session.get_bind().dialect.name)
     scheduler_health = request.app.state.diagnostic_scheduler_health.snapshot()
-    queue_counts = {'queued': 0, 'running': 0, 'retry_wait': 0, 'active_slots': 0}
+    schedulers = request.app.state.scheduler_health.snapshot()
+    for name, task in request.app.state.scheduler_tasks.items():
+        if task.done():
+            schedulers[name]["status"] = "stopped"
     try:
-        queue_counts.update({
+        queue_counts = {
             'queued': session.scalar(select(func.count()).select_from(DiagnosticJob).where(
-                DiagnosticJob.status == 'queued')) or 0,
+                DiagnosticJob.status == 'queued')),
             'running': session.scalar(select(func.count()).select_from(DiagnosticJob).where(
-                DiagnosticJob.status == 'running')) or 0,
+                DiagnosticJob.status == 'running')),
             'retry_wait': session.scalar(select(func.count()).select_from(DiagnosticJob).where(
-                DiagnosticJob.status == 'retry_wait')) or 0,
+                DiagnosticJob.status == 'retry_wait')),
             'active_slots': session.scalar(select(func.count()).select_from(DiagnosticSlot).where(
-                DiagnosticSlot.job_id.is_not(None))) or 0,
-        })
-    except Exception:
-        queue_counts = {'queued': 0, 'running': 0, 'retry_wait': 0, 'active_slots': 0}
+                DiagnosticSlot.job_id.is_not(None))),
+        }
+        counts_available = all(value is not None for value in queue_counts.values())
+    except Exception as exc:
+        session.rollback()
+        logger.warning("Diagnostic queue counts unavailable: %s", type(exc).__name__)
+        counts_available = False
+    if not counts_available:
+        queue_counts = dict.fromkeys(("queued", "running", "retry_wait", "active_slots"))
     health = _health_snapshot(database_status, scheduler_health)
+    if database_status == "ok" and (
+        not counts_available or any(s["status"] in {"stopped", "error"} for s in schedulers.values())
+    ):
+        health["status"] = "degraded"
     return {
         "database_status": database_status, "database_engine": engine,
         "schema_revision": revision,
@@ -64,7 +80,8 @@ def read_status(request: Request, session: Session = Depends(get_session)) -> di
             "credential_encryption": "AES-256-GCM",
             "authentication": "password_session",
         },
-        "diagnostic_scheduler": {**scheduler_health, **queue_counts},
+        "diagnostic_scheduler": {**scheduler_health, **queue_counts, "counts_available": counts_available},
+        "schedulers": schedulers,
         "health": health,
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }

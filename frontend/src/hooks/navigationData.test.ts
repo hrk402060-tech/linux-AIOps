@@ -73,7 +73,7 @@ it('warms the last applied incident filters and page, ignoring unsubmitted searc
   vi.stubGlobal('fetch', http);
   renderHook(() => usePageState('incidents:filters', { query: 'app', severity: 'high', status: 'open' })).unmount();
   renderHook(() => usePageState('incidents:query', 'unfinished draft')).unmount();
-  renderHook(() => usePageState('incidents:page', 3)).unmount();
+  renderHook(() => usePageState('incidents:page', { requested: 3, displayed: 3 })).unmount();
   await warmPage('incidents', user);
   expect(http).not.toHaveBeenCalled();
   const reader = { ...user, permissions: ['incidents:read'] };

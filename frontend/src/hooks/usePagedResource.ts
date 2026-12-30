@@ -1,18 +1,18 @@
-import { useCallback, useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect } from 'react';
 import { keyOf, type Policy, type ResourceKey } from './resourceStore';
-import { useResource } from './useResource';
+import { usePageState, useResource } from './useResource';
 
-type Options = Policy & { enabled?: boolean; volatile?: boolean };
+type Options = Policy & { enabled?: boolean; volatile?: boolean; pollMs?: number; pageStateKey?: string | null };
 
 export function usePagedResource<T>(
   key: ResourceKey, load: (page: number, signal: AbortSignal) => Promise<T>, options: Options = {},
 ) {
   const { enabled = true, volatile = true, maxAgeMs = 60_000, staleMs } = options;
   const scope = keyOf([key, enabled]);
-  const [position, setPosition] = useState({ scope, requested: 1, displayed: 1 });
+  const [position, setPosition] = usePageState(options.pageStateKey ?? null, { scope, requested: 1, displayed: 1 });
   const { requested, displayed } = position.scope === scope ? position : { requested: 1, displayed: 1 };
   const query = useResource([...key, requested], signal => load(requested, signal),
-    { enabled, volatile, maxAgeMs, staleMs });
+    { enabled, volatile, maxAgeMs, staleMs, pollMs: options.pollMs });
   const status = query.error && 'status' in query.error ? Number(query.error.status) : 0;
   const removed = [401, 403, 404, 410].includes(status);
   // Keep the previous subscription only until the new page is ready. This also

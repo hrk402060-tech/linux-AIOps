@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { getAssets } from '../api/assets';
+import { assetCheckState } from '../utils/assets';
 import type { Asset, AssetStatus } from '../types/asset';
 import { resourceGeneration, updateResource } from './resourceStore';
 import { usePageState, useResource } from './useResource';
@@ -43,7 +44,7 @@ export function useAssetList(initialAssetId: string | null, initialQuery: string
     const keyword = query.trim().toLowerCase();
     return data?.filter(item => (!searchAssetId || item.id === searchAssetId)
       && (!keyword || `${item.name} ${item.host} ${item.group_name} ${item.labels.join(' ')}`.toLowerCase().includes(keyword))
-      && (status === 'all' || item.status === status) && (osFamily === 'all' || item.os_family === osFamily));
+      && (status === 'all' || assetCheckState(item).status === status) && (osFamily === 'all' || item.os_family === osFamily));
   }, [data, osFamily, query, searchAssetId, status]);
   const current = filtered ? Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize))) : page;
   useEffect(() => {

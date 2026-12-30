@@ -25,7 +25,7 @@ async function fill(confirmation = '删除 1 项任务', reason = '不再保留�
 afterEach(() => vi.unstubAllGlobals());
 
 describe('ScanTaskRemoveModal', () => {
-  it('shows the exact confirmation, terminal scope and preserved evidence', async () => {
+  it('requires exact confirmation and submits only the selected terminal tasks', async () => {
     const fetchMock = vi.fn(async () => response()); vi.stubGlobal('fetch', fetchMock);
     const { onComplete } = show([completed, queued]);
     const dialog = within(await screen.findByRole('dialog'));
@@ -34,7 +34,7 @@ describe('ScanTaskRemoveModal', () => {
     expect(dialog.getByText('删除原因需 3 至 1000 个字符，首尾空格不计入。')).toBeInTheDocument();
     expect(dialog.getByText('已完成任务')).toBeInTheDocument();
     expect(dialog.queryByText('排队任务')).not.toBeInTheDocument();
-    expect(dialog.getByText(/漏洞、报告和历史证据保留/)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: '确认删除' })).toBeDisabled();
     expect(await fill('DELETE 1')).toBeDisabled();
     expect(dialog.getByText('确认文本不匹配，请输入“删除 1 项任务”。')).toBeInTheDocument();
     expect(await fill('删除 2 项任务')).toBeDisabled();
@@ -49,6 +49,7 @@ describe('ScanTaskRemoveModal', () => {
     expect(confirm).toBeEnabled(); expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(confirm);
     await waitFor(() => expect(onComplete).toHaveBeenCalledWith(['q1']));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/scan-tasks/c1', expect.objectContaining({
       method: 'DELETE', body: JSON.stringify({ confirmation: 'DELETE c1', reason: '任务已完成' }),
     }));

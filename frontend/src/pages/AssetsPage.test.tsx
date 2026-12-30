@@ -141,6 +141,29 @@ describe('AssetsPage', () => {
     }));
   }, 15_000);
 
+  it('distinguishes legacy authentication and credential checks from network outages', async () => {
+    const messages = ['SSH 登录认证失败：请检查用户名、密码或私钥', '未配置 SSH 凭据', 'SSH 凭据解密失败', 'SSH 网络连接失败'];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(messages.map((check_message, index) =>
+      ({ ...asset, id: `asset-${index}`, status: 'offline', check_message })))));
+    render(<ConfigProvider><AssetsPage /></ConfigProvider>);
+    await screen.findByText('认证失败');
+    expect(screen.getByText('未配凭据')).toBeVisible();
+    expect(screen.getByText('凭据异常')).toBeVisible();
+    expect(screen.getByText('离线')).toBeVisible();
+  });
+
+  it.each([['unknown', 'SSH 认证失败'], ['unknown', '未配置凭据'], ['offline', '网络不可达']])(
+    'does not toast success for a 200 check with %s and %s', async (status, check_message) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response([asset]))
+        .mockResolvedValueOnce(response({ ...asset, status, check_message })));
+      render(<ConfigProvider><AssetsPage /></ConfigProvider>);
+      await screen.findByText(asset.name);
+      await moreAction(asset.name, `检查 ${asset.name}`);
+      await waitFor(() => expect(document.querySelector('.ant-message-error, .ant-message-warning')).toHaveTextContent(check_message));
+      expect(document.querySelector('.ant-message-success')).toBeNull();
+    },
+  );
+
   it('runs a read-only connectivity check and refreshes the row', async () => {
     const online = { ...asset, status: 'online', latency_ms: 9, check_message: 'SSH 端口可达' };
     const fetchMock = vi.fn()

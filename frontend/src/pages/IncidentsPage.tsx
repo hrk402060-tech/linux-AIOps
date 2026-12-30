@@ -8,6 +8,7 @@ import type { AuthUser } from '../api/auth';
 import { canAccessPage } from '../utils/pageAccess';
 import { getAssets } from '../api/assets';
 import { usePageState, useResource } from '../hooks/useResource';
+import { usePagedResource } from '../hooks/usePagedResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 import {
   advanceIncident, createIncident, getIncidents,
@@ -40,13 +41,13 @@ const pageSize = 20;
 
 function useIncidentList() {
   const [filters, setFilters] = usePageState<Record<string, string>>('incidents:filters', {});
-  const [page, setPage] = usePageState('incidents:page', 1);
   const [draft, setDraft] = usePageState('incidents:query', '');
-  const list = useResource(
-    ['incidents', filters.query ?? '', filters.severity ?? '', filters.status ?? '', page],
-    signal => getIncidents({ ...filters, offset: String((page - 1) * pageSize), limit: String(pageSize) }, signal),
-    { pollMs: 30_000 },
+  const list = usePagedResource(
+    ['incidents', filters.query ?? '', filters.severity ?? '', filters.status ?? ''],
+    (next, signal) => getIncidents({ ...filters, offset: String((next - 1) * pageSize), limit: String(pageSize) }, signal),
+    { pollMs: 30_000, volatile: false, pageStateKey: 'incidents:page' },
   );
+  const { page, setPage } = list;
   const lastPage = list.data ? Math.max(1, Math.ceil(list.data.total / pageSize)) : page;
   useEffect(() => {
     if (page > lastPage) setPage(lastPage);
@@ -63,7 +64,7 @@ function useIncidentList() {
 }
 
 export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'role' | 'permissions'> }) {
-  const { data, filters, page, setPage, draft, setDraft, updateFilter, error, loading, refresh, updatedAt } = useIncidentList();
+  const { data, filters, page, requestedPage, setPage, draft, setDraft, updateFilter, error, loading, refresh, updatedAt } = useIncidentList();
   const [submitting, setSubmitting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const servers = useResource(['assets', 'active'], () => getAssets('active'), { enabled: createOpen });
@@ -120,7 +121,7 @@ export function IncidentsPage({ currentUser }: { currentUser: Pick<AuthUser, 'ro
   </section>;
   return <section className="incidents-page">{holder}
     <div className="page-heading"><div><h1>故障与工单</h1><p className="page-subtitle">跟踪故障、关联告警与工单处理，沉淀处置时间线。</p></div><Space>{readOnly ? <Tag>审计员只读</Tag> : <Button type="primary" icon={<Plus size={16} />} onClick={() => setCreateOpen(true)}>新建故障</Button>}<Button aria-label="刷新故障" icon={<RefreshCw size={17} />} onClick={() => void refresh()} /></Space></div>
-    <ResourceFailure title="故障列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
+    <ResourceFailure title="故障列表" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} page={page} requestedPage={requestedPage} />
     <div className="metric-band"><div><span>本页未关闭</span><strong>{metrics?.active ?? '—'}</strong></div><div><span>本页严重 / 高危</span><strong>{metrics?.urgent ?? '—'}</strong></div><div><span>本页处理中</span><strong>{metrics?.processing ?? '—'}</strong></div><div><span>本页待人工关闭</span><strong>{metrics?.resolved ?? '—'}</strong></div><div><span>本页 SLA 超时</span><strong>{metrics?.breached ?? '—'}</strong></div></div>
     <Space wrap style={{ marginBottom: 14 }}>
       <Input.Search allowClear aria-label="搜索故障" placeholder="搜索标题" style={{ width: 240 }} value={draft} maxLength={160} onChange={(event) => setDraft(event.target.value)} onSearch={(value) => updateFilter('query', value.trim())} />

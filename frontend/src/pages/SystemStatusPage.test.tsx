@@ -4,6 +4,21 @@ import { SystemStatusPage } from './SystemStatusPage';
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('distinguishes unavailable queue counts from an empty queue', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+    ok: true, json: async () => ({
+      database_status: 'ok', database_engine: 'PostgreSQL', terminal: {}, security: {},
+      diagnostic_scheduler: { status: 'running', counts_available: false,
+        queued: null, running: null, retry_wait: null, active_slots: null },
+      schedulers: { knowledge: { status: 'error', last_success_at: null } },
+    }),
+  }));
+  render(<SystemStatusPage />);
+  expect(await screen.findByText('队列统计不可用')).toBeVisible();
+  expect(screen.getAllByText('— / —')).toHaveLength(2);
+  expect(screen.getByText('同步异常')).toBeVisible();
+});
+
 it('shows the last checked platform status immediately on return and retains it on network failure', async () => {
   const request = vi.fn().mockResolvedValueOnce({
     ok: true, json: async () => ({

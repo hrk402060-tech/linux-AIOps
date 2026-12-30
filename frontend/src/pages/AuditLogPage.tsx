@@ -6,7 +6,8 @@ import { RefreshCw, Search } from 'lucide-react';
 import { getAuditLog, type AuditLogEntry } from '../api/audit-log';
 import { PlatformDateRange } from '../components/PlatformDateRange';
 import { ResourceFailure } from '../components/ResourceFailure';
-import { usePageState, useResource } from '../hooks/useResource';
+import { usePageState } from '../hooks/useResource';
+import { usePagedResource } from '../hooks/usePagedResource';
 
 const sources: Record<string, string> = {
   event_disposition: '事件处置', asset_cleanup: '资产清理', asset_lifecycle: '资产生命周期',
@@ -19,11 +20,12 @@ const sources: Record<string, string> = {
 const sourceOptions = Object.entries(sources).map(([value, label]) => ({ value, label }));
 
 export function AuditLogPage() {
-  const [page, setPage] = usePageState('audit-log:page', 1);
   const [filters, setFilters] = usePageState<Record<string, string>>('audit-log:filters', {});
-  const query = { ...platformDateFilters(filters, usePlatformTimezone()), page: String(page), page_size: '20' };
-  const { data, loading, refreshing, refresh, error, updatedAt } = useResource(['audit-log', query],
-    signal => getAuditLog(new URLSearchParams(query), signal), { staleMs: 5_000, maxAgeMs: 30_000, pollMs: 20_000 });
+  const query = platformDateFilters(filters, usePlatformTimezone());
+  const list = usePagedResource(['audit-log', query],
+    (next, signal) => getAuditLog(new URLSearchParams({ ...query, page: String(next), page_size: '20' }), signal),
+    { staleMs: 5_000, maxAgeMs: 30_000, pollMs: 20_000, volatile: false, pageStateKey: 'audit-log:page' });
+  const { data, loading, refreshing, refresh, page, setPage } = list;
   const filter = (key: string, value?: string) => {
     setPage(1); setFilters((current) => { const next = { ...current }; if (value) next[key] = value; else delete next[key]; return next; });
   };
@@ -36,7 +38,7 @@ export function AuditLogPage() {
       <Input allowClear aria-label="审计动作" defaultValue={filters.action} placeholder="精确动作标识" style={{ width: 180 }} onPressEnter={(event) => filter('action', event.currentTarget.value.trim())} onClear={() => filter('action')} />
       <PlatformDateRange filters={filters} setFilters={setFilters} onResetPage={() => setPage(1)} />
     </Space>
-    <ResourceFailure title="审计日志" error={error} retained={!!data} updatedAt={updatedAt} refresh={refresh} />
+    <ResourceFailure title="审计日志" {...list} retained={!!data} />
     <div className="table-frame"><Table<AuditLogEntry> rowKey="id" dataSource={data?.items} scroll={{ x: 1050 }}
       locale={data ? undefined : { emptyText: loading ? <Skeleton active /> : null }}
       pagination={data ? { current: page, pageSize: 20, total: data.total, showSizeChanger: false, onChange: setPage } : false} columns={[

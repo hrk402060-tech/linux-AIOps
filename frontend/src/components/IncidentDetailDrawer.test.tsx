@@ -3,6 +3,7 @@ import { ConfigProvider } from 'antd';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Incident } from '../api/incidents';
 import { IncidentDetailDrawer } from './IncidentDetailDrawer';
+import { applyPlatformPreferences, defaultPlatformPreferences } from '../utils/platformPreferences';
 
 const incident: Incident = {
   id: 'incident-1', title: '服务超时', description: '接口响应异常', severity: 'high',
@@ -29,7 +30,16 @@ const response = (body: unknown, status = 200) => ({
 });
 function setup(options: { role?: 'admin' | 'operator' | 'auditor'; item?: Incident; linked?: object; failure?: boolean } = {}) {
   const item = options.item ?? incident;
+  let conflict = false;
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url.endsWith('/tickets/ticket-1/status')) {
+      conflict = true;
+      return response({ detail: '工单已变化' }, 409);
+    }
+    if (url.endsWith('/tickets')) return response([{
+      id: 'ticket-1', incident_id: item.id, title: '测试工单', priority: 'high',
+      status: conflict ? 'in_progress' : 'open', updated_at: item.created_at,
+    }]);
     if (url.endsWith('/notifications')) return response({ items: [] });
     if (url.includes('/recovery-verifications')) return response(recovery);
     if (url === '/api/v1/alerts/alert-1/timeline') return response(alertTimeline);
@@ -48,6 +58,38 @@ function setup(options: { role?: 'admin' | 'operator' | 'auditor'; item?: Incide
   return { fetchMock, ...view };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it('converts the platform wall clock across midnight before creating a ticket', async () => {
+  applyPlatformPreferences({ ...defaultPlatformPreferences, timezone: 'Asia/Tokyo' });
+  try {
+    const { fetchMock } = setup({ item: { ...incident, alert_id: null } });
+    fireEvent.click(await screen.findByText('新建工单'));
+    fireEvent.change(await screen.findByLabelText('工单标题'), { target: { value: '测试工单' } });
+    fireEvent.change(screen.getByLabelText('处理要求'), { target: { value: '提交处理结果' } });
+    fireEvent.change(screen.getByLabelText(/SLA 到期时间.*Asia\/Tokyo/), { target: { value: '2026-10-01T00:30' } });
+    fireEvent.click(screen.getByText('创建工单'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/incidents/incident-1/tickets',
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('2026-09-30T15:30:00.000Z') })));
+  } finally { applyPlatformPreferences(defaultPlatformPreferences); }
+});
+
+it('offers only legal ticket transitions and reloads the ticket after a conflict', async () => {
+  const { fetchMock } = setup({ item: { ...incident, alert_id: null } });
+  fireEvent.click(await screen.findByText('加载工单'));
+  fireEvent.click(await screen.findByRole('button', { name: /推\s*进/ }));
+  expect(screen.queryByText('标记已解决')).toBeNull();
+  fireEvent.click(screen.getByText('开始处理'));
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/tickets'))).toHaveLength(2));
+  const patch = fetchMock.mock.calls.find(([url]) => url.endsWith('/tickets/ticket-1/status'));
+  expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
+    status: 'in_progress', expected_status: 'open', expected_updated_at: incident.created_at,
+  });
+  expect(await screen.findByText('处理中')).toBeInTheDocument();
+  expect(screen.queryByText('推进工单')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /推\s*进/ }));
+  expect(await screen.findByText('标记已解决')).toBeInTheDocument();
+  expect(screen.queryByText('开始处理')).toBeNull();
+});
 
 it('provides recovery verification without treating a manual resolution as verified', async () => {
   const { fetchMock } = setup();
@@ -228,15 +270,18 @@ it('discards administrator data when only the role changes to auditor', async ()
 
 it('does not offer recovery until failed detail loading is explicitly retried', async () => {
   const { fetchMock } = setup();
-  await screen.findByRole('region', { name: '关联告警时间线' });
-  await waitFor(() => expect(screen.getByRole('button', { name: '发起恢复验证' })).toBeEnabled(), { timeout: 15_000 });
+  const recoveryAction = () => screen.queryByText('发起恢复验证')?.closest('button');
+  await screen.findByLabelText('关联告警时间线');
+  await waitFor(() => expect(recoveryAction()).toBeEnabled());
   fetchMock.mockResolvedValueOnce(response({ detail: 'private-error' }, 500));
-  fireEvent.click(screen.getByRole('button', { name: '刷新故障详情' }));
-  await screen.findByText('故障详情加载失败，请刷新重试；当前不可进行恢复验证。');
-  expect(screen.queryByRole('button', { name: '发起恢复验证' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('刷新故障详情'));
+  const failure = await screen.findByText('故障详情加载失败，请刷新重试；当前不可进行恢复验证。');
+  expect(screen.queryByText('发起恢复验证')).toBeNull();
   expect(screen.queryByText('private-error')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '刷新故障详情' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: '发起恢复验证' })).toBeEnabled(), { timeout: 15_000 });
+  const alert = failure.closest<HTMLElement>('[role="alert"]')!;
+  fireEvent.click(within(alert).getByRole('button', { name: /重\s*试/ }));
+  await waitFor(() => expect(recoveryAction()).toBeEnabled());
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/incidents/incident-1'))).toHaveLength(3);
 }, 15_000);
 
 it('blocks recovery while detail is being rechecked and refreshes recovery history', async () => {

@@ -60,6 +60,36 @@ def make_alert(
     ))
 
 
+def test_overviews_use_fleet_freshness_without_erasing_last_evidence(
+    client: TestClient, database_session: Session,
+) -> None:
+    now = datetime.now(timezone.utc)
+    for name, status, age in (
+        ("stale", "online", 120), ("old-offline", "offline", 120),
+        ("future", "online", -1), ("recent", "online", 20), ("down", "offline", 2),
+    ):
+        asset = make_asset(database_session, name)
+        make_snapshot(database_session, asset, now - timedelta(minutes=age), status, cpu_percent=97)
+    database_session.commit()
+    for interval, online in ((300, 0), (600, 1)):
+        client.app.state.platform_runtime["connection"]["collection_interval_seconds"] = interval
+        summary = client.get("/api/v1/monitoring/summary").json()
+        overview = client.get("/api/v1/monitoring/overview").json()
+        fleet = client.get("/api/v1/monitoring/fleet").json()
+        dashboard = client.get("/api/v1/dashboard").json()
+        services = client.get("/api/v1/dashboard?section=services").json()
+        assert dashboard["assets"] == services["assets"] == summary["assets"] == {
+            "total": 5, "online": online, "offline": 1, "unknown": 4 - online, "disabled": 0,
+        }
+        assert dashboard["resource_alerts"]["cpu"] == online
+        assert overview["summary"]["online"] == online
+        assert overview["summary"]["offline"] == 1
+        expected = {row["asset_name"]: row["stale"] for row in fleet["assets"]}
+        for rows in (overview["assets"], summary["monitoring_assets"], dashboard["monitoring_assets"]):
+            assert {row["asset_name"]: row["stale"] for row in rows} == expected
+        assert all(row["latest_snapshot"] for row in overview["assets"])
+
+
 def test_fleet_get_is_complete_and_never_writes(
     client: TestClient, database_session: Session,
 ) -> None:

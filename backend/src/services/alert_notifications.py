@@ -3,7 +3,7 @@ import hashlib
 import logging
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -143,31 +143,42 @@ def list_for_alert(session: Session, alert_id: str) -> dict[str, object]:
 def summarize(
     session: Session, alert_id: str | None, analysis_id: str | None = None,
 ) -> dict[str, object]:
-    rows = session.execute(select(AlertNotification.status, func.count(), func.count(AlertNotification.acknowledged_at))
-                           .where(AlertNotification.alert_id == alert_id).group_by(AlertNotification.status)).all()
-    result = {'total': 0, 'sent': 0, 'failed': 0, 'blocked': 0, 'pending': 0, 'acknowledged': 0}
-    for status, count, acknowledged in rows:
+    return summarize_many(session, {alert_id: analysis_id})[alert_id]
+
+
+def summarize_many(
+    session: Session, analyses: dict[str | None, str | None],
+) -> dict[str | None, dict[str, object]]:
+    totals = {key: {'total': 0, 'sent': 0, 'failed': 0, 'blocked': 0, 'pending': 0,
+                    'acknowledged': 0, 'diagnostic_results': 0} for key in analyses}
+    included = AlertNotification.alert_id.in_(analyses)
+    if None in analyses:
+        included = included | AlertNotification.alert_id.is_(None)
+    rows = session.execute(select(
+        AlertNotification.alert_id, AlertNotification.status, func.count(),
+        func.count(AlertNotification.acknowledged_at), func.count(case((AlertNotification.kind == 'diagnostic_result', 1))),
+    ).where(included).group_by(AlertNotification.alert_id, AlertNotification.status))
+    for key, status, count, acknowledged, diagnostics in rows:
+        result = totals[key]
         result['total'] += count
         result['acknowledged'] += acknowledged
+        result['diagnostic_results'] += diagnostics
         result['pending' if status in {'pending', 'retry', 'sending'} else status] += count
-    result['diagnostic_results'] = session.scalar(select(func.count()).select_from(AlertNotification).where(
-        AlertNotification.alert_id == alert_id, AlertNotification.kind == 'diagnostic_result')) or 0
-    latest = None
-    if analysis_id is not None:
-        item = session.scalar(select(AlertNotification).where(
-            AlertNotification.alert_id == alert_id,
-            AlertNotification.analysis_id == analysis_id,
-            AlertNotification.kind == 'diagnostic_result',
-        ).order_by(AlertNotification.created_at.desc(), AlertNotification.id.desc()).limit(1))
-        if item is not None:
-            latest = {
-                'id': item.id,
-                'analysis_id': item.analysis_id,
-                'status': item.status,
-                'error_code': item.error_code,
-                'acknowledged': item.acknowledged_at is not None,
-            }
-    return {**result, 'latest_diagnostic': latest}
+    latest = {}
+    ids = [analysis for analysis in analyses.values() if analysis is not None]
+    if ids:
+        ranked = select(
+            AlertNotification.alert_id, AlertNotification.id, AlertNotification.analysis_id, AlertNotification.status,
+            AlertNotification.error_code, AlertNotification.acknowledged_at.is_not(None).label('acknowledged'),
+            func.row_number().over(
+                partition_by=(AlertNotification.alert_id, AlertNotification.analysis_id),
+                order_by=(AlertNotification.created_at.desc(), AlertNotification.id.desc()),
+            ).label('position'),
+        ).where(included, AlertNotification.analysis_id.in_(ids), AlertNotification.kind == 'diagnostic_result').subquery()
+        for row in session.execute(select(ranked).where(ranked.c.position == 1)).mappings():
+            if analyses[row.alert_id] == row.analysis_id:
+                latest[row.alert_id] = {k: v for k, v in row.items() if k not in {'position', 'alert_id'}}
+    return {key: {**counts, 'latest_diagnostic': latest.get(key)} for key, counts in totals.items()}
 
 
 def retry_notification(session: Session, notification_id: str, operator: str) -> AlertNotification:

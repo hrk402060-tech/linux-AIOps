@@ -1,15 +1,16 @@
 import { platformDateTimeOptions } from '../utils/platformPreferences';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Empty, Input, message, Select, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Download, Eye, FileOutput, RefreshCw, Repeat2, Search } from 'lucide-react';
 
-import { createReport, downloadReport, getReports, retryReport } from '../api/reports';
+import { createReport, downloadReport, getReports, retryReport, type ReportPage } from '../api/reports';
 import { getScanTasks } from '../api/scan-tasks';
 import { ReportCreateDrawer } from '../components/ReportCreateDrawer';
 import { ReportPreviewDrawer } from '../components/ReportPreviewDrawer';
 import type { ReportCreate, ReportFormat, ReportStatus, ScanReport } from '../types/report';
 import { usePageState, useResource } from '../hooks/useResource';
+import { usePagedResource } from '../hooks/usePagedResource';
 import { denyResource, invalidateResources, resourceGeneration, updateResource } from '../hooks/resourceStore';
 import { ApiError } from '../api/client';
 import { ResourceFailure } from '../components/ResourceFailure';
@@ -28,18 +29,30 @@ const accessDenied = (error: Error | null) => !!error && 'status' in error
 
 export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadTasks?: boolean; canWrite?: boolean } = {}) {
   const canCreate = canReadTasks && canWrite;
-  const reports = useResource(['reports'], getReports, { maxAgeMs: 60_000, pollMs: 30_000 });
-  const history = useResource(['tasks', 'active'], () => getScanTasks(), { enabled: canCreate, staleMs: 5000, maxAgeMs: 60_000 });
-  const items = reports.data ?? [];
-  const scans = history.data?.filter(item => item.status === 'completed') ?? [];
-  const { loading, refresh: load } = reports;
   const inFlight = useRef(new Set<string>());
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = usePageState('reports:query', '');
   const [format, setFormat] = usePageState<ReportFormat | 'all'>('reports:format', 'all');
   const [status, setStatus] = usePageState<ReportStatus | 'all'>('reports:status', 'all');
   const [assetId, setAssetId] = usePageState('reports:asset', 'all');
-  const [page, setPage] = usePageState('reports:page', 1);
+  const filters: Record<string, string> = {};
+  if (query.trim()) filters.q = query.trim();
+  if (format !== 'all') filters.format = format;
+  if (status !== 'all') filters.status = status;
+  if (assetId !== 'all') filters.asset_id = assetId;
+  const reports = usePagedResource(['reports', filters], (page, signal) => getReports(filters, page, signal),
+    { volatile: false, maxAgeMs: 60_000, pollMs: 30_000, pageStateKey: 'reports:page' });
+  const history = useResource(['tasks', 'active'], () => getScanTasks(), { enabled: canCreate, staleMs: 5000, maxAgeMs: 60_000 });
+  const items = reports.data?.items ?? [];
+  const assets = reports.data?.assets ?? [];
+  const scans = history.data?.filter(item => item.status === 'completed') ?? [];
+  const { loading, refresh: load, page, setPage } = reports;
+  const total = reports.data?.total;
+  useEffect(() => {
+    if (total == null || reports.requestedPage !== page) return;
+    const last = Math.max(1, Math.ceil(total / 10));
+    if (page > last) setPage(last);
+  }, [page, total, setPage, reports.requestedPage]);
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<ScanReport | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
@@ -51,18 +64,6 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
     if (denied) setSelected(null);
   }, [denied, allowDrawer]);
 
-  const assets = useMemo(() => Array.from(new Map(
-    items.flatMap((item) => item.asset_snapshot).filter((item) => item.id)
-      .map((item) => [item.id as string, item]),
-  ).values()), [items]);
-  const filtered = useMemo(() => items.filter((item) => {
-    const keyword = query.trim().toLowerCase();
-    const content = (item.scan_task_name + ' ' + item.asset_snapshot
-      .map((asset) => (asset.name ?? '') + ' ' + (asset.host ?? '')).join(' ')).toLowerCase();
-    return (!keyword || content.includes(keyword)) && (format === 'all' || item.format === format)
-      && (status === 'all' || item.status === status)
-      && (assetId === 'all' || item.asset_snapshot.some((asset) => asset.id === assetId));
-  }), [assetId, format, items, query, status]);
   const generate = async (request: ReportCreate | string) => {
     const retry = typeof request === 'string';
     if (denied || !canWrite || (!retry && !allowDrawer)) return;
@@ -74,12 +75,22 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
     try {
       const result = await (retry ? retryReport(request) : createReport(request));
       if (generation !== resourceGeneration()) return;
-      updateResource<ScanReport[]>(['reports'], current => {
+      updateResource<ReportPage>(['reports', filters, page], current => {
         // The post-write refresh can finish before this response is decoded.
-        const existing = current.find(item => item.id === result.id);
-        if (!retry) return existing ? current : [result, ...current];
+        const existing = current.items.find(item => item.id === result.id);
+        if (!retry) {
+          if (existing || page !== 1 || Object.keys(filters).length || current !== reports.data) return current;
+          const summary = { ...current.summary };
+          summary.total++;
+          summary[result.format]++;
+          if (result.status === 'failed') summary.failed++;
+          return { ...current, summary, total: current.total + 1, items: [result, ...current.items].slice(0, 10) };
+        }
         if (!existing || existing !== items.find(item => item.id === request)) return current;
-        return current.map(item => item === existing ? result : item);
+        const keep = status === 'all' || status === result.status;
+        const failed = current.summary.failed + Number(result.status === 'failed') - Number(existing.status === 'failed');
+        return { ...current, summary: { ...current.summary, failed }, total: current.total - Number(!keep),
+          items: current.items.flatMap(item => item !== existing ? [item] : keep ? [result] : []) };
       });
       if (result.status === 'completed') messageApi.success(retry ? '报告已重新生成' : '报告已生成');
       else if (result.status === 'failed') messageApi.error(retry ? '报告重新生成失败' : '报告生成失败');
@@ -123,9 +134,9 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
     <ResourceFailure title="报告数据" {...reports} retained={!!reports.data} />
     {reports.data && <ResourceFailure title="任务选项" {...history} retained={!!history.data} />}
     <div className={`reports-data-shell${loading ? ' is-loading' : ''}`} hidden={!reports.data && !!reports.error}>
-    {reports.data && <div className="metric-band"><div><span>报告总数</span><strong>{items.length}</strong></div><div><span>PDF</span><strong>{items.filter((item) => item.format === 'pdf').length}</strong></div><div><span>Word</span><strong>{items.filter((item) => item.format === 'docx').length}</strong></div><div><span>生成失败</span><strong className="metric-text">{items.filter((item) => item.status === 'failed').length}</strong></div></div>}
+    {reports.data && <div className="metric-band"><div><span>报告总数</span><strong>{reports.data.summary.total}</strong></div><div><span>PDF</span><strong>{reports.data.summary.pdf}</strong></div><div><span>Word</span><strong>{reports.data.summary.docx}</strong></div><div><span>生成失败</span><strong className="metric-text">{reports.data.summary.failed}</strong></div></div>}
     <div className="report-toolbar">
-      <Input allowClear prefix={<Search size={16} />} placeholder="搜索任务、资产名或 IP" value={query}
+      <Input allowClear maxLength={200} prefix={<Search size={16} />} placeholder="搜索任务、资产名或 IP" value={query}
         onChange={(event) => { setPage(1); setQuery(event.target.value); }} />
       <Select value={assetId} onChange={(value) => { setPage(1); setAssetId(value); }}
         options={[{ value: 'all', label: '全部资产' }, ...assets.map((item) => ({ value: item.id, label: (item.name ?? '未知资产') + ' · ' + (item.host ?? '') }))]} />
@@ -133,10 +144,11 @@ export function ReportsPage({ canReadTasks = true, canWrite = true }: { canReadT
         options={[{ value: 'all', label: '全部格式' }, { value: 'pdf', label: 'PDF' }, { value: 'docx', label: 'Word' }]} />
       <Select value={status} onChange={(value) => { setPage(1); setStatus(value); }}
         options={[{ value: 'all', label: '全部状态' }, ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))]} />
-      <Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} loading={loading} onClick={() => void load()} /></Tooltip>
+      <Tooltip title="刷新"><Button aria-label="刷新" icon={<RefreshCw size={17} />} loading={loading}
+        onClick={() => invalidateResources(['reports'])} /></Tooltip>
     </div>
-    <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={filtered} loading={loading}
-      pagination={{ current: Math.min(page, Math.ceil(filtered.length / 10) || 1), onChange: setPage, pageSize: 10, showSizeChanger: false }}
+    <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading}
+      pagination={{ current: page, total, onChange: setPage, pageSize: 10, showSizeChanger: false }}
       scroll={{ x: 1120 }} locale={{ emptyText: reports.data ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无报告" /> : null }} /></div></div>
     {allowDrawer && <ReportCreateDrawer open={createOpen} scans={scans} submitting={pending.has('create')} onClose={() => setCreateOpen(false)} onSubmit={generate} />}
     <ReportPreviewDrawer report={items.find(item => item.id === selected?.id) ?? null} onClose={() => setSelected(null)} />

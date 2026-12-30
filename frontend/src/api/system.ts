@@ -1,6 +1,13 @@
 import { apiFetch, parseApiResponse } from './client';
 
+export interface SchedulerStatus {
+  status: 'running' | 'waiting' | 'error' | 'stopped';
+  last_success_at: string | null;
+  last_error_at: string | null;
+}
+
 export interface SystemStatus {
+  schedulers?: Partial<Record<'monitoring' | 'knowledge', SchedulerStatus>>;
   database_status: string;
   database_engine: string;
   schema_revision: string | null;
@@ -12,7 +19,8 @@ export interface SystemStatus {
     enabled: boolean; started_at: string | null; last_loop_at: string | null; last_claim_at: string | null;
     status: 'running' | 'stale' | 'error' | 'disabled'; stale_after_seconds: number;
     recovered_jobs: number; last_error: string | null; last_error_at: string | null;
-    queued: number; running: number; retry_wait: number; active_slots: number;
+    counts_available?: boolean;
+    queued: number | null; running: number | null; retry_wait: number | null; active_slots: number | null;
   };
   health?: {
     status: 'healthy' | 'degraded' | 'unavailable' | 'unknown';

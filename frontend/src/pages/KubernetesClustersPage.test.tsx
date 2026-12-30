@@ -50,6 +50,23 @@ beforeEach(() => {
 });
 
 describe('KubernetesClustersPage', () => {
+  it('retains a failed refresh only for the same search and drops previous pagination on a new search', async () => {
+    vi.mocked(getKubernetesClusters).mockResolvedValueOnce({ items: [cluster], total: 101 })
+      .mockRejectedValue(new ApiError('列表暂时不可用', 503));
+    show();
+    await screen.findByText(cluster.name);
+    fireEvent.click(screen.getByLabelText('刷新集群接入列表'));
+    await screen.findByRole('alert');
+    expect(screen.getByText(cluster.name)).toBeVisible();
+    expect(screen.getByLabelText(`编辑 ${cluster.name}`)).toBeDisabled();
+    const search = screen.getByRole('searchbox', { name: '搜索 Kubernetes 集群' });
+    fireEvent.change(search, { target: { value: 'other' } });
+    fireEvent.keyDown(search, { key: 'Enter', code: 'Enter' });
+    await screen.findByText('列表加载失败');
+    expect(screen.queryByText(cluster.name)).toBeNull();
+    expect(screen.queryByTitle('2')).toBeNull();
+  });
+
   it('shows tested fields and safe Chinese failure reasons without instructional sections', async () => {
     show();
     expect(await screen.findByText(cluster.name)).toBeInTheDocument();
@@ -69,15 +86,15 @@ describe('KubernetesClustersPage', () => {
     show(); await screen.findByText(cluster.name);
     fireEvent.click(screen.getByTitle('2'));
     expect(await screen.findByText('第二页集群')).toBeInTheDocument();
-    expect(getKubernetesClusters).toHaveBeenLastCalledWith({ offset: 50, limit: 50, search: '', status: undefined });
+    expect(getKubernetesClusters).toHaveBeenLastCalledWith({ offset: 50, limit: 50, search: '', status: undefined }, expect.any(AbortSignal));
     const search = screen.getByRole('searchbox', { name: '搜索 Kubernetes 集群' });
     fireEvent.change(search, { target: { value: 'prod' } });
     fireEvent.keyDown(search, { key: 'Enter', code: 'Enter' });
-    await waitFor(() => expect(getKubernetesClusters).toHaveBeenLastCalledWith({ offset: 0, limit: 50, search: 'prod', status: undefined }));
+    await waitFor(() => expect(getKubernetesClusters).toHaveBeenLastCalledWith({ offset: 0, limit: 50, search: 'prod', status: undefined }, expect.any(AbortSignal)));
     fireEvent.mouseDown(screen.getByRole('combobox', { name: '筛选集群状态' }));
     fireEvent.click(await screen.findByText('已归档', { selector: '.ant-select-item-option-content' }));
     expect(await screen.findByText('已归档集群')).toBeInTheDocument();
-    expect(getKubernetesClusters).toHaveBeenLastCalledWith({ offset: 0, limit: 50, search: 'prod', status: 'archived' });
+    expect(getKubernetesClusters).toHaveBeenLastCalledWith({ offset: 0, limit: 50, search: 'prod', status: 'archived' }, expect.any(AbortSignal));
   });
 
   it('does not apply a stale list response over newer search results', async () => {

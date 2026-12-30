@@ -99,9 +99,16 @@ export interface ExternalAlert {
   notification_summary?: NotificationSummary;
 }
 
+export type ExternalAlertSummary = Pick<ExternalAlert,
+  'id' | 'connector_id' | 'connector_name' | 'title' | 'severity' | 'status' | 'asset_id' | 'asset_name'
+  | 'incident_id' | 'occurrence_count' | 'received_at'> & {
+  latest_job?: Pick<DiagnosticJob, 'status' | 'display_status' | 'cancellation_requested_at' | 'last_error_code'> | null;
+  latest_analysis: Pick<AlertAnalysis, 'status' | 'error_code'> | null;
+};
+
 export interface ExternalAlertList {
   total: number;
-  items: ExternalAlert[];
+  items: ExternalAlertSummary[];
   summary?: {
     open: number;
     urgent: number;
@@ -198,9 +205,9 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return parseApiResponse<T>(response, '外部告警请求失败，请检查权限或稍后重试');
 }
 
-export function getExternalAlerts(filters: Record<string, string>): Promise<ExternalAlertList> {
-  const query = new URLSearchParams(filters).toString();
-  return request(`/api/v1/alerts${query ? `?${query}` : ''}`);
+export function getExternalAlerts(filters: Record<string, string>, signal?: AbortSignal): Promise<ExternalAlertList> {
+  const query = new URLSearchParams({ ...filters, summary_only: 'true' });
+  return request(`/api/v1/alerts?${query}`, { signal });
 }
 
 export function getExternalAlert(id: string, signal?: AbortSignal): Promise<ExternalAlert> {

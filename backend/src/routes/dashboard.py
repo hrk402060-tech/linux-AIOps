@@ -39,6 +39,7 @@ def read_dashboard(
 
 @router.get("/attention")
 def read_attention(
+    request: Request,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     kind: AttentionKind | None = None,
@@ -46,5 +47,8 @@ def read_attention(
     session: Session = Depends(get_session),
 ) -> DashboardAttentionListResponse:
     scope = resolve_attention_scope(session, visible_asset_ids(session, principal), kind)
-    items, counts = dashboard_attention.get_page(session, scope, offset, limit, kind)
+    items, counts = dashboard_attention.get_page(
+        session, scope, offset, limit, kind,
+        monitoring_interval_seconds=request.app.state.platform_runtime["connection"]["collection_interval_seconds"],
+    )
     return DashboardAttentionListResponse.model_validate({"items": items, "total": counts["total"]})

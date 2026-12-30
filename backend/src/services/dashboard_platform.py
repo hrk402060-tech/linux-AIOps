@@ -34,8 +34,12 @@ def get_service_snapshot(
 
 def get_operations_snapshot(
     session: Session, scope: DashboardScope, scans: dict[str, int],
+    monitoring_interval_seconds: int,
 ) -> dict[str, object]:
-    items, counts = dashboard_attention.get_page(session, scope, 0, ATTENTION_PREVIEW_LIMIT, overview=True)
+    items, counts = dashboard_attention.get_page(
+        session, scope, 0, ATTENTION_PREVIEW_LIMIT, overview=True,
+        monitoring_interval_seconds=monitoring_interval_seconds,
+    )
     total = counts.pop("total")
     pending = select(func.count(VulnerabilityCase.id)).where(
         VulnerabilityCase.status == "pending_verification"

@@ -35,3 +35,10 @@ class ReportResponse(BaseModel):
     completed_at: datetime | None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ReportPage(BaseModel):
+    items: list[ReportResponse]
+    total: int
+    summary: dict[str, int]
+    assets: list[dict[str, str]]

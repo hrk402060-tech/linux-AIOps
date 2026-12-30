@@ -147,8 +147,8 @@ def test_operator_cannot_read_or_create_data_jobs(client) -> None:
     client.headers.pop("Authorization", None)
     client.cookies.set(client.app.state.runtime_settings.auth_cookie_name, "operator-session")
     user = SimpleNamespace(username="operator", role="operator", id="operator-id",
-                           must_change_password=False)
-    with patch("src.auth.get_session_user", return_value=(None, user)):
+                           must_change_password=False, asset_scope="all", access_revision=1)
+    with patch("src.auth.get_session_user", return_value=(SimpleNamespace(id="test-session"), user)):
         assert client.get("/api/v1/system/data-jobs").status_code == 403
         assert client.post("/api/v1/system/data-jobs", json={
             "kind": "backup", "confirmation": "yes",

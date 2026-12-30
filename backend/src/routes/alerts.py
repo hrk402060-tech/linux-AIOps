@@ -198,12 +198,13 @@ def read_alerts(
         pattern="^(running|completed|partial|failed|cancelled|unassessed)$",
     ),
     offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=100),
+    summary_only: bool = False,
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
 ) -> dict[str, object]:
     return alerts.list_alerts(
         session, status, severity, asset_id, q, analysis_status, offset, limit,
-        asset_access.visible_asset_ids(session, principal),
+        asset_access.visible_asset_ids(session, principal), summary_only=summary_only,
     )
 
 

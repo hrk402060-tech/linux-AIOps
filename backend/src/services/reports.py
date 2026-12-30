@@ -1,16 +1,17 @@
 import hashlib
 import logging
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session, defer, load_only
 
 from src.models.report import ScanReport
 from src.models.scan_task import ScanStatus, ScanTask
 from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
-from src.schemas.report import ReportCreate
+from src.schemas.report import ReportCreate, ReportPage, ReportResponse
 from src.services import report_documents
 from src.services.asset_access import all_assets_visible, evidence_asset_ids
 
@@ -24,24 +25,106 @@ class ReportConflictError(ValueError):
 def list_reports(
     session: Session, visible_asset_ids: set[str] | None = None
 ) -> list[ScanReport]:
-    query = select(ScanReport).options(defer(ScanReport.file_content, raiseload=True))
-    reports = list(session.scalars(query.order_by(ScanReport.created_at.desc())))
-    if visible_asset_ids is None:
-        return reports
-    return [
-        report for report in reports
-        if all_assets_visible(report_asset_ids(session, report), visible_asset_ids)
-    ]
+    return list(_visible_reports(session, visible_asset_ids, index_only=False))
+
+
+def _task_targets(session: Session) -> dict[str, set[str]]:
+    # Resolve each task once, including findings not yet copied to its snapshots.
+    task_ids = select(ScanReport.scan_task_id)
+    tasks = select(
+        ScanTask.id, ScanTask.asset_ids, ScanTask.asset_snapshot, ScanTask.findings,
+    ).where(ScanTask.id.in_(task_ids))
+    targets = {
+        task_id: evidence_asset_ids(ids or [], assets or [], findings or [])
+        for task_id, ids, assets, findings in session.execute(tasks.execution_options(yield_per=32))
+    }
+    if not targets:
+        return {}
+    evidence = select(VulnerabilityFinding.scan_task_id, VulnerabilityFinding.asset_id).where(
+        VulnerabilityFinding.scan_task_id.in_(task_ids),
+    ).distinct()
+    for task_id, asset_id in session.execute(evidence.execution_options(yield_per=512)):
+        if task_id in targets:
+            targets[task_id].add(asset_id)
+    return targets
+
+
+def _visible_reports(
+    session: Session, visible_asset_ids: set[str] | None, *, index_only: bool,
+) -> Iterator[ScanReport]:
+    if visible_asset_ids is not None and not visible_asset_ids:
+        return
+    targets = _task_targets(session) if visible_asset_ids is not None else None
+    query = select(ScanReport).order_by(ScanReport.created_at.desc(), ScanReport.id.desc())
+    if index_only:
+        columns = [ScanReport.id, ScanReport.scan_task_id, ScanReport.scan_task_name,
+                   ScanReport.asset_snapshot, ScanReport.format, ScanReport.status]
+        if targets is not None:
+            columns.append(ScanReport.finding_snapshot)
+        query = query.options(load_only(*columns, raiseload=True))
+    else:
+        query = query.options(defer(ScanReport.file_content, raiseload=True))
+    for report in session.scalars(query.execution_options(yield_per=32)):
+        if targets is not None:
+            task_targets = targets.get(report.scan_task_id)
+            if task_targets is None or not all_assets_visible(_report_snapshot_ids(report) | task_targets, visible_asset_ids):
+                continue
+        yield report
+
+
+def report_page(
+    session: Session, visible_asset_ids: set[str] | None, *, offset: int, limit: int, q: str = "",
+    asset_id: str | None = None, report_format: str | None = None, report_status: str | None = None,
+) -> ReportPage:
+    summary = {"total": 0, "pdf": 0, "docx": 0, "failed": 0}
+    assets: dict[str, dict[str, str]] = {}
+    selected: list[str] = []
+    total = 0
+    keyword = q.strip().casefold()
+    # Totals and filter choices span all authorized reports, not only the current page.
+    for row in _visible_reports(session, visible_asset_ids, index_only=True):
+        summary["total"] += 1
+        summary[row.format] += 1
+        summary["failed"] += int(row.status == "failed")
+        for asset in row.asset_snapshot:
+            if asset.get("id"):
+                assets.setdefault(str(asset["id"]), {
+                    key: str(asset[key]) for key in ("id", "name", "host") if asset.get(key)
+                })
+        if (report_format and row.format != report_format) or (report_status and row.status != report_status):
+            continue
+        if asset_id and not any(asset.get("id") == asset_id for asset in row.asset_snapshot):
+            continue
+        if keyword:
+            content = " ".join([row.scan_task_name, *(
+                f"{asset.get('name') or ''} {asset.get('host') or ''}" for asset in row.asset_snapshot
+            )])
+            if keyword not in content.casefold():
+                continue
+        if offset <= total < offset + limit:
+            selected.append(row.id)
+        total += 1
+    items = []
+    if selected:
+        records = session.scalars(select(ScanReport).options(defer(ScanReport.file_content, raiseload=True)).where(
+            ScanReport.id.in_(selected),
+        ).order_by(ScanReport.created_at.desc(), ScanReport.id.desc()))
+        items = [ReportResponse.model_validate(report) for report in records]
+    return ReportPage(items=items, total=total, summary=summary, assets=list(assets.values()))
 
 
 def get_report(session: Session, report_id: str) -> ScanReport | None:
     return session.get(ScanReport, report_id)
 
 
-def report_asset_ids(session: Session, report: ScanReport) -> set[str]:
-    snapshot_ids = evidence_asset_ids(
+def _report_snapshot_ids(report: ScanReport) -> set[str]:
+    return evidence_asset_ids(
         [], report.asset_snapshot or [], report.finding_snapshot or [],
     )
+
+
+def report_asset_ids(session: Session, report: ScanReport) -> set[str]:
+    snapshot_ids = _report_snapshot_ids(report)
     task = session.get(ScanTask, report.scan_task_id)
     if task is not None:
         snapshot_ids.update(task_report_asset_ids(session, task))

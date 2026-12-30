@@ -12,7 +12,7 @@ from src.services.dashboard_queries import (
     get_finding_counts, get_latest_active_findings, get_latest_snapshots,
 )
 from src.services.dashboard_access import ACTIVE_WORKFLOW_STATUSES
-from src.services.monitoring_rules import aware, is_current, metric_value, resource_statuses
+from src.services.monitoring_rules import aware, is_current, is_fresh, metric_value, resource_statuses
 from src.services.observability import freshness_threshold_seconds
 
 TREND_BUCKETS = 24
@@ -184,15 +184,15 @@ def _asset_row(
     history: list[MonitoringSnapshot], alerts: int, findings: dict[str, object],
     now: datetime, stale_after: int,
 ) -> dict[str, object]:
+    if policy.maintenance_end is not None and policy.maintenance_end <= now:
+        history = [row for row in history if aware(row.collected_at) > policy.maintenance_end]
     return {
         "asset_id": asset.id, "asset_name": asset.name, "host": asset.host,
         "group_name": asset.group_name, "lifecycle_status": asset.lifecycle_status.value,
         "latest_snapshot": snapshot,
         "failure_kind": failure_kind(snapshot.error_message)
         if snapshot and snapshot.status in {"offline", "failed"} else None,
-        "stale": bool(snapshot and not 0 <= (
-            now - aware(snapshot.collected_at)
-        ).total_seconds() <= stale_after),
+        "stale": bool(snapshot and not is_fresh(snapshot, now, stale_after)),
         "active_alerts": alerts, "pending_vulnerabilities": int(findings.get("total", 0)),
         "critical": int(findings.get("critical", 0)), "high": int(findings.get("high", 0)),
         "policy": policy,

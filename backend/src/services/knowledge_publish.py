@@ -1,5 +1,7 @@
 import hashlib
 import json
+import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import uuid
 
@@ -13,9 +15,30 @@ from src.schemas.knowledge import OfflineKnowledgePackage
 from src.services import knowledge
 from src.services.knowledge_lock import lock_publication
 
+logger = logging.getLogger(__name__)
+SYNC_INTERRUPTED = "官方数据同步中断，请稍后重试"
+
+
+def sync_official_package(
+    session: Session, source: KnowledgeSource, adapter: Callable[[int], OfflineKnowledgePackage],
+    batch_size: int, evidence_key: str,
+) -> KnowledgeSyncRun:
+    run = start_source_run(session, source, "official_https_api")
+    run_id = run.id
+    try:
+        package = adapter(batch_size)
+        publish_source_package(session, source, package, run, evidence_key)
+        return run
+    except Exception as exc:
+        logger.warning("Knowledge sync interrupted for run %s: %s", run_id, type(exc).__name__)
+        fail_source_run(session, run_id, SYNC_INTERRUPTED)
+        if isinstance(exc, knowledge.KnowledgeConflictError):
+            raise
+        raise knowledge.KnowledgeImportError(SYNC_INTERRUPTED) from None
+
 
 def start_source_run(
-    session: Session, source: KnowledgeSource, mode: str
+    session: Session, source: KnowledgeSource, mode: str, *, commit: bool = True,
 ) -> KnowledgeSyncRun:
     lock_publication(session)
     recover_interrupted_runs(session)
@@ -31,14 +54,22 @@ def start_source_run(
         message="正在从厂商官方接口暂存并校验公告",
     )
     session.add(run)
-    session.commit()
-    session.refresh(run)
+    if commit:
+        run_id = run.id
+        try:
+            session.commit()
+        except Exception as exc:
+            logger.warning("Knowledge run claim failed: %s", type(exc).__name__)
+            fail_source_run(session, run_id, SYNC_INTERRUPTED)
+            raise knowledge.KnowledgeImportError(SYNC_INTERRUPTED) from None
+    else:
+        session.flush()
     return run
 
 
 def publish_source_package(
     session: Session, source: KnowledgeSource, package: OfflineKnowledgePackage,
-    run: KnowledgeSyncRun, evidence_key: str,
+    run: KnowledgeSyncRun, evidence_key: str, *, commit: bool = True,
 ) -> KnowledgeRelease:
     if package.source_name != source.name:
         raise knowledge.KnowledgeImportError("厂商公告来源与数据源不一致")
@@ -64,7 +95,7 @@ def publish_source_package(
         KnowledgeRelease.version == release_package.version
     ))
     if existing is not None:
-        _finish_success(session, source, run, len(package.advisories), "官方数据无变化")
+        _finish_success(session, source, run, len(package.advisories), "官方数据无变化", commit=commit)
         return existing
     release = knowledge.build_release(release_package, evidence_key, digest, inherited)
     session.execute(update(KnowledgeRelease).where(
@@ -75,19 +106,20 @@ def publish_source_package(
         session, source, run, len(package.advisories),
         "厂商官方数据已校验，发布版本已激活", commit=False,
     )
-    session.commit()
-    session.refresh(release)
+    if commit:
+        session.commit()
+        session.refresh(release)
+    else:
+        session.flush()
     return release
 
 
-def fail_source_run(session: Session, run: KnowledgeSyncRun, message: str) -> None:
+def fail_source_run(session: Session, run: KnowledgeSyncRun | str, message: str) -> None:
     session.rollback()
-    stored = session.get(KnowledgeSyncRun, run.id)
-    if stored is None:
-        return
-    stored.status = "failed"
-    stored.message = message[:1000]
-    stored.finished_at = datetime.now(timezone.utc)
+    run_id = run if isinstance(run, str) else run.id
+    session.execute(update(KnowledgeSyncRun).where(
+        KnowledgeSyncRun.id == run_id, KnowledgeSyncRun.status == "running",
+    ).values(status="failed", message=message[:1000], finished_at=datetime.now(timezone.utc)))
     session.commit()
 
 

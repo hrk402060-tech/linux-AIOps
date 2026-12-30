@@ -58,7 +58,10 @@ export function invalidateWrite(url: string): void {
   if (!domain) return;
   if (domain === 'auth') {
     if (section === 'users' || section === 'access-policy') invalidateResources(['users', 'audit-log']);
-    if (/^auth\/me\/mfa\/(confirm|reset)$/.test(path)) invalidateResources(['personal-security', 'audit-log']);
+    if (path === 'auth/me/mfa/reset') invalidateResources(['personal-security', 'audit-log']);
+    // A successful confirmation revokes this session. A status read here would
+    // race the response body containing the one-time recovery codes.
+    if (path === 'auth/me/mfa/confirm') invalidateResources(['audit-log']);
     return;
   }
   if ((path.endsWith('/test') && ['system', 'agent', 'alert-notification-config'].includes(domain))

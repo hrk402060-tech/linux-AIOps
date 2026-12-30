@@ -7,12 +7,18 @@ import { ReportsPage } from './ReportsPage';
 import { resetResources } from '../hooks/resourceStore';
 
 const endpoint = '/api/v1/reports';
+const firstPage = `${endpoint}?offset=0&limit=10`;
 const scan = { id: 'scan-1', name: '生产扫描', status: 'completed', asset_snapshot: [] };
 const report = {
   id: 'report-1', scan_task_id: scan.id, scan_task_name: scan.name,
   asset_snapshot: [], vulnerability_summary: {}, format: 'docx', status: 'failed',
   created_at: '2026-12-21T14:00:00Z', download_count: 0, audit_history: [],
 };
+
+function reportPage(items: typeof report[]) {
+  return Response.json({ items, total: items.length, assets: [],
+    summary: { total: items.length, pdf: 0, docx: items.length, failed: items.filter(item => item.status === 'failed').length } });
+}
 
 function setup(write: () => Promise<Response>, initial = [report]) {
   let items = initial;
@@ -24,7 +30,7 @@ function setup(write: () => Promise<Response>, initial = [report]) {
       if (response.ok) items = [await response.clone().json()];
       return response;
     }
-    return Response.json(url === endpoint ? items : [scan]);
+    return url === firstPage ? reportPage(items) : Response.json([scan]);
   });
   vi.stubGlobal('fetch', fetcher);
   render(<ConfigProvider theme={{ token: { motion: false } }}><ReportsPage /></ConfigProvider>);
@@ -93,7 +99,7 @@ it('clears the rejected selection after a forbidden submit instead of offering i
 });
 
 it('does not read scan options or allow writes when reports are read-only', async () => {
-  const fetcher = vi.fn(async () => Response.json([report]));
+  const fetcher = vi.fn(async () => reportPage([report]));
   vi.stubGlobal('fetch', fetcher);
   render(<ReportsPage canWrite={false} />);
   expect(await screen.findByLabelText('预览 生产扫描')).toBeVisible();
@@ -110,7 +116,7 @@ it('keeps an authorized report retry available when the scan choices are forbidd
       attempts++;
       return Response.json(report);
     }
-    return Response.json([report]);
+    return reportPage([report]);
   }));
   render(<ReportsPage />);
   await screen.findByText('任务权限已撤销');
@@ -122,7 +128,7 @@ it('keeps an authorized report retry available when the scan choices are forbidd
 
 it('shows the confirmed retry result when the subsequent list request fails', async () => {
   vi.stubGlobal('fetch', vi.fn()
-    .mockResolvedValueOnce(Response.json([report]))
+    .mockResolvedValueOnce(reportPage([report]))
     .mockResolvedValueOnce(Response.json({ ...report, status: 'completed' }))
     .mockResolvedValueOnce(Response.json({ detail: '刷新失败' }, { status: 503 })));
   render(<ReportsPage canReadTasks={false} />);
@@ -135,7 +141,7 @@ it('shows the confirmed retry result when the subsequent list request fails', as
 
 it('clears a revoked report before the list can be revalidated after a forbidden download', async () => {
   const fetcher = vi.fn()
-    .mockResolvedValueOnce(Response.json([{ ...report, status: 'completed' }]))
+    .mockResolvedValueOnce(reportPage([{ ...report, status: 'completed' }]))
     .mockResolvedValueOnce(Response.json({}, { status: 403 }))
     .mockReturnValue(new Promise(() => undefined));
   vi.stubGlobal('fetch', fetcher);
@@ -143,7 +149,7 @@ it('clears a revoked report before the list can be revalidated after a forbidden
   fireEvent.click(await screen.findByLabelText('下载 生产扫描'));
   await screen.findByText('报告下载失败');
   expect(screen.queryByLabelText('预览 生产扫描')).toBeNull();
-  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([endpoint, `${endpoint}/report-1/download`, endpoint]);
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([firstPage, `${endpoint}/report-1/download`, firstPage]);
 });
 
 it('discards an outstanding download after the session changes', async () => {
@@ -152,7 +158,7 @@ it('discards an outstanding download after the session changes', async () => {
   const blob = vi.fn(() => new Promise<Blob>(resolve => { release = resolve; }));
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/download')
     ? { ok: true, status: 200, blob }
-    : Response.json([{ ...report, status: 'completed' }])));
+    : reportPage([{ ...report, status: 'completed' }])));
   const view = render(<ReportsPage canReadTasks={false} />);
   fireEvent.click(await screen.findByLabelText('下载 生产扫描'));
   await waitFor(() => expect(blob).toHaveBeenCalledOnce());
@@ -197,7 +203,7 @@ it('refreshes the report and a recently visited audit log after a successful dow
       return new Response('file');
     }
     lists++;
-    return Response.json([{ ...report, status: 'completed', download_count: count }]);
+    return reportPage([{ ...report, status: 'completed', download_count: count }]);
   }));
   const page = render(<AuditLogPage />);
   await screen.findByText('generated');

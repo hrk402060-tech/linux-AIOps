@@ -10,7 +10,7 @@ import { AssetFormDrawer } from '../components/AssetFormDrawer';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { useAssetList } from '../hooks/useAssetList';
 import type { Asset, AssetCleanupPreview, AssetCreate, AssetLifecycleStatus, AssetStatus } from '../types/asset';
-import { environmentLabels, osLabels, statusLabels } from '../utils/assets';
+import { assetCheckState, environmentLabels, osLabels, statusLabels } from '../utils/assets';
 import { matchesConfirmation } from '../utils/confirmation';
 
 const statusColors: Record<AssetStatus, string> = { unknown: 'default', online: 'green', offline: 'red' };
@@ -23,7 +23,7 @@ function AssetMetrics({ items }: { items?: Asset[] }) {
     return items.reduce((counts, asset) => {
       if (asset.status === 'online') counts.online++;
       if (asset.environment === 'production') counts.production++;
-      if (asset.status === 'unknown') counts.unknown++;
+      if (assetCheckState(asset).status === 'unknown') counts.unknown++;
       return counts;
     }, { online: 0, production: 0, unknown: 0 });
   }, [items]);
@@ -93,7 +93,9 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
     try {
       const checked = await checkAsset(item.id);
       syncAsset(item.id, checked);
-      messageApi.success(checked.check_message ?? '检查完成');
+      if (checked.status === 'online') messageApi.success(checked.check_message || 'SSH 登录成功');
+      else if (assetCheckState(checked).status === 'offline') messageApi.error(checked.check_message || 'SSH 网络不可达');
+      else messageApi.warning(checked.check_message || '无法确认服务器连接状态');
     } catch (error) { messageApi.error(error instanceof Error ? error.message : '检查失败'); }
     finally { setCheckingId(null); }
   };
@@ -172,7 +174,13 @@ export function AssetsPage({ onViewFindings, onOpenTerminal, initialAssetId = nu
     { title: '操作系统', dataIndex: 'os_family', key: 'os', width: 170, render: (value) => osLabels[value as Asset['os_family']] },
     { title: '环境 / 分组', key: 'group', width: 170, responsive: ['md'], render: (_, item) => <div className="stacked-cell"><strong>{environmentLabels[item.environment]}</strong><small>{item.group_name}</small></div> },
     { title: 'SSH 登录', key: 'credential', width: 180, responsive: ['lg'], render: (_, item) => item.credential ? <div className="stacked-cell"><strong>{item.credential.username}</strong><small>已加密保存</small></div> : <span className="muted">未配置</span> },
-    { title: '状态', key: 'status', width: 155, render: (_, item) => <div className="stacked-cell"><Tooltip title={item.check_message ?? '尚未检查'}><Tag color={statusColors[item.status]}>{statusLabels[item.status]}{item.latency_ms ? ` · ${item.latency_ms}ms` : ''}</Tag></Tooltip><small>{lifecycleLabels[item.lifecycle_status]}</small></div> },
+    { title: '状态', key: 'status', width: 155, render: (_, item) => {
+      const { status, label } = assetCheckState(item);
+      return <div className="stacked-cell"><Tooltip title={item.check_message ?? '尚未检查'}>
+        <Tag color={status === 'unknown' && item.check_message ? 'orange' : statusColors[status]}>
+          {label}{status === 'online' && item.latency_ms ? ` · ${item.latency_ms}ms` : ''}
+        </Tag></Tooltip><small>{lifecycleLabels[item.lifecycle_status]}</small></div>;
+    } },
     { title: '操作', key: 'actions', width: 190, align: 'right', render: (_, item) => renderActions(item) },
   ];
 

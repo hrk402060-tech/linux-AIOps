@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
+import logging
 import socket
 from time import monotonic
 from uuid import uuid4
 
 import paramiko
+from cryptography.exceptions import InvalidTag
 from paramiko.ssh_exception import NoValidConnectionsError
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
@@ -34,7 +36,9 @@ from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
 from src.schemas.asset import (
     AssetCleanupRequest, AssetCreate, AssetLifecycleUpdate, AssetUpdate,
 )
-from src.services.crypto import CredentialVault
+from src.services.crypto import CredentialCryptoError, CredentialVault
+
+logger = logging.getLogger(__name__)
 
 
 class AssetNameConflictError(ValueError):
@@ -293,7 +297,7 @@ def check_asset(
         raise AssetInUseError("已停用或归档资产不能执行连通性检查")
     started = monotonic()
     message = "SSH 登录失败"
-    reachable = False
+    status = AssetStatus.UNKNOWN
     if asset.credential is None:
         message = "未配置 SSH 凭据"
     else:
@@ -305,23 +309,32 @@ def check_asset(
             )
             client = open_client(asset, credential, secret, timeout)
             client.close()
-            reachable = True
+            status = AssetStatus.ONLINE
             message = "SSH 登录成功"
             credential.last_used_at = datetime.now(timezone.utc)
         except paramiko.AuthenticationException:
             message = "SSH 登录认证失败：请检查用户名、密码或私钥"
         except NoValidConnectionsError:
+            status = AssetStatus.OFFLINE
             message = "SSH 端口无法连接：请检查服务器地址、防火墙和端口"
         except (TimeoutError, socket.timeout):
+            status = AssetStatus.OFFLINE
             message = "SSH 连接超时：请检查服务器是否在线及端口是否可达"
         except OSError as exc:
+            status = AssetStatus.OFFLINE
             message = f"SSH 网络连接失败：{type(exc).__name__}"
         except paramiko.SSHException as exc:
             message = f"SSH 连接失败：{type(exc).__name__}"
-        except Exception:
+        except (CredentialCryptoError, InvalidTag):
             message = "SSH 凭据解密失败，请重新保存认证信息"
-    asset.status = AssetStatus.ONLINE if reachable else AssetStatus.OFFLINE
-    asset.latency_ms = max(1, round((monotonic() - started) * 1000)) if reachable else None
+        except ValueError:
+            message = "SSH 凭据或主机密钥校验失败"
+        except Exception as exc:
+            logger.warning("Asset SSH check failed: %s", type(exc).__name__)
+            message = "SSH 检查异常，无法确认连接状态"
+    asset.status = status
+    asset.latency_ms = (max(1, round((monotonic() - started) * 1000))
+                        if status == AssetStatus.ONLINE else None)
     asset.check_message = message[:255]
     asset.last_checked_at = datetime.now(timezone.utc)
     session.commit()

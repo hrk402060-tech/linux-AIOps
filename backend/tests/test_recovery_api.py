@@ -11,6 +11,8 @@ from src.models.alert_notification import AlertNotification
 from src.models.monitoring import MonitoringSnapshot
 from src.models.recovery import RecoveryEvaluation, RecoveryVerification
 from src.services.auth import create_user
+from src.services import access_policy
+from src.schemas.access_policy import AccessPolicyDocument, UserAssignment
 
 
 @pytest.fixture
@@ -31,8 +33,14 @@ def recovery_alert(client: TestClient, database_session: Session) -> Alert:
 
 def login(client: TestClient, session: Session, role: str = 'operator') -> None:
     username = 'recovery-' + role
-    create_user(session, username, 'Test-only-Password1!', role, 'DEMO', False)
-    session.commit()
+    user = create_user(session, username, 'Test-only-Password1!', role, 'DEMO', False)
+    prior = access_policy.read_policy(session)
+    grant = UserAssignment(
+        user_id=user.id, role_ids=[], group_ids=[],
+        permissions=['alerts:write', 'audit-log:read'] if role == 'operator' else ['alerts:read'],
+    )
+    document = AccessPolicyDocument(roles=prior.roles, groups=prior.groups, users=[*prior.users, grant])
+    access_policy.save_policy(session, document, prior.revision, 'test-admin', None)
     client.headers.pop('Authorization', None)
     assert client.post('/api/v1/auth/login', json={
         'username': username, 'password': 'Test-only-Password1!',

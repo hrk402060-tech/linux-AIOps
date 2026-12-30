@@ -42,7 +42,7 @@ describe('ExternalAlertsTab server-side filters', () => {
     expect(screen.queryByText('暂无符合条件的告警')).toBeNull();
     await screen.findByText(alert.title);
     first.unmount();
-    const cached = JSON.stringify(readResource(['alerts', { offset: '0', limit: '20' }]));
+    const cached = JSON.stringify(readResource(['alerts', 'list', {}, 1]));
     expect(cached).not.toContain('private-message');
     expect(cached).not.toContain('private-evidence');
     render(tab);

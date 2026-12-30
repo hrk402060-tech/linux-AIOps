@@ -25,8 +25,9 @@ def test_configuration_requires_admin(
 ) -> None:
     client.headers.pop('Authorization', None)
     client.cookies.set(client.app.state.runtime_settings.auth_cookie_name, 'role-session')
-    user = SimpleNamespace(username='reader', role=role, id='reader-id', must_change_password=False)
-    with patch('src.auth.get_session_user', return_value=(None, user)):
+    user = SimpleNamespace(username='reader', role=role, id='reader-id', must_change_password=False,
+                           asset_scope='all', access_revision=1)
+    with patch('src.auth.get_session_user', return_value=(SimpleNamespace(id='test-session'), user)):
         assert client.request(method, path, json=CONFIG).status_code == 403
         assert client.get('/api/v1/agent').status_code == 200
 

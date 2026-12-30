@@ -120,13 +120,41 @@ def serialize(session: Session, item: RecoveryVerification, alert: Alert | None 
               cycle: str | None = None) -> dict[str, object]:
     alert = alert or _alert(session, item.alert_id)
     cycle = cycle if cycle is not None else _cycle_id(session, alert.id)
+    latest = session.scalar(select(RecoveryEvaluation).where(RecoveryEvaluation.verification_id == item.id)
+                            .order_by(RecoveryEvaluation.evaluated_at.desc(), RecoveryEvaluation.id.desc()).limit(1))
+    return _verification(item, alert, cycle, latest)
+
+
+def _verification(item: RecoveryVerification, alert: Alert, cycle: str,
+                  latest: RecoveryEvaluation | None) -> dict[str, object]:
     result = {column.name: getattr(item, column.name) for column in item.__table__.columns
               if column.name not in {'active_alert_id', 'config_snapshot'}}
     result['is_current'] = _is_current(item, alert, cycle)
-    latest = session.scalar(select(RecoveryEvaluation).where(RecoveryEvaluation.verification_id == item.id)
-                            .order_by(RecoveryEvaluation.evaluated_at.desc(), RecoveryEvaluation.id.desc()).limit(1))
     result['last_evaluation'] = serialize_evaluation(latest) if latest else None
     return result
+
+
+def latest_for_alerts(
+    session: Session, alerts: dict[str, Alert], cycles: dict[str, str],
+) -> dict[str, dict[str, object]]:
+    # Legacy verifications have no cycle marker, so use the same fallback as detail.
+    current: dict[str, RecoveryVerification] = {}
+    statement = select(RecoveryVerification).where(RecoveryVerification.alert_id.in_(alerts)).order_by(
+        RecoveryVerification.alert_id, RecoveryVerification.started_at.desc(), RecoveryVerification.id.desc())
+    for item in session.scalars(statement.execution_options(yield_per=32)):
+        key = item.alert_id
+        if key not in current and _is_current(item, alerts[key], cycles[key]):
+            current[key] = item
+    if not current:
+        return {}
+    ranked = select(RecoveryEvaluation.id, func.row_number().over(
+        partition_by=RecoveryEvaluation.verification_id,
+        order_by=(RecoveryEvaluation.evaluated_at.desc(), RecoveryEvaluation.id.desc()),
+    ).label('position')).where(RecoveryEvaluation.verification_id.in_([v.id for v in current.values()])).subquery()
+    latest = {row.verification_id: row for row in session.scalars(select(RecoveryEvaluation).where(
+        RecoveryEvaluation.id.in_(select(ranked.c.id).where(ranked.c.position == 1))
+    ))}
+    return {key: _verification(item, alerts[key], cycles[key], latest.get(item.id)) for key, item in current.items()}
 
 
 def latest(session: Session, alert_id: str) -> dict[str, object] | None:

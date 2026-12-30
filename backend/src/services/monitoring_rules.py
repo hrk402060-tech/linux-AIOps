@@ -63,13 +63,19 @@ def metric_value(metrics: dict[str, object], resource: str) -> float | None:
     return value / cores
 
 
-def is_current(
+def is_fresh(
     snapshot: MonitoringSnapshot | None, now: datetime, stale_after_seconds: int,
 ) -> bool:
     return bool(
-        snapshot is not None and snapshot.status == "online"
+        snapshot is not None
         and 0 <= (now - aware(snapshot.collected_at)).total_seconds() <= stale_after_seconds
     )
+
+
+def is_current(
+    snapshot: MonitoringSnapshot | None, now: datetime, stale_after_seconds: int,
+) -> bool:
+    return snapshot is not None and snapshot.status == "online" and is_fresh(snapshot, now, stale_after_seconds)
 
 
 def resource_statuses(

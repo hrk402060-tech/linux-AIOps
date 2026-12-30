@@ -72,7 +72,7 @@ def resolve_scope(
     session: Session, allowed: set[str] | None, section: DashboardSection | None = None,
 ) -> DashboardScope:
     if allowed is None:
-        return DashboardScope(None, None)
+        return DashboardScope(None, None, session.get_bind().dialect.name)
     if section == "history":
         return DashboardScope(allowed, {ScanTask: _visible_tasks(session, ScanTask, allowed, recent=True)})
     current = _current_assets(session, allowed)
@@ -90,7 +90,7 @@ def resolve_attention_scope(
     session: Session, allowed: set[str] | None, kind: AttentionKind | None,
 ) -> DashboardScope:
     if allowed is None:
-        return DashboardScope(None, None)
+        return DashboardScope(None, None, session.get_bind().dialect.name)
     dialect = session.get_bind().dialect.name
     current = _current_assets(session, allowed) if kind in (None, "probe") else allowed
     tasks: dict[type[object], set[str]] = {}

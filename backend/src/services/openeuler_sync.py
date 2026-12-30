@@ -32,16 +32,9 @@ RPM_PATTERN = re.compile(r"^(.+)-([^-]+)-([^-]+)\.src\.rpm$")
 def sync_source(
     session: Session, source: KnowledgeSource, batch_size: int = 20
 ) -> KnowledgeSyncRun:
-    run = knowledge_publish.start_source_run(session, source, "official_https_api")
-    try:
-        package = fetch_package(batch_size)
-        knowledge_publish.publish_source_package(
-            session, source, package, run, "official-https-api"
-        )
-        return run
-    except (knowledge.KnowledgeImportError, ValueError) as exc:
-        knowledge_publish.fail_source_run(session, run, str(exc))
-        raise knowledge.KnowledgeImportError(str(exc)) from exc
+    return knowledge_publish.sync_official_package(
+        session, source, fetch_package, batch_size, "official-https-api",
+    )
 
 
 def fetch_package(batch_size: int = 20) -> OfflineKnowledgePackage:

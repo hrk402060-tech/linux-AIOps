@@ -50,6 +50,7 @@ export interface IncidentTicket {
   created_at: string;
   updated_at: string;
   resolved_at: string | null;
+  closed_at?: string | null;
   sla_status: IncidentSlaStatus;
 }
 
@@ -119,11 +120,13 @@ export function createIncidentTicket(
 }
 
 export function updateIncidentTicket(
-  id: string,
+  ticket: Pick<IncidentTicket, 'id' | 'status' | 'updated_at'>,
   status: IncidentTicketStatus,
   note: string,
 ): Promise<IncidentTicket> {
-  return request<IncidentTicket>(`/api/v1/incidents/tickets/${encodeURIComponent(id)}/status`, {
-    method: 'PATCH', body: JSON.stringify({ status, note }),
+  return request<IncidentTicket>(`/api/v1/incidents/tickets/${encodeURIComponent(ticket.id)}/status`, {
+    method: 'PATCH', body: JSON.stringify({
+      status, note, expected_status: ticket.status, expected_updated_at: ticket.updated_at,
+    }),
   });
 }

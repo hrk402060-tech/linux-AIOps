@@ -1,6 +1,8 @@
 import asyncio
 import base64
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import logging
 from pathlib import PurePosixPath
 from urllib.error import HTTPError, URLError
@@ -19,6 +21,7 @@ from src.services import openeuler_sync
 from src.services import official_source_sync
 from src.services import knowledge_publish
 from src.services.knowledge_lock import lock_publication
+from src.services.scheduler_health import SchedulerHealth
 
 DOWNLOAD_LIMIT = 50 * 1024 * 1024
 logger = logging.getLogger(__name__)
@@ -75,22 +78,36 @@ async def run_scheduler(
     connectors: dict[str, dict[str, str]],
     interval_seconds: int,
     stop_event: asyncio.Event,
+    health: SchedulerHealth | None = None,
 ) -> None:
     while not stop_event.is_set():
         await _wait(stop_event, _seconds_until_next_sync(interval_seconds))
         if stop_event.is_set():
             return
+        jobs: list[tuple[str, Callable[[], bool | None]]] = []
         for source_name, connector in connectors.items():
             if source_name == openeuler_sync.SOURCE_NAME or official_source_sync.is_supported(source_name):
                 continue
-            await asyncio.to_thread(
-                _sync_with_session, session_factory, source_name, connector, trusted_keys
-            )
+            jobs.append((source_name, partial(
+                _sync_with_session, session_factory, source_name, connector, trusted_keys,
+            )))
         for source_name in official_source_sync.SOURCE_ADAPTERS:
-            await asyncio.to_thread(
-                _sync_official_with_session, session_factory, source_name
-            )
-        await asyncio.to_thread(_sync_openeuler, session_factory)
+            jobs.append((source_name, partial(_sync_official_with_session, session_factory, source_name)))
+        jobs.append((openeuler_sync.SOURCE_NAME, partial(_sync_openeuler, session_factory)))
+        published = failed = False
+        for source_name, job in jobs:
+            if stop_event.is_set():
+                return
+            try:
+                result = await asyncio.to_thread(job)
+                published = published or result is True
+            except Exception as error:
+                logger.warning("Knowledge sync failed: %s (%s)", source_name, type(error).__name__)
+                failed = True
+                if health:
+                    health.record("knowledge", success=False)
+        if health and published and not failed:
+            health.record("knowledge", success=True)
 
 
 def _seconds_until_next_sync(
@@ -106,7 +123,7 @@ def _seconds_until_next_sync(
     return max(1, int((base - current).total_seconds()))
 
 
-def _sync_openeuler(session_factory: sessionmaker[Session]) -> None:
+def _sync_openeuler(session_factory: sessionmaker[Session]) -> bool | None:
     with session_factory() as session:
         active_backfill = session.query(KnowledgeBackfillJob.id).filter(
             KnowledgeBackfillJob.status.in_(ACTIVE_STATUSES)
@@ -118,10 +135,8 @@ def _sync_openeuler(session_factory: sessionmaker[Session]) -> None:
         ).one_or_none()
         if source is None or not source.enabled:
             return
-        try:
-            openeuler_sync.sync_source(session, source)
-        except (knowledge.KnowledgeImportError, knowledge.KnowledgeConflictError) as exc:
-            logger.warning("Official knowledge sync did not publish: %s (%s)", source.name, type(exc).__name__)
+        openeuler_sync.sync_source(session, source)
+        return True
 
 
 def _sync_with_session(
@@ -129,28 +144,24 @@ def _sync_with_session(
     source_name: str,
     connector: dict[str, str],
     trusted_keys: dict[str, str],
-) -> None:
+) -> bool | None:
     with session_factory() as session:
         source = session.query(KnowledgeSource).filter_by(name=source_name).one_or_none()
         if source is None or not source.enabled or source.sync_mode == "offline_package":
             return
-        try:
-            sync_source(session, source_name, connector, trusted_keys)
-        except (knowledge.KnowledgeImportError, knowledge.KnowledgeConflictError) as exc:
-            logger.warning("Signed knowledge connector did not publish: %s (%s)", source_name, type(exc).__name__)
+        sync_source(session, source_name, connector, trusted_keys)
+        return True
 
 
 def _sync_official_with_session(
     session_factory: sessionmaker[Session], source_name: str,
-) -> None:
+) -> bool | None:
     with session_factory() as session:
         source = session.query(KnowledgeSource).filter_by(name=source_name).one_or_none()
         if source is None or not source.enabled:
             return
-        try:
-            official_source_sync.sync_source(session, source)
-        except (knowledge.KnowledgeImportError, knowledge.KnowledgeConflictError) as exc:
-            logger.warning("Official knowledge sync did not publish: %s (%s)", source_name, type(exc).__name__)
+        official_source_sync.sync_source(session, source)
+        return True
 
 
 def _required_https_url(connector: dict[str, str], key: str) -> str:

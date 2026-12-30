@@ -4,9 +4,10 @@ from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from src.models.knowledge import KnowledgeSource
-from src.services import knowledge, knowledge_publish, official_source_sync
+from src.services import knowledge, knowledge_publish, official_source_sync, openeuler_sync
 from test_knowledge_multi_source import package
 
 
@@ -92,3 +93,34 @@ def test_sync_mutex_rejects_duplicate_and_recovers_expired_run(client: TestClien
                 session, source, package(source.name, "rhel", "CVE-2026-12345"),
                 run, "official-https-adapter",
             )
+
+
+@pytest.mark.parametrize("name", ["Ubuntu Security Notices", openeuler_sync.SOURCE_NAME])
+@pytest.mark.parametrize("stage", ["fetch", "publish", "after_commit"])
+def test_unexpected_source_failure_only_closes_its_own_running_record(
+    client: TestClient, name: str, stage: str, caplog: pytest.LogCaptureFixture,
+) -> None:
+    source = next(row for row in client.get("/api/v1/knowledge/sources").json() if row["name"] == name)
+    path = f"/api/v1/knowledge/sources/{source['id']}/sync"
+    incoming = package(name, "ubuntu" if name.startswith("Ubuntu") else "openeuler", "CVE-2026-12345")
+    adapter = Mock(return_value=incoming)
+    original = knowledge_publish.publish_source_package
+
+    def interrupted(*args: object, **kwargs: object) -> None:
+        if stage == "after_commit":
+            original(*args, **kwargs)
+        raise OperationalError("sync-private-marker", {}, RuntimeError())
+
+    if stage == "fetch":
+        adapter.side_effect = RuntimeError("sync-private-marker")
+    with patch.dict(official_source_sync.SOURCE_ADAPTERS, {"Ubuntu Security Notices": adapter}), \
+            patch.object(openeuler_sync, "fetch_package", adapter):
+        with patch.object(knowledge_publish, "publish_source_package", interrupted):
+            result = client.post(path)
+        runs = client.get("/api/v1/knowledge/sync-runs")
+        assert "sync-private-marker" not in result.text + runs.text + caplog.text
+        assert runs.json()[0]["status"] == ("completed" if stage == "after_commit" else "failed")
+        assert runs.json()[0]["finished_at"]
+        adapter.side_effect = None
+        assert client.post(path).status_code == 200
+    assert len(client.get("/api/v1/knowledge/releases").json()) == 1

@@ -4,8 +4,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 
-@pytest.fixture
-def managed_user(client: TestClient) -> Generator[tuple[TestClient, str], None, None]:
+@pytest.fixture(name="managed_user")
+def create_managed_user(client: TestClient) -> Generator[tuple[TestClient, str], None, None]:
     response = client.post('/api/v1/auth/users', json={
         'username': 'feature-operator', 'password': 'Feature-Test8!', 'role': 'operator',
     })

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   getAlertAnalyses, getAlertTimeline, getExternalAlert, getExternalAlerts,
-  type AlertAnalysis, type AlertTimelineEntry, type ExternalAlert,
+  type AlertAnalysis, type AlertTimelineEntry, type ExternalAlert, type ExternalAlertSummary,
 } from '../../api/externalAlerts';
 import { isActiveDiagnosticJob } from './DiagnosticJobTag';
-import { useResource, useViewVisible } from '../../hooks/useResource';
+import { useViewVisible } from '../../hooks/useResource';
+import { usePagedResource } from '../../hooks/usePagedResource';
 
-export function alertSummary(row: ExternalAlert) {
+export function alertSummary(row: ExternalAlertSummary) {
   const { id, connector_id, connector_name, title, severity, status, asset_id, asset_name, incident_id, occurrence_count,
     received_at, latest_job: job, latest_analysis: analysis } = row;
   return { id, connector_id, connector_name, title, severity, status, asset_id, asset_name, incident_id, occurrence_count,
@@ -44,13 +45,13 @@ export function useDiagnosticPolling(active: boolean, refresh: () => Promise<voi
   }, [active, visible]);
 }
 
-export function useExternalAlertData(filters: Record<string, string>, page: number, onError: (text: string) => void) {
-  const query = { ...filters, offset: String((page - 1) * 20), limit: '20' };
-  const { data, loading, refreshing, error, updatedAt, refresh: load } = useResource(['alerts', query], async () => {
-    const result = await getExternalAlerts(query);
+export function useExternalAlertData(filters: Record<string, string>, pageStateKey: string | null, onError: (text: string) => void) {
+  const list = usePagedResource(['alerts', 'list', filters], async (next, signal) => {
+    const result = await getExternalAlerts({ ...filters, offset: String((next - 1) * 20), limit: '20' }, signal);
     return { items: result.items.map(alertSummary), total: result.total, summary: result.summary };
-  }, { staleMs: 10_000, maxAgeMs: 60_000, pollMs: 30_000 });
-  const authoritative = !!data && !error;
+  }, { staleMs: 10_000, maxAgeMs: 60_000, pollMs: 30_000, volatile: false, pageStateKey });
+  const { data, error, refresh: load } = list;
+  const authoritative = !!data && !error && list.page === list.requestedPage;
   const [detail, setDetail] = useState<AlertDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailAuthoritative, setDetailAuthoritative] = useState(false);
@@ -128,7 +129,7 @@ export function useExternalAlertData(filters: Record<string, string>, page: numb
   const active = !!data?.items.some((item) => isActiveDiagnosticJob(item.latest_job)) || isActiveDiagnosticJob(detail?.alert.latest_job);
   useDiagnosticPolling(active, refresh);
   return {
-    data, detail, loading, refreshing, error, updatedAt, authoritative, detailLoading, detailAuthoritative,
+    ...list, detail, authoritative, detailLoading, detailAuthoritative,
     load, refresh, refreshDetail, showDetail, closeDetail,
   };
 }

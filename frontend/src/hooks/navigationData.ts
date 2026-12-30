@@ -44,7 +44,7 @@ const loaders: Partial<Record<PageKey, () => Promise<void>>> = {
   },
   incidents: () => {
     const filters = readPageState<Record<string, string>>('incidents:filters') ?? {};
-    const page = readPageState<number>('incidents:page') ?? 1;
+    const page = readPageState<{ requested: number }>('incidents:page')?.requested ?? 1;
     return prefetchResource(['incidents', filters.query ?? '', filters.severity ?? '', filters.status ?? '', page],
       signal => getIncidents({ ...filters, offset: String((page - 1) * 20), limit: '20' }, signal));
   },

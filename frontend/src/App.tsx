@@ -7,6 +7,7 @@ import { useCurrentUser } from './hooks/useCurrentUser';
 import { usePagePosition } from './hooks/navigationData';
 import { ResourceVisibility } from './hooks/useResource';
 import { AccessGate } from './components/AccessGate';
+import { MfaRecoveryDialog } from './components/MfaRecoveryDialog';
 import { AppShell } from './components/AppShell';
 import type { SearchTarget } from './components/GlobalSearch';
 import { PasswordChangeGate } from './components/PasswordChangeGate';
@@ -72,6 +73,11 @@ export default function App() {
     setServiceAssistantContext(undefined);
   }, []);
   const { currentUser, authLoading, setCurrentUser } = useCurrentUser(resetScopedState);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const showRecoveryCodes = (codes: string[]) => {
+    setCurrentUser(null);
+    setRecoveryCodes(codes);
+  };
   const scopeKey = JSON.stringify([currentUser?.id, currentUser?.role, currentUser?.access_revision ?? 0,
     currentUser?.asset_scope, currentUser?.enabled, permissionScope(currentUser)]);
   const allowed = (target: PageKey, action: 'read' | 'write' = 'read') => currentUser !== null && canAccessPage(currentUser, target, action);
@@ -167,6 +173,7 @@ export default function App() {
   if (authLoading) return <main className="session-check" role="status" aria-label="正在确认登录状态">
     <Skeleton active paragraph={{ rows: 2 }} />
   </main>;
+  if (!currentUser && recoveryCodes) return <MfaRecoveryDialog codes={recoveryCodes} onSaved={() => setRecoveryCodes(null)} />;
   if (!currentUser) return <AccessGate onAuthenticated={setCurrentUser} />;
   if (currentUser.must_change_password) {
     return <PasswordChangeGate onChanged={setCurrentUser} />;
@@ -209,8 +216,8 @@ export default function App() {
           key={searchTarget?.page === 'cmdb' ? `${searchTarget.serviceId}:${searchNavigationId}` : 'cmdb'}
           initialServiceId={searchTarget?.page === 'cmdb' ? searchTarget.serviceId : undefined} onOpenService={openCatalogTarget} />
         : contentPage === 'system' ? <SystemStatusPage />
-        : contentPage === 'user-authorization' ? <SystemPage currentUser={currentUser} onLogout={() => void signOut()} usersOnly />
-        : contentPage === 'user-security' ? <UserSecurityPage onLogout={() => void signOut()} />
+        : contentPage === 'user-authorization' ? <SystemPage currentUser={currentUser} onLogout={() => void signOut()} onRecoveryCodes={showRecoveryCodes} usersOnly />
+        : contentPage === 'user-security' ? <UserSecurityPage onLogout={() => void signOut()} onRecoveryCodes={showRecoveryCodes} />
         : contentPage === 'patches' ? <PatchesPage />
         : contentPage === 'automation' ? <AutomationPage onNavigate={navigate} currentUser={currentUser} />
         : contentPage === 'audit-log' ? <AuditLogPage />

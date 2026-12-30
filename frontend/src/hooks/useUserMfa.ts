@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Modal } from 'antd';
 import {
-  confirmUserMfa, resetUserMfa, setupUserMfa,
+  confirmOwnMfa, confirmUserMfa, resetUserMfa, setupOwnMfa, setupUserMfa,
   type AuthUser, type MfaSetup,
 } from '../api/auth';
+import { useDialogTarget } from './useDialogTarget';
 
 interface UserMfaOptions {
   currentUser: AuthUser;
@@ -13,39 +14,59 @@ interface UserMfaOptions {
     error: (content: string) => void;
   };
   onLogout?: () => void;
+  onRecoveryCodes?: (codes: string[]) => void;
 }
 
-export function useUserMfa({ currentUser, loadUsers, messages, onLogout }: UserMfaOptions) {
+export function useUserMfa({ currentUser, loadUsers, messages, onLogout, onRecoveryCodes }: UserMfaOptions) {
+  const dialog = useDialogTarget();
   const [target, setTarget] = useState<AuthUser | null>(null);
   const [setup, setSetup] = useState<MfaSetup | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const close = () => {
+    dialog.close();
+    setLoading(false);
     setTarget(null);
     setSetup(null);
     setRecoveryCodes(null);
   };
   const open = async (user: AuthUser) => {
+    const session = dialog.open(user.id);
     setTarget(user);
     setSetup(null);
     setRecoveryCodes(null);
     setLoading(true);
-    try { setSetup(await setupUserMfa(user.id)); }
-    catch (error) {
-      setTarget(null);
+    try {
+      const result = await (user.id === currentUser.id ? setupOwnMfa() : setupUserMfa(user.id));
+      if (session.current()) setSetup(result);
+    } catch (error) {
+      if (!session.current()) return;
+      close();
       messages.error(error instanceof Error ? error.message : 'MFA 设置失败');
-    } finally { setLoading(false); }
+    } finally { if (session.current()) setLoading(false); }
   };
   const confirm = async ({ code }: { code: string }) => {
-    if (!target) return;
+    if (!target || !setup || loading) return;
+    const session = dialog.startSave(target.id);
+    if (!session) return;
     setLoading(true);
     try {
-      const result = await confirmUserMfa(target.id, code);
+      const result = await (target.id === currentUser.id ? confirmOwnMfa(code) : confirmUserMfa(target.id, code));
+      if (!session.current()) return;
+      setSetup(null);
+      if (target.id === currentUser.id && onRecoveryCodes) {
+        onRecoveryCodes(result.recovery_codes);
+        return;
+      }
       setRecoveryCodes(result.recovery_codes);
       messages.success('MFA 已启用');
       await loadUsers();
-    } catch (error) { messages.error(error instanceof Error ? error.message : 'MFA 验证失败'); }
-    finally { setLoading(false); }
+    } catch (error) {
+      if (session.current()) messages.error(error instanceof Error ? error.message : 'MFA 验证失败');
+    } finally {
+      session.saving = false;
+      if (session.current()) setLoading(false);
+    }
   };
   const reset = (user: AuthUser) => {
     Modal.confirm({

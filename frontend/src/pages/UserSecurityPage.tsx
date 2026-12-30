@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Descriptions, Form, Input, Modal, QRCode, Space, Tag, message } from 'antd';
 import { KeyRound, RefreshCw, ShieldCheck } from 'lucide-react';
 import {
@@ -6,21 +6,24 @@ import {
   type MfaSelfStatus, type MfaSetup,
 } from '../api/auth';
 import { ResourceFailure } from '../components/ResourceFailure';
+import { MfaRecoveryDialog } from '../components/MfaRecoveryDialog';
 import { useResource } from '../hooks/useResource';
 import { resourceGeneration, updateResource } from '../hooks/resourceStore';
 
-export function UserSecurityPage({ onLogout, embedded = false }: { onLogout: () => void; embedded?: boolean }) {
+interface SecurityProps { onLogout: () => void; embedded?: boolean; onRecoveryCodes?: (codes: string[]) => void }
+
+export function UserSecurityPage(props: SecurityProps) {
   const key = ['personal-security', useId()];
   const [scope] = useState(resourceGeneration);
   const resource = useResource(key, getOwnMfa, { volatile: true });
   const denied = scope !== resourceGeneration() || (resource.error && 'status' in resource.error
     && (resource.error.status === 401 || resource.error.status === 403));
   if (denied) return <ResourceFailure title="个人安全设置" {...resource} retained={false} />;
-  return <PersonalSecurityView embedded={embedded} onLogout={onLogout} resource={resource} statusKey={key} />;
+  return <PersonalSecurityView {...props} resource={resource} statusKey={key} />;
 }
 
-function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
-  embedded: boolean; onLogout: () => void; resource: ReturnType<typeof useResource<MfaSelfStatus>>; statusKey: string[];
+function PersonalSecurityView({ embedded, onLogout, onRecoveryCodes, resource, statusKey }: SecurityProps & {
+  resource: ReturnType<typeof useResource<MfaSelfStatus>>; statusKey: string[];
 }) {
   const [setup, setSetup] = useState<MfaSetup | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
@@ -28,6 +31,11 @@ function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
   const busy = saving || setup !== null || recoveryCodes !== null;
   const { data: status, refresh, error, loading, refreshing } = resource;
   const savingRef = useRef(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [messages, holder] = message.useMessage();
   const [modal, modalHolder] = Modal.useModal();
 
@@ -41,12 +49,18 @@ function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
   };
   const confirm = async ({ code }: { code: string }) => {
     if (!status || !setup || savingRef.current) return;
+    const scope = resourceGeneration();
     savingRef.current = true;
     setSaving(true);
     try {
       const result = await confirmOwnMfa(code);
-      setRecoveryCodes(result.recovery_codes);
+      if (!mounted.current || scope !== resourceGeneration()) return;
       setSetup(null);
+      if (onRecoveryCodes) {
+        onRecoveryCodes(result.recovery_codes);
+        return;
+      }
+      setRecoveryCodes(result.recovery_codes);
       updateResource<MfaSelfStatus>(statusKey, (current) => ({ ...current, enabled: true }));
     } catch (error) { messages.error(error instanceof Error ? error.message : 'MFA 验证失败'); }
     finally { savingRef.current = false; setSaving(false); }
@@ -107,9 +121,6 @@ function PersonalSecurityView({ embedded, onLogout, resource, statusKey }: {
         </Form>
       </> : null}
     </Modal>
-    <Modal title="MFA 已启用" open={recoveryCodes !== null} footer={<Button type="primary" onClick={() => { setRecoveryCodes(null); onLogout(); }}>保存恢复码并重新登录</Button>} closable={false}>
-      <Alert type="warning" showIcon message="恢复码只显示这一次，请安全保存。" />
-      <pre className="mfa-recovery-codes">{recoveryCodes?.join('\n')}</pre>
-    </Modal>
+    {recoveryCodes && <MfaRecoveryDialog codes={recoveryCodes} onSaved={() => { setRecoveryCodes(null); onLogout(); }} />}
   </section>;
 }

@@ -70,7 +70,6 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
   const assets = useResource(['assets', 'active'], signal => getAssets('active', signal), { enabled: canReadAssets });
   const [serverFilters, setServerFilters] = usePageState<Record<string, string>>(scoped ? null : 'alerts:filters',
     (): Record<string, string> => initialAssetId ? { asset_id: initialAssetId } : {});
-  const [page, setPage] = usePageState(scoped ? null : 'alerts:page', 1);
   const [searchInput, setSearchInput] = useState(serverFilters.q ?? '');
   const [operationLoading, setOperationLoading] = useState(false);
   const [diagnosticTarget, setDiagnosticTarget] = useState<DiagnosticJobAction | null>(null);
@@ -82,9 +81,9 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
   const readOnly = !canAccessPage(currentUser, 'alerts', 'write');
   const {
     data, detail, loading: cold, refreshing, error, updatedAt, authoritative, detailLoading, detailAuthoritative,
-    load, refresh, refreshDetail, showDetail, closeDetail,
+    load, refresh, refreshDetail, showDetail, closeDetail, page, requestedPage, setPage,
   }
-    = useExternalAlertData(serverFilters, page, (text) => messages.error(text));
+    = useExternalAlertData(serverFilters, scoped ? null : 'alerts:page', (text) => messages.error(text));
   const loading = cold || operationLoading;
   useEffect(() => {
     closeDetail();
@@ -147,7 +146,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     </div>
     {assets.error && <Alert type="warning" showIcon message="资产列表加载失败"
       action={<Button onClick={() => void assets.refresh()}>重试</Button>} />}
-    <ResourceFailure title="外部告警" retained={!!data} error={error} updatedAt={updatedAt} refresh={load} />
+    <ResourceFailure title="外部告警" retained={!!data} error={error} updatedAt={updatedAt} refresh={load} page={page} requestedPage={requestedPage} />
     <div className="table-frame"><Table<AlertRow> rowKey="id" dataSource={data?.items}
       pagination={data ? { current: page, pageSize: PAGE_SIZE, total: data.total, showSizeChanger: false, onChange: setPage } : false}
       scroll={{ x: 1080 }} locale={{ emptyText: cold ? <Skeleton active /> : data ? <Empty description="暂无符合条件的告警" /> : null }} columns={[

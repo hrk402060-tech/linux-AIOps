@@ -1,23 +1,34 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from src.database import get_session
 from src.auth import AuthPrincipal, authenticated_operator, require_admin
 from src.models.report import ScanReport
 from src.models.scan_task import ScanTask
-from src.schemas.report import ReportCreate, ReportResponse, ReportRetry
+from src.schemas.report import ReportCreate, ReportPage, ReportResponse, ReportRetry
 from src.services import reports as service
 from src.services import asset_access
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
-@router.get("", response_model=list[ReportResponse])
+@router.get("", response_model=list[ReportResponse] | ReportPage)
 def read_reports(
     principal: AuthPrincipal = Depends(require_admin),
     session: Session = Depends(get_session),
-) -> list[ReportResponse]:
+    offset: int | None = Query(default=None, ge=0),
+    limit: int | None = Query(default=None, ge=1, le=100),
+    q: str = Query(default="", max_length=200),
+    asset_id: str | None = Query(default=None, max_length=36),
+    report_format: str | None = Query(default=None, alias="format", pattern="^(pdf|docx)$"),
+    report_status: str | None = Query(default=None, alias="status", pattern="^(queued|generating|completed|failed)$"),
+) -> list[ReportResponse] | ReportPage:
     visible_asset_ids = asset_access.visible_asset_ids(session, principal)
+    if limit is not None or offset is not None or q or asset_id or report_format or report_status:
+        return service.report_page(
+            session, visible_asset_ids, offset=offset or 0, limit=limit or 10, q=q, asset_id=asset_id,
+            report_format=report_format, report_status=report_status,
+        )
     return [
         ReportResponse.model_validate(item)
         for item in service.list_reports(session, visible_asset_ids)
