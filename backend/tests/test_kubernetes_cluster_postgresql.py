@@ -24,8 +24,12 @@ from src.models.kubernetes_helm_approval import KubernetesHelmApproval
 from src.schemas.kubernetes_cluster import KubernetesClusterPatch
 from src.services import kubernetes_clusters as store
 from src.services import kubernetes_helm_approvals as approvals
+from src.services import kubernetes_delivery as delivery
+from src.services import kubernetes_operations_policy as operation_policy
 from src.services.kubernetes_cluster_tests import consume_test, register_test
+from src.services.kubernetes_delivery_types import Outcome, Profile
 from src.services.kubernetes_kubeconfig import KubernetesClusterError, ParsedKubeconfig
+from src.services.kubernetes_operations import Operations, Review, Submission
 from src.services.kubernetes_overview_jobs import db_now
 
 
@@ -120,10 +124,59 @@ def test_postgres_migration_roundtrip(isolated_pg: tuple[Engine, str]) -> None:
     migrate("upgrade", "head")
     added = {"kubernetes_clusters", "kubernetes_cluster_credentials",
              "kubernetes_cluster_audits", "kubernetes_connection_tests", "kubernetes_collection_runs",
-             "kubernetes_resource_snapshots", "platform_data_jobs", "kubernetes_helm_approvals"}
+             "kubernetes_resource_snapshots", "platform_data_jobs", "kubernetes_helm_approvals",
+             "kubernetes_backup_artifacts", "knowledge_sync_rounds", "kubernetes_operations"}
     assert set(inspect(engine).get_table_names()) == before | added
     migrate("downgrade", "20261110_51")
     assert set(inspect(engine).get_table_names()) == before
+
+
+def test_postgres_serializes_approved_operations(
+    isolated_pg: tuple[Engine, str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine, _ = isolated_pg
+    Base.metadata.create_all(engine)
+    settings = Settings(_env_file=None, kubernetes_api_allowed_cidrs="192.0.2.20/32")
+    plan = Profile("backup", "测试备份", "backup", "隔离命名空间", True, "", "a" * 64)
+    monkeypatch.setattr(delivery, "profiles", lambda *_: [plan])
+    monkeypatch.setattr(operation_policy, "valid_snapshot", lambda *_: True)
+    calls: list[str] = []
+
+    def launch(*args: object) -> Outcome:
+        calls.append(str(args[-1]))
+        return Outcome("running", "已受理")
+
+    monkeypatch.setattr(delivery, "execute", launch)
+    actor = AuthPrincipal("requester", "admin", "requester", "session")
+    reviewer = AuthPrincipal("reviewer", "admin", "reviewer", "session")
+    with Session(engine, expire_on_commit=False) as session:
+        session.add(KubernetesCluster(id="test", name="demo", endpoint="https://192.0.2.20:6443", context="demo",
+                                      connection_status="connected", authorization_status="verified"))
+        session.add_all(User(id=user.username, username=user.username, role="admin", password_hash="unused")
+                        for user in (actor, reviewer))
+        session.commit()
+        ids = []
+        for _ in range(2):
+            row = Operations(session, settings, actor, "test").submit(Submission(
+                expected_revision=1, profile_id="backup", request_id=str(uuid4()), reason="隔离环境备份",
+            ))
+            ids.append(str(row["id"]))
+            Operations(session, settings, reviewer, "test").review(
+                ids[-1], Review(decision="approve", reason="准许测试执行"))
+    barrier = Barrier(2)
+
+    def run(operation_id: str) -> int:
+        with Session(engine, expire_on_commit=False) as session:
+            barrier.wait(timeout=10)
+            try:
+                Operations(session, settings, actor, "test").run(operation_id, reconcile=False)
+                return 200
+            except HTTPException as exc:
+                return exc.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(run, ids)) == [200, 409]
+    assert len(calls) == 1 and calls[0] in ids
 
 
 def test_postgres_helm_decision_is_atomic(

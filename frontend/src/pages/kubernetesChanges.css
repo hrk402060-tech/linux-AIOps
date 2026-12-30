@@ -43,3 +43,18 @@
 .k8s-helm-approval-actions .ant-input { width: 140px; max-width: 100%; }
 .k8s-backup-registry { display: grid; gap: 10px; min-width: 0; padding-top: 12px; border-top: 1px solid #e5e9e7; }
 .k8s-backup-row { display: grid; gap: 6px; border-top: 1px solid #eef1ef; padding: 8px 0; overflow-wrap: anywhere; }
+.k8s-operations .k8s-operation-select { width: 320px; max-width: 100%; }
+.k8s-operations .k8s-helm-approval-form { overflow-wrap: anywhere; }
+.k8s-operations .k8s-operation-toggle, .k8s-operations .k8s-operation-head {
+  display: grid; grid-template-columns: 16px minmax(180px, 1fr) minmax(100px, .4fr) 170px 140px;
+  align-items: center; column-gap: 12px; padding: 12px 8px; text-align: left;
+}
+.k8s-operations .k8s-operation-head { color: #536577; padding-block: 4px; font-size: 13px; }
+.k8s-operations .k8s-operation-head span:last-child { text-align: right; padding-right: 8px; }
+.k8s-operations .k8s-operation-toggle time { color: #5c6965; font-size: 13px; }
+.k8s-operations .k8s-operation-toggle .ant-tag { justify-self: end; }
+.k8s-operations .k8s-helm-approval-form textarea { margin-top: 5px; }
+@media (max-width: 1040px) {
+  .k8s-operations .k8s-operation-head { display: none; }
+  .k8s-operations .k8s-operation-toggle { display: flex; }
+}

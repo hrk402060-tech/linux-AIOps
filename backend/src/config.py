@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     kubernetes_collection_workers_enabled: bool = True
     kubernetes_prometheus_sources: str = "{}"
     kubernetes_backup_root: str = "/var/lib/linux-ops/kubernetes-backups"
+    kubernetes_delivery_root: str = ""
     kubernetes_helm_trusted_charts: str = "[]"
     kubernetes_helm_binary: str = "helm"
     kubernetes_helm_rehearsal_enabled: bool = False

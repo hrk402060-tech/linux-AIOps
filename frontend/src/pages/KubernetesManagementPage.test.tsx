@@ -23,9 +23,11 @@ describe('Kubernetes management tabs', () => {
   it('shows the changes tab only for administrators', () => {
     const view = render(<KubernetesManagementPage currentUser={{ role: 'auditor' }} />);
     expect(screen.queryByRole('tab', { name: '变更预检' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '变更工单' })).not.toBeInTheDocument();
     expect(getClusters).not.toHaveBeenCalled();
     view.rerender(<KubernetesManagementPage currentUser={{ role: 'admin' }} />);
     expect(screen.getByRole('tab', { name: '变更预检' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '变更工单' })).toBeInTheDocument();
   });
   it('defaults to cluster overview for an enabled cluster and queries only active clusters', async () => {
     getClusters.mockResolvedValue({ items: [active], total: 1 });

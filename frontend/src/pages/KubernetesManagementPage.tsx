@@ -5,6 +5,7 @@ import type { AuthUser } from '../api/auth';
 import { getKubernetesClusters, kubernetesRequestError, type KubernetesCluster } from '../api/kubernetes';
 import { KubernetesClustersPage } from './KubernetesClustersPage';
 import { KubernetesChangesPage } from './KubernetesChangesPage';
+import { KubernetesOperationsPage } from './KubernetesOperationsPage';
 import { KubernetesOverviewPage } from './KubernetesOverviewPage';
 
 async function readLanding(signal: AbortSignal): Promise<{ id: string } | null> {
@@ -29,7 +30,7 @@ export function KubernetesManagementPage({ currentUser }: { currentUser: Pick<Au
     <div className="page-heading"><div><h1>Kubernetes 管理</h1><p className="page-subtitle">接入集群、查看只读资源快照，并对变更进行预检与审批。</p></div></div>
     <Tabs activeKey={tab ?? ''} onChange={setManualTab} items={[
       { key: 'connections', label: '集群接入' }, { key: 'overview', label: '集群总览' },
-      ...(admin ? [{ key: 'changes', label: '变更预检' }] : []),
+      ...(admin ? [{ key: 'changes', label: '变更预检' }, { key: 'operations', label: '变更工单' }] : []),
     ]} />
     {!tab ? (landing.error ? <Alert type="error" showIcon message={kubernetesRequestError(landing.error)}
       action={<Button onClick={() => void landing.refresh()}>重试</Button>} />
@@ -37,6 +38,8 @@ export function KubernetesManagementPage({ currentUser }: { currentUser: Pick<Au
       : tab === 'connections' ? <KubernetesClustersPage currentUser={currentUser} onOpenOverview={(cluster) => {
         setSelected(cluster); setManualTab('overview');
       }} /> : tab === 'changes' && admin ? <KubernetesChangesPage initialCluster={selected} />
+      : tab === 'operations' && admin ? <KubernetesOperationsPage initialCluster={selected}
+        onPreflight={(target) => { setSelected(target); setManualTab('changes'); }} />
       : <KubernetesOverviewPage currentUser={currentUser} initialCluster={selected ?? landing.data ?? undefined}
         onOpenConnections={() => setManualTab('connections')} />}
   </div>;
