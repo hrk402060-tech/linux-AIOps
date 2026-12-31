@@ -14,10 +14,11 @@ from src.schemas.alert_notification import NotificationConfigUpdate
 from src.services import alert_notification_config as config
 from src.services import alert_notification_delivery as delivery
 from src.services import alert_notifications as notifications
+from notification_versions import EMAIL, current_version
 
 
 def _configured(client: TestClient) -> dict[str, object]:
-    response = client.patch('/api/v1/alert-notification-config', json={
+    response = client.patch(EMAIL, headers=current_version(client, EMAIL), json={
         'enabled': True, 'host': 'smtp.example.test', 'port': 587,
         'security': 'starttls', 'username': 'mailer', 'password': 'mail-secret-test',
         'sender': 'ops@example.test', 'recipients': ['admin@example.test'],
@@ -36,7 +37,7 @@ def _enqueue(session: Session) -> AlertNotification:
 
 
 def test_enabled_authenticated_channel_requires_a_password(client: TestClient, database_session: Session) -> None:
-    response = client.patch('/api/v1/alert-notification-config', json={
+    response = client.patch(EMAIL, headers=current_version(client, EMAIL), json={
         'enabled': True, 'host': 'smtp.example.test', 'username': 'mailer',
         'sender': 'ops@example.test', 'recipients': ['admin@example.test'],
     })
@@ -53,7 +54,7 @@ def test_config_masks_encrypts_and_retains_password(client: TestClient, database
     stored = config.get_record(database_session)
     assert stored is not None and stored.encrypted_password != b'mail-secret-test'
     first = stored.encrypted_password
-    response = client.patch('/api/v1/alert-notification-config', json={
+    response = client.patch(EMAIL, headers={'If-Match': str(body['revision'])}, json={
         **{key: body[key] for key in ('enabled', 'host', 'port', 'security', 'username', 'sender', 'recipients')},
         'host': 'smtp2.example.test',
     })
@@ -73,7 +74,7 @@ def test_config_rejects_invalid_hosts_headers_addresses(client: TestClient, fiel
     payload = {'enabled': True, 'host': 'smtp.example.test', 'port': 587, 'security': 'starttls',
                'username': '', 'sender': 'ops@example.test', 'recipients': ['admin@example.test']}
     payload[field] = value
-    assert client.patch('/api/v1/alert-notification-config', json=payload).status_code == 422
+    assert client.patch(EMAIL, headers=current_version(client, EMAIL), json=payload).status_code == 422
 
 
 def test_queue_is_durable_deduped_and_blocked_without_config(database_session: Session) -> None:

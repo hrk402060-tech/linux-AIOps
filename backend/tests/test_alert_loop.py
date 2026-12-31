@@ -9,6 +9,7 @@ from src.services import (
     alert_notification_delivery, diagnostic_job_claims, diagnostic_job_worker,
 )
 from test_diagnostic_jobs import authorized as authorized_fixture
+from notification_versions import EMAIL, current_version
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def test_signed_ingest_to_diagnosis_delivery_acknowledgement_and_rerun(
 ) -> None:
     alert_id = authorized['id']
     endpoint = f'/api/v1/alerts/{alert_id}'
-    assert client.patch('/api/v1/alert-notification-config', json={
+    assert client.patch(EMAIL, headers=current_version(client, EMAIL), json={
         'enabled': True, 'host': 'smtp.example.test', 'security': 'ssl', 'port': 465,
         'sender': 'platform@example.test', 'recipients': ['admin@example.test'],
     }).status_code == 200

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from notification_versions import EMAIL, current_version
 
 from src.models.alert import Alert, AlertConnector, RootCauseAnalysis
 from src.models.alert_notification import AlertNotification, AlertNotificationReceipt
@@ -205,7 +206,7 @@ def test_notification_permissions_and_pagination(client: TestClient) -> None:
 
 
 def test_notification_configuration_is_audited_without_password(client: TestClient) -> None:
-    result = client.patch("/api/v1/alert-notification-config", json={
+    result = client.patch(EMAIL, headers=current_version(client, EMAIL), json={
         "enabled": True, "host": "mail.example.test", "port": 465, "security": "ssl",
         "sender": "platform@example.test", "recipients": ["admin@example.test"],
         "username": "mailer", "password": "test-only-notification-password",

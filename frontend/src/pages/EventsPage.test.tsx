@@ -60,7 +60,7 @@ function stubApi(analysisStatus = 'completed', rotateResponse?: Promise<unknown>
     if (route === 'GET /api/v1/alerts/alert-1/timeline') return response(alertTimeline);
     if (route === 'GET /api/v1/alerts/alert-1/notifications') return response({ items: [] });
     if (route === 'GET /api/v1/alert-notifications') return response({ total: 0, items: [] });
-    if (route === 'GET /api/v1/alert-notification-config') return response({ configured: false, enabled: false, host: '', port: 587, security: 'starttls', username: '', sender: '', recipients: [], password_configured: false, updated_at: null });
+    if (route === 'GET /api/v1/alert-notification-config') return response({ configured: false, enabled: false, host: '', port: 587, security: 'starttls', username: '', sender: '', recipients: [], password_configured: false, updated_at: null, revision: 'initial' });
     if (route === 'GET /api/v1/alerts/alert-1/analyses') return response([shownAlert.latest_analysis]);
     if (route === 'GET /api/v1/alerts/alert-1/diagnostic-jobs') return response({ total: 0, items: [] });
     if (route === 'GET /api/v1/alerts/alert-1/recovery-verifications') return response({ total: 0, items: [], options: { asset_enabled: true, active_verification: false, metrics: [], probes: [], collection_mode: 'existing_evidence_only' } });
@@ -187,12 +187,12 @@ it('uses exact asset filtering and bounded server pagination', async () => {
   await user.click(screen.getByRole('tab', { name: '外部告警研判' }));
   expect(await screen.findByText('Prometheus CPU 告警')).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith(
-    '/api/v1/alerts?offset=0&limit=20', expect.any(Object),
+    '/api/v1/alerts?offset=0&limit=20&summary_only=true', expect.any(Object),
   );
   await user.click(screen.getByRole('combobox', { name: '外部告警资产' }));
   await user.click(await screen.findByText('node-1 · 192.0.2.10'));
   expect(fetchMock).toHaveBeenCalledWith(
-    '/api/v1/alerts?asset_id=asset-1&offset=0&limit=20', expect.any(Object),
+    '/api/v1/alerts?asset_id=asset-1&offset=0&limit=20&summary_only=true', expect.any(Object),
   );
 }, 30_000);
 

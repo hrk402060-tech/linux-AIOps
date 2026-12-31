@@ -8,9 +8,9 @@ import { AlertNotificationsTab } from './AlertNotificationsTab';
 const source = {
   configured: true, enabled: true, host: 'one.example.test', port: 587, security: 'starttls', username: '',
   sender: 'notify@example.test', recipients: ['admin@example.test'], password_configured: true,
-  updated_at: '2026-12-31T01:00:00Z',
+  updated_at: '2026-12-31T01:00:00Z', revision: 'first',
 };
-const newer = { ...source, host: 'two.example.test', updated_at: '2026-12-31T01:12:00Z' };
+const newer = { ...source, host: 'two.example.test', updated_at: '2026-12-31T01:12:00Z', revision: 'second' };
 const result = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 function pending() {
   let finish!: (value: ReturnType<typeof result>) => void;

@@ -27,7 +27,7 @@ function setup(detailStatus = 200) {
     if (path === '/api/v1/diagnostic-grants') return response({ total: 0, items: [], catalog: [] });
     if (path === '/api/v1/alert-notification-config') return response({
       configured: false, enabled: false, host: '', port: 587, security: 'starttls',
-      username: '', sender: '', recipients: [], password_configured: false, updated_at: null,
+      username: '', sender: '', recipients: [], password_configured: false, updated_at: null, revision: 'initial',
     });
     if (path === `/api/v1/alerts/${alert.id}`) return response(detailStatus === 200 ? alert : { detail: '目标告警不存在或无权访问' }, detailStatus);
     if (path.endsWith('/timeline') || path.endsWith('/analyses')) return response([]);

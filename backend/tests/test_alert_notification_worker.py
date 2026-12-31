@@ -8,10 +8,11 @@ from sqlalchemy.orm import Session
 from src.services import alert_notification_config as config
 from src.services import alert_notification_delivery as delivery
 from src.services import alert_notifications as notifications
+from notification_versions import EMAIL, current_version
 
 
 def _setup(client: TestClient, session: Session) -> str:
-    assert client.patch('/api/v1/alert-notification-config', json={
+    assert client.patch(EMAIL, headers=current_version(client, EMAIL), json={
         'enabled': True, 'host': 'smtp.example.test', 'port': 465, 'security': 'ssl',
         'sender': 'ops@example.test', 'recipients': ['admin@example.test'],
     }).status_code == 200
@@ -39,7 +40,7 @@ def test_live_claim_cannot_be_reset_by_retry_or_disable(client: TestClient, data
     claim = delivery.claim_next(database_session)
     assert claim is not None
     assert client.post(f'/api/v1/alert-notifications/{item_id}/retry').status_code == 409
-    assert client.patch('/api/v1/alert-notification-config', json={'enabled': False}).status_code == 200
+    assert client.patch(EMAIL, headers=current_version(client, EMAIL), json={'enabled': False}).status_code == 200
     database_session.refresh(claim[0])
     assert claim[0].status == 'sending' and claim[0].claim_token == claim[1]
     delivery._block_claim(database_session, item_id, claim[1])
@@ -49,7 +50,7 @@ def test_live_claim_cannot_be_reset_by_retry_or_disable(client: TestClient, data
 
 def test_missing_or_disabled_config_consumes_no_send_attempts(client: TestClient, database_session: Session) -> None:
     item_id = _setup(client, database_session)
-    assert client.patch('/api/v1/alert-notification-config', json={'enabled': False}).status_code == 200
+    assert client.patch(EMAIL, headers=current_version(client, EMAIL), json={'enabled': False}).status_code == 200
     with patch('src.services.alert_notification_delivery.send_smtp') as send:
         assert delivery.deliver_batch(client.app.state.session_factory, client.app.state.credential_vault) == 0
     item = notifications.get_notification(database_session, item_id)
@@ -63,7 +64,7 @@ def test_retry_and_worker_preserve_configuration_block_reason(
     client: TestClient, database_session: Session, configured: bool,
 ) -> None:
     if configured:
-        assert client.patch('/api/v1/alert-notification-config', json={'enabled': False}).status_code == 200
+        assert client.patch(EMAIL, headers=current_version(client, EMAIL), json={'enabled': False}).status_code == 200
     item = notifications.enqueue(database_session, 'blocked-config', 'asset_mapping_failed', None, None, 'Alert', 'Body')
     item.status = 'pending'
     database_session.commit()

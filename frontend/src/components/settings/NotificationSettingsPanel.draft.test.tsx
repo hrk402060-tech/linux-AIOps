@@ -18,10 +18,10 @@ const nextStamp = '2026-12-31T01:01:00Z';
 const smtp = {
   configured: true, enabled: true, host: 'one.example.test', port: 587, security: 'starttls' as const,
   username: '', sender: 'notify@example.test', recipients: ['admin@example.test'],
-  password_configured: true, updated_at: stamp,
+  password_configured: true, updated_at: stamp, revision: 'first',
 };
-const webhook = { enabled: true, url_masked: 'https://one.example.test/***', token_configured: true, updated_at: stamp };
-const changed = { ...webhook, url_masked: 'https://two.example.test/***', updated_at: nextStamp };
+const webhook = { enabled: true, url_masked: 'https://one.example.test/***', token_configured: true, updated_at: stamp, revision: 'first' };
+const changed = { ...webhook, url_masked: 'https://two.example.test/***', updated_at: nextStamp, revision: 'second' };
 const tested = { ok: true, detail: '前一版本的测试回执', checked_at: stamp };
 type Channel = 'email' | 'webhook';
 const invalidate = (channel: Channel) => act(() => invalidateResources([channel === 'email' ? 'alert-notification-config' : 'system']));
@@ -72,7 +72,7 @@ it.each(['email', 'webhook'] as const)('retains %s edits and blocks save and tes
 
 it.each(['email', 'webhook'] as const)('prevents a %s draft from overwriting a changed version and discards all inputs', async channel => {
   const { input, text, replacement } = await edit(channel);
-  if (channel === 'email') vi.mocked(getAlertNotificationConfig).mockResolvedValue({ ...smtp, host: 'two.example.test', updated_at: nextStamp });
+  if (channel === 'email') vi.mocked(getAlertNotificationConfig).mockResolvedValue({ ...smtp, host: 'two.example.test', updated_at: nextStamp, revision: 'second' });
   else vi.mocked(getWebhookChannel).mockResolvedValue(changed);
   invalidate(channel);
   expect(save(channel)).toBeDisabled();

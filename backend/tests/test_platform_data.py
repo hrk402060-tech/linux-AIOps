@@ -48,7 +48,9 @@ def test_cleanup_preview_is_read_only_and_preserves_latest(client, database_sess
     assert response.status_code == 200
     assert response.json()["total"] == 1
     assert database_session.scalar(select(func.count()).select_from(MonitoringSnapshot)) == 2
-    created = client.post("/api/v1/system/data-jobs", json={"kind": "cleanup", "confirmation": "delete"})
+    created = client.post("/api/v1/system/data-jobs", json={
+        "kind": "cleanup", "confirmation": "delete", "preview": response.json(),
+    })
     assert created.status_code == 202
     assert database_session.scalar(select(func.count()).select_from(MonitoringSnapshot)) == 2
     assert platform_data_worker.run_one(
@@ -128,7 +130,7 @@ def test_cleanup_preserves_referenced_snapshot_without_blocking_unrelated_histor
     assert response.status_code == 200 and response.json()["total"] == 1
     assert database_session.get(MonitoringSnapshot, disposable.id) is not None
     assert client.post("/api/v1/system/data-jobs", json={
-        "kind": "cleanup", "confirmation": "delete",
+        "kind": "cleanup", "confirmation": "delete", "preview": response.json(),
     }).status_code == 202
     assert platform_data_worker.run_one(
         client.app.state.session_factory, client.app.state.runtime_settings,
@@ -282,9 +284,11 @@ def test_revoked_administrator_cannot_execute_queued_cleanup(client, database_se
     asset = _asset(database_session)
     _snapshot(database_session, asset, 800)
     _snapshot(database_session, asset, 700)
+    preview = platform_data.preview(database_session, client.app.state.runtime_settings, "removed-admin", "missing-user")
     item = platform_data.enqueue(
         database_session, client.app.state.runtime_settings,
-        DataJobCreate(kind="cleanup", confirmation="delete"), "removed-admin", "missing-user",
+        DataJobCreate.model_validate({"kind": "cleanup", "confirmation": "delete", "preview": preview}),
+        "removed-admin", "missing-user",
     )
     platform_data_worker.run_one(
         client.app.state.session_factory, client.app.state.runtime_settings,

@@ -10,7 +10,7 @@ vi.mock('../../api/alertNotifications', () => ({ getAlertNotificationConfig: vi.
 vi.mock('../../api/settingsNotifications', () => ({
   getWebhookChannel: vi.fn(), saveWebhookChannel: vi.fn(), testSettingsChannel: vi.fn(),
 }));
-const channel = { enabled: true, url_masked: 'https://hooks.example/****', token_configured: true, updated_at: null };
+const channel = { enabled: true, url_masked: 'https://hooks.example/****', token_configured: true, updated_at: null, revision: 'initial' };
 beforeEach(() => {
   vi.clearAllMocks(); vi.mocked(getWebhookChannel).mockResolvedValue(channel);
   vi.mocked(saveWebhookChannel).mockResolvedValue(channel);
@@ -29,7 +29,7 @@ it('retries an unavailable channel without leaving settings', async () => {
 it('keeps a pending SMTP draft mounted while testing the saved channel', async () => {
   vi.mocked(getAlertNotificationConfig).mockResolvedValue({
     enabled: true, configured: true, host: 'smtp.example', port: 465, security: 'ssl',
-    username: '', sender: '', recipients: [], password_configured: true, updated_at: null,
+    username: '', sender: '', recipients: [], password_configured: true, updated_at: null, revision: 'initial',
   });
   let complete!: (value: Awaited<ReturnType<typeof testSettingsChannel>>) => void;
   vi.mocked(testSettingsChannel).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));

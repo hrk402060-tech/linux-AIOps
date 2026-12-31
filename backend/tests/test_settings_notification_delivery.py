@@ -7,6 +7,7 @@ from src.models.alert_notification import AlertNotification
 from src.services import alert_notification_delivery as delivery
 from src.services import alert_notifications, notification_channels
 from test_alert_notification_worker import _setup
+from notification_versions import HOOK, current_version
 
 
 def test_expired_or_replaced_claim_cannot_acknowledge_channel(client, database_session) -> None:
@@ -28,7 +29,7 @@ def test_both_channels_retry_only_unsuccessful_channel(client, database_session,
     assert client.put("/api/v1/system/settings/notifications", json={
         **settings, "default_channel": "both",
     }).status_code == 200
-    assert client.put("/api/v1/system/notification-channel", json={
+    assert client.put(HOOK, headers=current_version(client, HOOK), json={
         "enabled": True, "url": "https://notify.example.test/hook",
     }).status_code == 200
     mail = Mock()
@@ -57,7 +58,7 @@ def test_lost_claim_during_email_cannot_acknowledge_or_send_second_channel(
     assert client.put("/api/v1/system/settings/notifications", json={
         **settings, "default_channel": "both",
     }).status_code == 200
-    assert client.put("/api/v1/system/notification-channel", json={
+    assert client.put(HOOK, headers=current_version(client, HOOK), json={
         "enabled": True, "url": "https://notify.example.test/hook",
     }).status_code == 200
     factory = client.app.state.session_factory
@@ -86,7 +87,7 @@ def test_disabling_during_email_pauses_webhook_without_repeating_email(
     assert client.put("/api/v1/system/settings/notifications", json={
         **policy, "default_channel": "both",
     }).status_code == 200
-    assert client.put("/api/v1/system/notification-channel", json={
+    assert client.put(HOOK, headers=current_version(client, HOOK), json={
         "enabled": True, "url": "https://notify.example.test/hook",
     }).status_code == 200
     from src.services import platform_settings

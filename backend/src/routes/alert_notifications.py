@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from src.auth import AuthPrincipal, authenticated_operator, require_admin, require_system_admin
@@ -8,6 +8,7 @@ from src.schemas.alert_notification import NotificationConfigUpdate, Notificatio
 from src.services import asset_access
 from src.services import alert_notification_config as config
 from src.services import alert_notifications as notifications
+from src.services.settings_repository import SettingsConflictError
 
 router = APIRouter(tags=['alert-notifications'])
 
@@ -23,12 +24,17 @@ def read_configuration(
 def update_configuration(
     payload: NotificationConfigUpdate, request: Request, session: Session = Depends(get_session),
     _principal: AuthPrincipal = Depends(require_system_admin),
+    if_match: str | None = Header(default=None),
 ) -> dict[str, object]:
     try:
-        item = config.save_config(session, payload, authenticated_operator(request), request.app.state.credential_vault)
+        return config.save_config(
+            session, payload, authenticated_operator(request), request.app.state.credential_vault,
+            if_match if len(request.headers.getlist('if-match')) == 1 else None,
+        )
+    except SettingsConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except config.NotificationConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return config.serialize(item)
 
 
 @router.get('/alert-notifications')

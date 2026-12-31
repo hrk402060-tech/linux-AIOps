@@ -109,3 +109,11 @@
 | 监控概况 `/monitoring/overview`，12 台中仅 1 台有策略 | 37 | 4 |
 
 上述总览样本首个 JSON 响应体为 32,811 字节，条件请求命中后响应体为 0 字节，两次请求仍分别执行 31 条查询。字节数不含响应头，随内容变化。这些结果仅代表本地样本。监控快照、漏洞记录和故障列表已有单列索引。分组取最新记录、筛选后排序能否受益于复合索引，需要在目标 PostgreSQL 或 MySQL 数据规模下检查执行计划。本次未改数据库结构。
+
+## 管理端版本校验与数据任务
+
+`GET /api/v1/alert-notification-config` 与 `GET /api/v1/system/notification-channel` 返回各自的 `revision`。保存邮件使用 `PATCH`，保存 Webhook 使用 `PUT`，请求的 `If-Match` 须传原始版本（也接受单个带双引号的值），成功响应包含新版本。首次创建也须读取初始版本。缺少、重复或不匹配的版本返回 `409`。客户端应读取最新配置并交给操作者决定，不能重放旧提交。
+
+`GET /api/v1/system/data-jobs?category=backup&offset=0&limit=8` 返回 `items` 和 `total`。`backup` 包含备份和复验，`cleanup` 仅含清理；按创建时间、任务编号降序，无参数保留最近 50 项的旧格式。
+
+人工清理先 `GET /api/v1/system/data-jobs/preview`，再将完整预览作为 `preview` 和 `kind=cleanup`、`confirmation=delete` 一同提交给 `POST /api/v1/system/data-jobs`。预览只对原操作者、原范围和本次运行有效，5 分钟后失效。服务端重新核对截止时间、保留天数和统计值；预览失效需重新统计和确认。不要持久化或日志输出预览令牌。备份与复验分别为 `kind=backup` 和 `kind=verify_backup`；二者都要求 `confirmation=yes`，后者还要求 `backup_job_id`。

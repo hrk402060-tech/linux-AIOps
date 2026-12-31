@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -53,7 +54,8 @@ def _settings() -> Settings:
 
 
 async def _disabled_scheduler(*args: Any) -> None:
-    await args[-1].wait()
+    stop, = (arg for arg in args if isinstance(arg, asyncio.Event))
+    await stop.wait()
 
 
 @contextmanager
@@ -61,7 +63,8 @@ def _isolated_runtime() -> Iterator[Mock]:
     # Disable schedulers before lifespan entry; guard transports even if a mock regresses.
     with ExitStack() as stack:
         for name in ("run_scheduler", "run_monitoring_scheduler", "run_scan_schedule_scheduler",
-                     "run_notification_scheduler", "run_diagnostic_scheduler"):
+                     "run_notification_scheduler", "run_diagnostic_scheduler", "run_data_scheduler",
+                     "run_kubernetes_scheduler"):
             stack.enter_context(patch("src.main." + name, _disabled_scheduler))
         guards = [stack.enter_context(patch(name, side_effect=RuntimeError(
             "isolated alert simulation blocked network access",
@@ -99,7 +102,9 @@ def _setup(client: TestClient, password: str) -> tuple[dict[str, Any], dict[str,
         "os_family": "ubuntu", "environment": "test", "group_name": "隔离演练",
         "credential_id": None, "labels": ["preview-only", "no-remote-access"],
     }), 201)
-    _checked(client.patch("/api/v1/alert-notification-config", json={
+    config_path = "/api/v1/alert-notification-config"
+    revision = _checked(client.get(config_path), 200)["revision"]
+    _checked(client.patch(config_path, headers={"If-Match": revision}, json={
         "enabled": True, "host": "smtp.invalid", "security": "ssl", "port": 465,
         "sender": "simulation@example.invalid", "recipients": ["admin@example.invalid"],
     }), 200)

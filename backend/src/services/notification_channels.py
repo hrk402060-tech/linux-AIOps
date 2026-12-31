@@ -15,7 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from src.models.alert_notification import AlertNotification
 from src.models.platform_setting import PlatformSetting
-from src.services import platform_settings, settings_repository
+from src.services import notification_revision, platform_settings, settings_repository
 from src.services.ai_http import open_model_response
 from src.services.crypto import CredentialVault
 
@@ -46,7 +46,7 @@ class WebhookUpdate(BaseModel):
 def record(session: Session) -> dict[str, object]:
     item = session.get(PlatformSetting, KEY, populate_existing=True)
     if item is None:
-        return {"enabled": False}
+        return {"enabled": False, "revision": "webhook-initial"}
     try:
         value = json.loads(item.value)
         if not isinstance(value, dict):
@@ -57,8 +57,12 @@ def record(session: Session) -> dict[str, object]:
 
 
 def read(session: Session) -> dict[str, object]:
-    value = record(session)
+    return _public(record(session))
+
+
+def _public(value: dict[str, object]) -> dict[str, object]:
     return {
+        "revision": value.get("revision") or f"webhook-legacy-{value.get('updated_at') or 'unknown'}",
         "enabled": bool(value.get("enabled")), "url_masked": "********" if value.get("url") else None,
         "token_configured": bool(value.get("token")), "updated_at": value.get("updated_at"),
     }
@@ -77,10 +81,13 @@ def _unseal(vault: CredentialVault, data: object, field: str) -> str:
                          KEY, field, str(data["key_version"]))
 
 
-def save(session: Session, payload: WebhookUpdate, vault: CredentialVault, operator: str) -> dict[str, object]:
+def save(
+    session: Session, payload: WebhookUpdate, vault: CredentialVault, operator: str, expected_revision: str | None,
+) -> dict[str, object]:
     settings_repository.lock(session)
-    before = read(session)
     value = record(session)
+    before = _public(value)
+    notification_revision.check(str(before["revision"]), expected_revision)
     if payload.url:
         value["url"] = _seal(vault, payload.url, "webhook_url")
         if not payload.token:
@@ -91,7 +98,7 @@ def save(session: Session, payload: WebhookUpdate, vault: CredentialVault, opera
         value.pop("token", None)
     if payload.enabled and not value.get("url"):
         raise ValueError("启用 Webhook 前请填写 HTTPS 地址")
-    value.update(enabled=payload.enabled, updated_at=datetime.now(timezone.utc).isoformat())
+    value.update(enabled=payload.enabled, updated_at=datetime.now(timezone.utc).isoformat(), revision=str(uuid4()))
     item = settings_repository.record(session, KEY)
     if item is None:
         item = PlatformSetting(key=KEY)
@@ -101,7 +108,7 @@ def save(session: Session, payload: WebhookUpdate, vault: CredentialVault, opera
         "enabled": payload.enabled, "url": "********", "token": "********",
     }, operator)
     settings_repository.commit(session)
-    return read(session)
+    return _public(value)
 
 
 def ready(session: Session) -> bool:

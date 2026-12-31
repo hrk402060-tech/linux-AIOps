@@ -1,7 +1,7 @@
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Descriptions, Form, Input, InputNumber, Select, Switch, Tag, message } from 'antd';
-import { Save } from 'lucide-react';
+import { RefreshCw, Save } from 'lucide-react';
 import { ApiError } from '../../api/client';
 import { denyResource, resourceGeneration } from '../../hooks/resourceStore';
 import {
@@ -29,14 +29,47 @@ interface EditableConfigProps {
   onEdit?: () => void;
   disabled?: boolean;
   saveBlocked?: boolean;
+  onConflict: () => void;
   tools?: ReactNode;
+}
+
+type VersionSource = {
+  data?: { revision: string };
+  source?: { revision: string };
+  canSubmit: boolean;
+  conflict: boolean;
+  denied: boolean;
+  refreshing: boolean;
+  loading: boolean;
+  error: Error | null;
+  refresh: () => Promise<void>;
+  discard: () => void;
+};
+
+export function useChannelVersion(settings: VersionSource) {
+  const [rejected, setRejected] = useState(false);
+  const valid = (revision: unknown) => typeof revision === 'string' && !!revision.trim();
+  const missing = !!settings.data && !valid(settings.data.revision);
+  const hasSourceVersion = valid(settings.source?.revision);
+  const conflict = !!settings.source && !missing && (settings.conflict || rejected);
+  const busy = settings.loading || settings.refreshing;
+  useLayoutEffect(() => { if (settings.denied) setRejected(false); }, [settings.denied]);
+  return {
+    blocked: !settings.canSubmit || conflict || missing || !hasSourceVersion,
+    conflict, discardBlocked: busy || !settings.data || !!settings.error,
+    discard: () => { setRejected(false); settings.discard(); },
+    onConflict: () => { setRejected(true); void settings.refresh(); },
+    warning: missing && <Alert type="warning" message="通知配置缺少版本，请刷新后再保存" showIcon
+      action={<Button icon={<RefreshCw size={15} />} disabled={busy}
+        onClick={() => void settings.refresh()}>重新读取</Button>} />,
+  };
 }
 
 export function AlertNotificationConfigForm({ writable, ...props }: EditableConfigProps & { writable: boolean }) {
   return writable ? <EditableConfigForm {...props} /> : <ReadOnlyConfig config={props.config} tools={props.tools} />;
 }
 
-function EditableConfigForm({ config, onSaved, onEdit, disabled, saveBlocked, tools }: EditableConfigProps) {
+function EditableConfigForm({ config, onSaved, onEdit, disabled, saveBlocked, onConflict, tools }: EditableConfigProps) {
   const [form] = Form.useForm<ConfigValues>();
   const enabled = Form.useWatch('enabled', form) ?? config.enabled;
   const username = Form.useWatch('username', form) ?? config.username;
@@ -49,7 +82,7 @@ function EditableConfigForm({ config, onSaved, onEdit, disabled, saveBlocked, to
   useLayoutEffect(() => { form.setFieldsValue({ ...config, recipients: config.recipients.join('\n'), password: '' }); }, [config, form]);
   const current = () => live.current && resourceGeneration() === session.current;
   const save = async (values: ConfigValues) => {
-    if (!current() || inFlight.current || disabled || saveBlocked) return;
+    if (!current() || inFlight.current || disabled || saveBlocked || !config.revision?.trim()) return;
     inFlight.current = true; setSaving(true);
     const payload: AlertNotificationConfigInput = {
       enabled: values.enabled, port: values.port, security: values.security,
@@ -60,15 +93,17 @@ function EditableConfigForm({ config, onSaved, onEdit, disabled, saveBlocked, to
       ...(values.password ? { password: values.password } : {}),
     };
     try {
-      const next = await saveAlertNotificationConfig(payload);
+      const next = await saveAlertNotificationConfig(payload, config.revision);
       if (!current()) return;
+      if (!next?.revision?.trim()) { onConflict(); return; }
       form.setFieldValue('password', ''); onSaved(next);
       messages.success(next.enabled ? '通知配置已保存' : '通知通道已停用，历史记录保留');
     } catch (error) {
       if (!current()) return;
       if (error instanceof ApiError && [401, 403].includes(error.status)) {
         denyResource('alert-notification-config', error);
-      } else messages.error(error instanceof Error ? error.message : '通知配置保存失败');
+      } else if (error instanceof ApiError && error.status === 409) onConflict();
+      else messages.error(error instanceof Error ? error.message : '通知配置保存失败');
     } finally { inFlight.current = false; if (current()) setSaving(false); }
   };
   return <section className="notification-config-section">{holder}

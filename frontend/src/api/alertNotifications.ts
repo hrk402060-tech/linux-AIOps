@@ -19,12 +19,13 @@ export interface NotificationSummary {
   total: number; sent: number; failed: number; blocked: number; pending: number; acknowledged: number;
 }
 export interface AlertNotificationConfig {
+  revision: string;
   configured: boolean; enabled: boolean; host: string; port: number; security: 'starttls' | 'ssl';
   username: string; sender: string; recipients: string[]; password_configured: boolean;
   updated_at: string | null;
 }
 export type AlertNotificationConfigInput = { enabled: boolean; password?: string } & Partial<Omit<AlertNotificationConfig,
-  'configured' | 'enabled' | 'password_configured' | 'updated_at'>>;
+  'configured' | 'enabled' | 'password_configured' | 'updated_at' | 'revision'>>;
 export interface AlertNotificationList { total: number; items: AlertNotification[] }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -39,8 +40,13 @@ export function getAlertNotificationConfig(signal?: AbortSignal): Promise<AlertN
     signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   } : undefined);
 }
-export function saveAlertNotificationConfig(payload: AlertNotificationConfigInput): Promise<AlertNotificationConfig> {
-  return request('/api/v1/alert-notification-config', { method: 'PATCH', body: JSON.stringify(payload) });
+export async function saveAlertNotificationConfig(
+  payload: AlertNotificationConfigInput, revision: string,
+): Promise<AlertNotificationConfig> {
+  if (!revision?.trim()) throw new Error('通知配置缺少版本，请刷新后再保存');
+  return request('/api/v1/alert-notification-config', {
+    method: 'PATCH', headers: { 'If-Match': revision }, body: JSON.stringify(payload),
+  });
 }
 function historyOptions(signal?: AbortSignal): RequestInit | undefined {
   return signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined;

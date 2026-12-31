@@ -6,7 +6,7 @@ import { AlertNotificationsTab } from './AlertNotificationsTab';
 const config = {
   configured: true, enabled: true, host: 'smtp.example.com', port: 587, security: 'starttls',
   username: 'smtp-user', sender: 'alerts@example.com', recipients: ['admin@example.com'],
-  password_configured: true, updated_at: '2026-10-03T01:00:00Z',
+  password_configured: true, updated_at: '2026-10-03T01:00:00Z', revision: 'initial',
 };
 const notification = {
   id: 'notice-1', alert_id: 'alert-1', kind: 'diagnostic_result', status: 'sent', attempts: 1,

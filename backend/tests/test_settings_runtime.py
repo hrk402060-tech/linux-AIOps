@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from src.models.platform_setting import PlatformSetting
 from src.services import ssh_connection
+from notification_versions import HOOK, current_version
 
 
 def _save(client, category: str, **updates: object) -> dict[str, object]:
@@ -174,7 +175,7 @@ def test_readonly_diagnostic_uses_saved_timeout_and_heartbeat(client, monkeypatc
 def test_webhook_secret_is_encrypted_masked_and_real_transport_called(client, monkeypatch) -> None:
     from src.services import notification_channels as service
 
-    saved = client.put("/api/v1/system/notification-channel", json={
+    saved = client.put(HOOK, headers=current_version(client, HOOK), json={
         "enabled": True, "url": "https://notify.example.test/hook/private-token",
         "token": "private-bearer-value",
     })
@@ -201,7 +202,7 @@ def test_notification_test_failures_are_real_and_secret_free(client, monkeypatch
     assert client.post("/api/v1/alert-notification-config/test").json()["ok"] is False
     assert client.post("/api/v1/system/notification-channel/test").json()["ok"] is False
     assert client.post("/api/v1/agent/settings/terminal/test").json()["ok"] is False
-    response = client.put("/api/v1/system/notification-channel", json={
+    response = client.put(HOOK, headers=current_version(client, HOOK), json={
         "enabled": True, "url": "http://insecure.test/path?secret=do-not-echo",
         "token": "do-not-echo",
     })

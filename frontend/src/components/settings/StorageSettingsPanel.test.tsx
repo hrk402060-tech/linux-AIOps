@@ -6,9 +6,14 @@ import { createSettingsDataJob, getCleanupPreview, getSettingsDataJobs } from '.
 vi.mock('../../api/settingsData', () => ({
   createSettingsDataJob: vi.fn(), getCleanupPreview: vi.fn(), getSettingsDataJobs: vi.fn(),
 }));
+const preview = () => ({
+  retention_days: 30, cutoff_at: new Date(Date.now() - 30 * 86_400_000).toISOString(),
+  expires_at: new Date(Date.now() + 300_000).toISOString(), confirmation_token: 'a'.repeat(64),
+  counts: [{ resource: 'monitoring_snapshots', label: '服务器监控历史', count: 8 }], total: 8,
+});
 beforeEach(() => {
-  vi.clearAllMocks(); vi.mocked(getSettingsDataJobs).mockResolvedValue({ items: [] });
-  vi.mocked(getCleanupPreview).mockResolvedValue({ retention_days: 30, cutoff_at: '2026-10-17T00:00:00Z', counts: [{ resource: 'monitoring_snapshots', label: '服务器监控历史', count: 8 }], total: 8 });
+  vi.resetAllMocks(); vi.mocked(getSettingsDataJobs).mockResolvedValue({ items: [], total: 0 });
+  vi.mocked(getCleanupPreview).mockResolvedValue(preview());
 });
 it('preserves the task and confirmation during a slow or failed refresh and retries only the read', async () => {
   const job = {
@@ -16,7 +21,7 @@ it('preserves the task and confirmation during a slow or failed refresh and retr
     created_at: '2026-11-17T01:00:00Z', started_at: null, finished_at: null, error_code: null,
   };
   let fail!: (error: Error) => void;
-  vi.mocked(getSettingsDataJobs).mockResolvedValueOnce({ items: [job] })
+  vi.mocked(getSettingsDataJobs).mockResolvedValueOnce({ items: [job], total: 1 })
     .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
   const view = render(<StorageSettingsPanel tab="backup" />);
   const field = screen.getByLabelText('输入 yes 确认备份操作');
@@ -47,12 +52,14 @@ it('previews only and enqueues cleanup only after explicit delete confirmation',
     created_at: '2026-11-17T01:00:00Z', started_at: null, finished_at: null, error_code: null,
   });
   fireEvent.click(screen.getByRole('button', { name: '执行清理' }));
-  await waitFor(() => expect(createSettingsDataJob).toHaveBeenCalledWith({ kind: 'cleanup', confirmation: 'delete' }));
+  await waitFor(() => expect(createSettingsDataJob).toHaveBeenCalledWith({
+    kind: 'cleanup', confirmation: 'delete', preview: expect.objectContaining({ total: 8, confirmation_token: 'a'.repeat(64) }),
+  }));
   expect(await screen.findByText('历史清理已提交后台执行')).toBeInTheDocument();
 });
 it('does not claim native-engine production recovery from SQLite validation', async () => {
   render(<StorageSettingsPanel tab="backup" />);
-  expect(screen.getByText(/生产同引擎恢复演练仍待实施/)).toBeInTheDocument();
+  expect(screen.getByText(/此处验证加密备份能否恢复到隔离 SQLite。PostgreSQL 原生归档需另做恢复演练。/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '创建备份' })).toBeDisabled();
 });
 it('ignores a stale cleanup preview after switching to the backup tab', async () => {
@@ -62,7 +69,7 @@ it('ignores a stale cleanup preview after switching to the backup tab', async ()
   fireEvent.click(screen.getByRole('button', { name: '统计清理范围' }));
   view.rerender(<StorageSettingsPanel tab="backup" />);
   await act(async () => resolvePreview?.({
-    retention_days: 30, cutoff_at: '2026-10-17T00:00:00Z',
+    ...preview(),
     counts: [{ resource: 'monitoring_snapshots', label: '旧预览范围', count: 8 }], total: 8,
   }));
   expect(screen.queryByText('旧预览范围')).not.toBeInTheDocument();

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -8,6 +8,7 @@ from src.auth import AuthPrincipal, require_system_admin
 from src.database import get_session
 from src.services import alert_notification_config, notification_channels, platform_settings
 from src.services.alert_notification_delivery import NotificationDeliveryError, send_smtp
+from src.services.settings_repository import SettingsConflictError
 
 router = APIRouter(tags=["notification-settings"], dependencies=[Depends(require_system_admin)])
 
@@ -20,10 +21,17 @@ def read_webhook(session: Session = Depends(get_session)) -> dict[str, object]:
 @router.put("/system/notification-channel")
 def save_webhook(request: Request, payload: object = Body(...),
                  principal: AuthPrincipal = Depends(require_system_admin),
-                 session: Session = Depends(get_session)) -> dict[str, object]:
+                 session: Session = Depends(get_session),
+                 if_match: str | None = Header(default=None)) -> dict[str, object]:
     try:
         normalized = notification_channels.WebhookUpdate.model_validate(payload)
-        return notification_channels.save(session, normalized, request.app.state.credential_vault, principal.username)
+        return notification_channels.save(
+            session, normalized, request.app.state.credential_vault, principal.username,
+            if_match if len(request.headers.getlist("if-match")) == 1 else None,
+        )
+    except SettingsConflictError as error:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValidationError as error:
         raise HTTPException(status_code=422, detail="Webhook 配置无效，请检查 HTTPS 地址和认证令牌") from error
     except ValueError as error:

@@ -15,7 +15,7 @@ vi.mock('../components/settings/StorageSettingsPanel', () => ({ StorageSettingsP
 
 const original: AlertNotificationConfig = {
   enabled: true, configured: true, host: 'mail.example.test', port: 465, security: 'ssl', username: '',
-  sender: '', recipients: [], password_configured: false, updated_at: null,
+  sender: '', recipients: [], password_configured: false, updated_at: null, revision: 'initial',
 };
 const page = (onBack: () => void) => <ConfigProvider theme={{ token: { motion: false } }}>
   <PlatformSettingsPage initialCategory="notifications" onBack={onBack}
@@ -28,13 +28,13 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getPlatformSettings).mockResolvedValue({ settings: {} } as PlatformSettingsResponse);
   vi.mocked(getAlertNotificationConfig).mockResolvedValue(original);
-  vi.mocked(getWebhookChannel).mockResolvedValue({ enabled: false, token_configured: false, url_masked: null, updated_at: null });
+  vi.mocked(getWebhookChannel).mockResolvedValue({ enabled: false, token_configured: false, url_masked: null, updated_at: null, revision: 'initial' });
 });
 
 it('refreshes the active settings tab and never reads an inactive channel', async () => {
   render(page(vi.fn()));
   const input = await screen.findByDisplayValue(original.host);
-  vi.mocked(getAlertNotificationConfig).mockResolvedValue({ ...original, host: 'new.example.test' });
+  vi.mocked(getAlertNotificationConfig).mockResolvedValue({ ...original, host: 'new.example.test', revision: 'changed' });
   click('刷新系统设置');
   expect(getAlertNotificationConfig).toHaveBeenCalledTimes(2);
   await waitFor(() => expect(input).toHaveValue('new.example.test'));
