@@ -1,0 +1,131 @@
+"""Standalone local management API. No discovery, collectors, or original ASGI app."""
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import logging
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.responses import Response
+
+from src import management_accounts, management_audit, management_backups, management_catalog
+from src import management_settings
+from src.auth import AuthPrincipal, require_admin
+from src.config import Settings
+from src.database import Base, create_session_factory, get_session
+from src.models.auth import User
+from src.schemas.auth import UserCreate
+from src.services import auth, auth_policy
+from src.services.cmdb_common import CmdbConflictError, CmdbReferenceError
+from src.services.crypto import CredentialVault
+from src.services.settings_repository import SettingsConflictError
+
+logger = logging.getLogger(__name__)
+REVISION = "20261231_61"
+LOCAL_TABLES = (
+    "users", "auth_sessions", "login_audits", "user_access_audits", "platform_settings",
+    "platform_data_jobs", "cmdb_businesses", "cmdb_applications", "cmdb_services",
+    "cmdb_service_apis", "cmdb_change_audits",
+)
+
+
+def _revision(session: Session) -> str | None:
+    if session.get_bind().dialect.name == "sqlite":
+        return None
+    return session.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+
+
+def _bootstrap(session: Session, config: Settings) -> None:
+    if session.get_bind().dialect.name == "sqlite":
+        if config.auto_create_schema:
+            Base.metadata.create_all(session.get_bind(), tables=[Base.metadata.tables[name] for name in LOCAL_TABLES])
+    elif _revision(session) != REVISION:
+        raise RuntimeError("管理数据库版本不匹配，请先完成初始化")
+    if session.scalar(select(User.id).limit(1)) is None:
+        try:
+            user = UserCreate(username=config.auth_bootstrap_username,
+                              password=config.auth_bootstrap_password.get_secret_value(), role="admin")
+        except ValidationError:
+            raise RuntimeError("新管理库需要有效的初始管理员名称和临时密码") from None
+        auth.ensure_bootstrap_admin(session, user.username, user.password)
+    management_backups.recover_interrupted(session)
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    state = application.state
+    config = state.runtime_settings
+    state.credential_vault = CredentialVault(config.credential_master_key, config.credential_key_version)
+    state.session_factory = create_session_factory(config.database_url)
+    try:
+        with state.session_factory() as session:
+            try:
+                _bootstrap(session, config)
+            except SQLAlchemyError as error:
+                session.rollback()
+                logger.error("Management database startup failed: %s", type(error).__name__)
+                raise RuntimeError("管理数据库初始化失败") from None
+        yield
+    finally:
+        state.session_factory.kw["bind"].dispose()
+
+
+async def _no_cache(request: Request, next_handler: RequestResponseEndpoint) -> Response:
+    response = await next_handler(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+async def _unavailable(_request: Request, error: Exception) -> JSONResponse:
+    logger.error("Management operation unavailable: %s", type(error).__name__)
+    return JSONResponse({"detail": "管理服务暂时不可用，请稍后重试"}, status_code=503)
+
+
+async def _invalid(_request: Request, error: Exception) -> JSONResponse:
+    if isinstance(error, RequestValidationError):
+        # Validation errors can include the entire submitted request, including a password.
+        return JSONResponse({"detail": "输入不符合要求，请检查必填项、长度和格式"}, status_code=422)
+    code = 404 if isinstance(error, CmdbReferenceError) else 409
+    return JSONResponse({"detail": str(error)}, status_code=code)
+
+
+def health(session: Session = Depends(get_session)) -> dict[str, str]:
+    if session.scalar(text("SELECT 1")) != 1 or _revision(session) not in {None, REVISION}:
+        raise HTTPException(503, "管理数据库不可用")
+    return {"status": "ok"}
+
+
+def status(
+    _principal: AuthPrincipal = Depends(require_admin), session: Session = Depends(get_session),
+) -> dict[str, object]:
+    revision = _revision(session)
+    valid = revision in {None, REVISION} and session.scalar(text("SELECT 1")) == 1
+    return {"status": "healthy" if valid else "degraded", "database": "ok" if valid else "error",
+            "schema_revision": revision, "checked_at": datetime.now(timezone.utc)}
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    application = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    application.state.runtime_settings = settings or Settings(_env_file=None)
+    application.state.api_admin_token = ""  # Local, revocable sessions only.
+    application.middleware("http")(_no_cache)
+    for error in (SQLAlchemyError, auth_policy.AuthPolicyUnavailableError):
+        application.add_exception_handler(error, _unavailable)
+    for error in (RequestValidationError, SettingsConflictError, CmdbConflictError, CmdbReferenceError):
+        application.add_exception_handler(error, _invalid)
+    application.get("/api/health")(health)
+    application.get("/api/v1/system/status", tags=["system"])(status)
+    for module in (management_accounts, management_settings, management_audit,
+                   management_catalog, management_backups):
+        application.include_router(module.router, prefix="/api/v1")
+    return application
+
+
+app = create_app()
