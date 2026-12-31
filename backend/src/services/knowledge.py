@@ -19,6 +19,7 @@ from src.schemas.knowledge import KnowledgeImportRequest, OfflineKnowledgePackag
 from src.services.knowledge_lock import lock_publication
 
 MAX_PACKAGE_BYTES = 50 * 1024 * 1024
+RETIRED_SOURCE = "Anolis Security Advisories"
 SOURCE_DEFINITIONS = (
     ("Ubuntu Security Notices", "Canonical", "vendor_official_api", 10, "0 2 * * *"),
     ("Debian Security Advisories", "Debian", "vendor_official_api", 10, "0 2 * * *"),
@@ -26,7 +27,6 @@ SOURCE_DEFINITIONS = (
     ("openEuler Security Advisories", "openEuler", "vendor_official_api", 10, "0 2 * * *"),
     ("Kylin Security Advisories", "Kylinsoft", "offline_package", 10, None),
     ("UnionTech Security Advisories", "UnionTech", "offline_package", 10, None),
-    ("Anolis Security Advisories", "OpenAnolis", "vendor_official_api", 10, "0 2 * * *"),
     ("Upstream Service Advisories", "nginx / Apache HTTP Server", "online_secondary", 20, "0 2 * * *"),
     ("CNVD", "CNCERT", "offline_package", 50, None),
     ("CNNVD", "CNNVD", "offline_package", 50, None),
@@ -43,6 +43,11 @@ class KnowledgeConflictError(ValueError):
 
 def ensure_sources(session: Session) -> None:
     existing = {item.name: item for item in session.scalars(select(KnowledgeSource)).all()}
+    # Keep the foreign key for historical runs, but never reactivate this source.
+    retired = existing.get(RETIRED_SOURCE)
+    if retired is not None:
+        retired.enabled = False
+        retired.schedule = None
     for name, provider, mode, priority, schedule in SOURCE_DEFINITIONS:
         if name not in existing:
             session.add(KnowledgeSource(
@@ -61,9 +66,16 @@ def ensure_sources(session: Session) -> None:
         session.rollback()
 
 
+def current_sources(session: Session) -> list[KnowledgeSource]:
+    return list(session.scalars(
+        select(KnowledgeSource).where(KnowledgeSource.name != RETIRED_SOURCE)
+        .order_by(KnowledgeSource.priority, KnowledgeSource.name)
+    ))
+
+
 def list_sources(session: Session) -> list[KnowledgeSource]:
     ensure_sources(session)
-    return list(session.scalars(select(KnowledgeSource).order_by(KnowledgeSource.priority, KnowledgeSource.name)))
+    return current_sources(session)
 
 
 def list_releases(session: Session) -> list[KnowledgeRelease]:
@@ -102,6 +114,8 @@ def import_package(
         package = OfflineKnowledgePackage.model_validate_json(content)
         if expected_source is not None and package.source_name != expected_source:
             raise KnowledgeImportError("下载包来源与在线连接器不匹配")
+        if package.source_name == RETIRED_SOURCE:
+            raise KnowledgeImportError("该数据源已下线")
         source = session.scalar(
             select(KnowledgeSource).where(KnowledgeSource.name == package.source_name)
         )
@@ -161,7 +175,8 @@ def rollback_release(session: Session, release_id: str) -> KnowledgeRelease | No
 
 def get_source(session: Session, source_id: str) -> KnowledgeSource | None:
     ensure_sources(session)
-    return session.get(KnowledgeSource, source_id)
+    source = session.get(KnowledgeSource, source_id)
+    return None if source and source.name == RETIRED_SOURCE else source
 
 
 def record_manual_sync(session: Session, source: KnowledgeSource) -> KnowledgeSyncRun:

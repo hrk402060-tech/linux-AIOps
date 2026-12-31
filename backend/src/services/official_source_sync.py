@@ -4,21 +4,19 @@ from sqlalchemy.orm import Session
 
 from src.models.knowledge import KnowledgeSource, KnowledgeSyncRun
 from src.schemas.knowledge import OfflineKnowledgePackage
-from src.services import anolis_sync, debian_sync, knowledge, knowledge_publish, redhat_sync
+from src.services import debian_sync, knowledge, knowledge_publish, redhat_sync
 from src.services import service_advisories, ubuntu_sync
 
 SOURCE_ADAPTERS: dict[str, Callable[[int], OfflineKnowledgePackage]] = {
     "Ubuntu Security Notices": ubuntu_sync.fetch_package,
     "Debian Security Advisories": debian_sync.fetch_package,
     "Red Hat Security Advisories": redhat_sync.fetch_package,
-    "Anolis Security Advisories": anolis_sync.fetch_package,
     "Upstream Service Advisories": service_advisories.fetch_package,
 }
 SOURCE_URLS = {
     "Ubuntu Security Notices": ubuntu_sync.LIST_URL,
     "Debian Security Advisories": debian_sync.TRACKER_URL,
     "Red Hat Security Advisories": redhat_sync.LIST_URL,
-    "Anolis Security Advisories": anolis_sync.LIST_URL,
     "Upstream Service Advisories": service_advisories.NGINX_URL,
 }
 

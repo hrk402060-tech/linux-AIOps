@@ -37,8 +37,6 @@ OFFICIAL_PATHS = {
     "salsa.debian.org": ("/security-tracker-team/security-tracker/",),
     "access.redhat.com": ("/hydra/rest/securitydata/",),
     "security.access.redhat.com": ("/data/",),
-    "anas.openanolis.cn": ("/",),
-    "errata.openanolis.cn": ("/",),
     "httpd.apache.org": ("/security/",),
     "nginx.org": ("/en/security_advisories.html", "/xml/en/security_advisories.xml"),
 }

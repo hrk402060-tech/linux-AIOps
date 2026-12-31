@@ -12,8 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from src.models.knowledge import KnowledgeSource
-from src.services import anolis_sync, knowledge, knowledge_publish, official_http, official_source_sync, openeuler_sync
-from test_knowledge_api import _import_package, _signing_material
+from src.services import knowledge, knowledge_publish, official_http, official_source_sync, openeuler_sync
 from test_knowledge_multi_source import package
 
 
@@ -21,7 +20,6 @@ from test_knowledge_multi_source import package
     ("Ubuntu Security Notices", "ubuntu"),
     ("Debian Security Advisories", "debian"),
     ("Red Hat Security Advisories", "rhel"),
-    ("Anolis Security Advisories", "anolis"),
     ("Upstream Service Advisories", "other"),
 ])
 def test_registered_adapter_can_sync_through_existing_admin_api(
@@ -53,38 +51,6 @@ def test_official_failure_records_failure_and_preserves_previous_snapshot(client
     assert client.get("/api/v1/knowledge/sync-runs").json()[0]["status"] == "failed"
     coverage = client.get("/api/v1/knowledge/coverage").json()
     assert next(row for row in coverage["sources"] if row["source_id"] == source["id"])["health"] == "failed"
-
-
-def test_anolis_denial_preserves_last_success_without_disclosing_vendor_response(client: TestClient) -> None:
-    name = anolis_sync.SOURCE_NAME
-    sources = "/api/v1/knowledge/sources"
-    source = next(item for item in client.get(sources).json() if item["name"] == name)
-    path = f"{sources}/{source['id']}/sync"
-    adapter = Mock(return_value=package(name, "anolis", "CVE-2026-12345"))
-    with patch.dict(official_source_sync.SOURCE_ADAPTERS, {name: adapter}):
-        assert client.post(path).status_code == 200
-    before = client.get("/api/v1/knowledge/summary").json()
-    previous = next(item for item in client.get(sources).json() if item["name"] == name)
-    assert previous["last_sync_at"]
-    with patch.object(official_http, "build_opener") as opener:
-        read = opener.return_value.open
-        read.side_effect = HTTPError(anolis_sync.LIST_URL, 403, "private-error", Message(), None)
-        failed = client.post(path)
-    assert failed.status_code == 422 and read.call_count == 1
-    message = failed.json()["detail"]
-    assert "403" in message and "签名包" in message and "private-error" not in message
-    run = client.get("/api/v1/knowledge/sync-runs").json()[0]
-    assert run["status"] == "failed" and run["message"] == message
-    assert next(item for item in client.get(sources).json() if item["name"] == name) == previous
-    assert client.get("/api/v1/knowledge/summary").json() == before
-
-    private_key, public_key = _signing_material()
-    client.app.state.knowledge_trusted_keys = {"test-key": public_key}
-    signed = package(name, "anolis", "CVE-2026-12346").model_dump_json().encode()
-    assert _import_package(client, private_key, signed).status_code == 201
-    runs = client.get("/api/v1/knowledge/sync-runs").json()
-    assert runs[0]["source_name"] == name and runs[0]["mode"] == "offline_package"
-    assert runs[0]["status"] == "completed" and runs[1]["status"] == "failed"
 
 
 def test_source_rejection_is_distinct_from_bad_data_for_sync_and_backfill(client: TestClient) -> None:

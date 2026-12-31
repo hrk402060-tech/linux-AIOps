@@ -16,7 +16,7 @@ from src.models.knowledge import (
     KnowledgeAdvisory, KnowledgeRelease, KnowledgeSource, KnowledgeSyncRun,
 )
 from src.schemas.knowledge import OfflineKnowledgePackage
-from src.services import anolis_sync, knowledge
+from src.services import knowledge
 from src.services.knowledge_lock import lock_publication
 from src.services.official_http import SourceRejected, download_budget
 
@@ -32,8 +32,6 @@ def sync_failure_message(exc: Exception, source_name: str) -> str:
         return "官方接口地址或重定向未通过来源校验"
     cause = exc.__cause__
     if isinstance(cause, HTTPError) and type(cause.code) is int and 400 <= cause.code <= 599:
-        if source_name == anolis_sync.SOURCE_NAME and cause.code == 403:
-            return "Anolis 拒绝自动访问（HTTP 403），请申请接口授权或导入可信离线签名包"
         return f"官方接口返回 HTTP {cause.code}"
     reason = cause.reason if isinstance(cause, URLError) else cause
     if isinstance(reason, TimeoutError):

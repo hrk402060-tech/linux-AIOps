@@ -25,7 +25,7 @@ def _latest_runs(session: Session) -> dict[str, _RunSummary]:
         func.max(case((run.status == "completed", run.finished_at))).over(
             partition_by=run.source_name,
         ).label("last_success"),
-    ).subquery().c
+    ).where(run.source_name != knowledge.RETIRED_SOURCE).subquery().c
     rows = session.execute(
         select(ranked.source_name, ranked.status, ranked.last_success)
         .where(ranked.position == 1).order_by(ranked.started_at.desc(), ranked.id.desc())
@@ -34,7 +34,7 @@ def _latest_runs(session: Session) -> dict[str, _RunSummary]:
 
 
 def get_coverage(session: Session) -> KnowledgeCoverageResponse:
-    sources = session.scalars(select(KnowledgeSource).order_by(KnowledgeSource.priority, KnowledgeSource.name))
+    sources = knowledge.current_sources(session)
     advisories = knowledge.list_advisories(session)
     runs = _latest_runs(session)
     return KnowledgeCoverageResponse(
@@ -84,7 +84,7 @@ def read_health(
     # The application seeds sources at startup. Dashboard reads must not seed or commit.
     runs = _latest_runs(session)
     health = []
-    for source in session.scalars(select(KnowledgeSource)):
+    for source in knowledge.current_sources(session):
         latest = runs.get(source.name)
         success_at, stale, _ = _source_status(source, latest)
         health.append((_coverage_health(latest, success_at, stale), success_at))
