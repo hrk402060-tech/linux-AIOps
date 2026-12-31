@@ -149,27 +149,23 @@ def test_ldap_tls_verification_and_read_only_binding(monkeypatch: pytest.MonkeyP
     import ldap3
     import ssl
 
-    tls_settings: dict[str, Any] = {}
     connection_settings: dict[str, Any] = {}
-
-    def tls(**kwargs: Any) -> object:
-        tls_settings.update(kwargs)
-        return object()
 
     def server(*args: Any, **kwargs: Any) -> object:
         assert kwargs["use_ssl"] is True
         assert kwargs["connect_timeout"] == 10
+        assert isinstance(kwargs["tls"], ldap3.Tls)
+        assert kwargs["tls"].validate == ssl.CERT_REQUIRED
+        assert kwargs["tls"].version == ssl.PROTOCOL_TLS_CLIENT
         return object()
 
     def connection(*args: Any, **kwargs: Any) -> object:
         connection_settings.update(kwargs)
         return object()
 
-    monkeypatch.setattr(ldap3, "Tls", tls)
     monkeypatch.setattr(ldap3, "Server", server)
     monkeypatch.setattr(ldap3, "Connection", connection)
     identity_ldap._connect(LDAP, "reader", "reader-secret")
-    assert tls_settings["validate"] == ssl.CERT_REQUIRED
     assert connection_settings["read_only"] is True
     assert connection_settings["auto_referrals"] is False
     assert connection_settings["raise_exceptions"] is True

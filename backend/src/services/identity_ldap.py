@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ssl
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -8,15 +7,16 @@ from src.services.identity_store import IdentityAuthenticationError, IdentitySou
 
 
 def _connect(configuration: dict[str, Any], user: str, password: str) -> Any:
-    from ldap3 import AUTO_BIND_NO_TLS, AUTO_BIND_TLS_BEFORE_BIND, Connection, Server, Tls
+    from ldap3 import AUTO_BIND_NO_TLS, AUTO_BIND_TLS_BEFORE_BIND, Connection, Server
     from ldap3.core.exceptions import LDAPException
+
+    from src.services.identity_ldap_tls import DirectoryTls
 
     address = urlsplit(configuration["server_url"])
     use_ssl = address.scheme == "ldaps"
-    tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT)
     server = Server(
         address.hostname, port=address.port or (636 if use_ssl else 389),
-        use_ssl=use_ssl, tls=tls,
+        use_ssl=use_ssl, tls=DirectoryTls(),
         connect_timeout=configuration["timeout_seconds"],
     )
     try:
