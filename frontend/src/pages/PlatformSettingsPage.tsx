@@ -13,6 +13,7 @@ import { IdentitySettingsPanel } from '../components/settings/IdentitySettingsPa
 import { NotificationSettingsPanel } from '../components/settings/NotificationSettingsPanel';
 import { StorageSettingsPanel } from '../components/settings/StorageSettingsPanel';
 import { settingsCategories, type SettingsCategory } from '../components/settings/settingsCategories';
+import { SettingsPanelContext, type ActiveSettingsPanel } from '../components/settings/useSettingsDraft';
 import './platformSettings.css';
 
 const icons = {
@@ -46,10 +47,13 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
   const denied = scope !== resourceGeneration() || (settings.error && 'status' in settings.error
     && (settings.error.status === 401 || settings.error.status === 403));
   const [pending, setPending] = useState<Destination>();
+  const [panel, setPanel] = useState<ActiveSettingsPanel>();
+  const edited = !!draftBase || !!panel?.dirty;
   const [formEpoch, setFormEpoch] = useState(0);
   useLayoutEffect(() => {
-    if (denied) { setDraftBase(null); setPending(undefined); }
-  }, [denied]);
+    if (denied) setDraftBase(null);
+    if (denied || !edited) setPending(undefined);
+  }, [denied, edited]);
   const source = denied ? undefined : draftBase ?? settings.data;
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const selected = settingsCategories.find((entry) => entry.key === category) ?? settingsCategories[0];
@@ -61,11 +65,11 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
   const canReload = newer && !settings.refreshing && !settings.error;
   const navigate = (next: Destination, confirmed = false) => {
     if (denied) { if (next === 'back') onBack(); return; }
-    if (typeof next === 'object' && next.category === category && ordinaryForm(category, next.tab)) {
+    if (typeof next === 'object' && next.category === category && ordinaryForm(category, tab) && ordinaryForm(category, next.tab)) {
       setTab(next.tab);
       return;
     }
-    if (draftBase && !confirmed) { setPending(next); return; }
+    if (edited && !confirmed) { setPending(next); return; }
     if (next === 'reload' && !canReload) return;
     setPending(undefined);
     setDraftBase(null);
@@ -101,7 +105,9 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
         <div><h1>系统设置</h1><p className="page-subtitle">配置平台外观、连接、通知、认证与安全策略。</p></div>
         <div className="settings-header-actions">
           <Button icon={<ArrowLeft size={16} />} onClick={() => navigate('back')}>返回工作台</Button>
-          <Button aria-label="刷新系统设置" icon={<RefreshCw size={16} />} loading={settings.loading || settings.refreshing} onClick={() => void settings.refresh()} />
+          <Button aria-label="刷新系统设置" icon={<RefreshCw size={16} />}
+            loading={panel?.reading ?? (settings.loading || settings.refreshing)}
+            onClick={() => void (panel?.refresh ?? settings.refresh)()} />
         </div>
       </div>
       <ResourceFailure title="系统设置" {...settings} retained={!!source} />
@@ -119,7 +125,9 @@ function AdminSettingsPage({ onBack, initialCategory = 'basic' }: Props) {
           <h2>{selected.label}</h2>
           <Tabs activeKey={tab} onChange={next => navigate({ category, tab: next })}
             items={selected.tabs.map(([key, label]) => ({ key, label }))} />
-          <div className="settings-tab-body">{content()}</div>
+          <div className="settings-tab-body">
+            <SettingsPanelContext.Provider value={setPanel}>{content()}</SettingsPanelContext.Provider>
+          </div>
         </section>
       </div>
       {!denied && pending && <Modal title="放弃未保存的设置？" open

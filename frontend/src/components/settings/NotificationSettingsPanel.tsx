@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Form, Input, Skeleton, Space, Switch, Tag } from 'antd';
 import { FlaskConical, Save } from 'lucide-react';
 import { getAlertNotificationConfig, type AlertNotificationConfig } from '../../api/alertNotifications';
@@ -6,68 +6,111 @@ import { AlertNotificationConfigForm } from '../events/AlertNotificationConfigFo
 import { getWebhookChannel, saveWebhookChannel, testSettingsChannel, type WebhookChannel, type WebhookChannelInput, type SettingsConnectionTest } from '../../api/settingsNotifications';
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
 import { ResourceFailure } from '../ResourceFailure';
+import { keyOf, resourceGeneration } from '../../hooks/resourceStore';
 import { useSettingsDraft } from './useSettingsDraft';
+import { SettingsConflict } from './SettingsConflict';
 import '../events/AlertNotifications.css';
+
+type Channel = 'email' | 'webhook';
+type SavedChannel = AlertNotificationConfig | WebhookChannel;
+type ChannelDraft = ReturnType<typeof useSettingsDraft<SavedChannel>>;
+type Feedback = {
+  version: string;
+  message: string;
+  type: 'success' | 'error';
+  checkedAt?: SettingsConnectionTest['checked_at'];
+};
 
 export function NotificationSettingsPanel({ channel }: { channel: 'email' | 'webhook' }) {
   return <NotificationChannel key={channel} channel={channel} />;
 }
-function NotificationChannel({ channel }: { channel: 'email' | 'webhook' }) {
-  const settings = useSettingsDraft<AlertNotificationConfig | WebhookChannel>(
+function useChannelActions(channel: Channel, settings: ChannelDraft) {
+  const [working, setWorking] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback>();
+  const [reset, setReset] = useState(0);
+  const mutation = useRef(false);
+  const current = useRef<ChannelDraft>();
+  const version = keyOf([settings.data]);
+  useLayoutEffect(() => {
+    current.current = settings;
+    return () => { current.current = undefined; };
+  });
+  useLayoutEffect(() => {
+    if (feedback && (feedback.version !== version || settings.error)) setFeedback(undefined);
+  }, [version, feedback, settings.error]);
+  const clear = () => { setReset(value => value + 1); setFeedback(undefined); };
+  const saved = (next: SavedChannel) => {
+    if (current.current?.denied || !current.current) return;
+    if (current.current.data !== settings.data && keyOf([next]) !== keyOf([current.current.data])) return;
+    settings.saved(next);
+    clear();
+    setFeedback({ version: keyOf([next]), message: channel === 'email' ? '通知配置已保存' : '消息渠道已保存', type: 'success' });
+  };
+  const run = async (values?: WebhookChannelInput) => {
+    if (mutation.current || !settings.canSubmit || !current.current?.canSubmit || current.current.data !== settings.data
+      || (values ? channel !== 'webhook' : !settings.data?.enabled)) return;
+    const generation = resourceGeneration();
+    const valid = () => generation === resourceGeneration() && current.current?.canSubmit && current.current.data === settings.data;
+    mutation.current = true; setWorking(true); setFeedback(undefined);
+    try {
+      if (values) {
+        const next = await saveWebhookChannel({
+          enabled: values.enabled, ...(values.url?.trim() ? { url: values.url.trim() } : {}),
+          ...(values.token ? { token: values.token } : {}), clear_token: values.clear_token ?? false,
+        });
+        if (generation === resourceGeneration()) saved(next);
+        return;
+      }
+      const next = await testSettingsChannel(channel);
+      if (valid()) setFeedback({ version, type: next.ok ? 'success' : 'error', message: next.detail, checkedAt: next.checked_at });
+    } catch (cause) {
+      if (valid()) setFeedback({ version, type: 'error', message: cause instanceof Error ? cause.message
+        : values ? '消息渠道保存失败' : '通知测试失败' });
+    } finally { mutation.current = false; if (current.current) setWorking(false); }
+  };
+  const discard = () => { clear(); settings.discard(); };
+  return { working, feedback, reset, run, saved, discard };
+}
+
+function NotificationChannel({ channel }: { channel: Channel }) {
+  const settings = useSettingsDraft<SavedChannel>(
     channel === 'email' ? ['alert-notification-config'] : ['system', 'notification-channel'],
     channel === 'email' ? getAlertNotificationConfig : getWebhookChannel,
   );
   const smtp = settings.source && 'host' in settings.source ? settings.source : null;
   const webhook = settings.source && 'url_masked' in settings.source ? settings.source : null;
-  const [working, setWorking] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [result, setResult] = useState<SettingsConnectionTest | null>(null);
-  const [form] = Form.useForm<WebhookChannelInput>();
-  const generation = useRef(0);
-  const mutation = useRef(false);
-  useEffect(() => () => { generation.current += 1; }, []);
-  useEffect(() => {
-    if (webhook) form.setFieldsValue({ enabled: webhook.enabled, url: '', token: '', clear_token: false });
-  }, [webhook, form]);
-  const save = async (values: WebhookChannelInput) => {
-    if (!webhook || !settings.data || mutation.current) return;
-    mutation.current = true; setWorking(true); setError(''); setNotice(''); setResult(null);
-    const request = generation.current;
-    try {
-      const next = await saveWebhookChannel({
-        enabled: values.enabled, ...(values.url?.trim() ? { url: values.url.trim() } : {}),
-        ...(values.token ? { token: values.token } : {}), clear_token: values.clear_token ?? false,
-      });
-      if (request !== generation.current) return;
-      settings.saved(next); form.setFieldsValue({ enabled: next.enabled, url: '', token: '', clear_token: false });
-      setNotice('消息渠道已保存');
-    } catch (cause) {
-      if (request === generation.current) setError(cause instanceof Error ? cause.message : '消息渠道保存失败');
-    } finally { mutation.current = false; if (request === generation.current) setWorking(false); }
-  };
-  const test = async () => {
-    if (mutation.current) return;
-    mutation.current = true; setWorking(true); setError(''); setResult(null);
-    const request = generation.current;
-    try {
-      const next = await testSettingsChannel(channel);
-      if (request === generation.current) setResult(next);
-    } catch (cause) {
-      if (request === generation.current) setError(cause instanceof Error ? cause.message : '通知测试失败');
-    } finally { mutation.current = false; if (request === generation.current) setWorking(false); }
-  };
+  const { working, feedback, reset, run, saved, discard } = useChannelActions(channel, settings);
+  const blocked = working || !settings.canSubmit;
   return <section aria-label={channel === 'email' ? '邮件配置' : 'Webhook 配置'}>
     <ResourceFailure title="通知渠道" {...settings} retained={!!settings.data} />
     {settings.loading && !settings.source ? <Skeleton active /> : null}
     {settings.source ? <>
-    {error ? <Alert showIcon type="error" message={error} /> : null}
-    {notice ? <Alert showIcon type="success" message={notice} /> : null}
-    {result ? <Alert showIcon type={result.ok ? 'success' : 'error'} message={result.detail} description={formatPlatformDateTime(result.checked_at)} /> : null}
-    {smtp ? <AlertNotificationConfigForm config={smtp} writable disabled={working || !settings.data}
-      onEdit={settings.edit} onSaved={(next) => { settings.saved(next); setResult(null); }} /> : null}
-    {webhook ? <Form form={form} layout="vertical" disabled={working} onValuesChange={settings.edit} clearOnDestroy
-      className="platform-settings-form" onFinish={(values) => void save(values)}>
+    {settings.conflict && <SettingsConflict onDiscard={discard}
+      disabled={working || settings.refreshing || settings.loading || !!settings.error} />}
+    {feedback && <Alert showIcon type={feedback.type} message={feedback.message}
+      description={feedback.checkedAt && formatPlatformDateTime(feedback.checkedAt)} />}
+    {smtp && <AlertNotificationConfigForm key={reset} config={smtp} writable disabled={working}
+      saveBlocked={blocked} onEdit={settings.edit} onSaved={saved} />}
+    {webhook && <WebhookForm key={reset} webhook={webhook} blocked={blocked} working={working}
+      edit={settings.edit} onSave={run} />}
+    <div className="settings-section">
+      <Button icon={<FlaskConical size={16} />} disabled={blocked || !settings.data?.enabled} loading={working} onClick={() => void run()}>
+        {channel === 'email' ? '发送测试邮件' : '测试已保存渠道'}
+      </Button>
+    </div>
+    </> : null}
+  </section>;
+}
+
+function WebhookForm({ webhook, blocked, working, edit, onSave }: {
+  webhook: WebhookChannel; blocked: boolean; working: boolean; edit: () => void; onSave: (values: WebhookChannelInput) => Promise<void>;
+}) {
+  const [form] = Form.useForm<WebhookChannelInput>();
+  useLayoutEffect(() => {
+    form.setFieldsValue({ enabled: webhook.enabled, url: '', token: '', clear_token: false });
+  }, [webhook, form]);
+  return <Form form={form} layout="vertical" disabled={working} onValuesChange={edit} clearOnDestroy autoComplete="off"
+      className="platform-settings-form" onFinish={values => { if (!blocked) void onSave(values); }}>
       <Form.Item name="enabled" label="启用消息渠道" valuePropName="checked"><Switch /></Form.Item>
       <Form.Item name="url" label="Webhook 地址" rules={[{ validator: (_, value?: string) => {
         if (!value?.trim()) return webhook.url_masked || !form.getFieldValue('enabled') ? Promise.resolve() : Promise.reject(new Error('请输入 Webhook 地址'));
@@ -80,16 +123,9 @@ function NotificationChannel({ channel }: { channel: 'email' | 'webhook' }) {
       <Form.Item name="token" label="认证密钥"><Input.Password autoComplete="new-password" placeholder={webhook.token_configured ? '留空保留已保存密钥' : '可选'} /></Form.Item>
       <Form.Item name="clear_token" valuePropName="checked"><Checkbox>清除已保存密钥</Checkbox></Form.Item>
       <Space wrap className="platform-settings-actions">
-        <Button type="primary" htmlType="submit" loading={working} disabled={!settings.data} icon={<Save size={16} />}>保存消息渠道</Button>
+        <Button type="primary" htmlType="submit" loading={working} disabled={blocked} icon={<Save size={16} />}>保存消息渠道</Button>
         <Tag>{webhook.token_configured ? '密钥已保存' : '未保存认证密钥'}</Tag>
         {webhook.url_masked ? <Tag>{webhook.url_masked}</Tag> : null}
       </Space>
-    </Form> : null}
-    <div className="settings-section">
-      <Button icon={<FlaskConical size={16} />} disabled={working || !settings.data?.enabled} loading={working} onClick={() => void test()}>
-        {channel === 'email' ? '发送测试邮件' : '测试已保存渠道'}
-      </Button>
-    </div>
-    </> : null}
-  </section>;
+    </Form>;
 }

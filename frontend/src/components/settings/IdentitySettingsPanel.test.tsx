@@ -28,13 +28,19 @@ it('does not infer secret status before the read completes, retries and preserve
   await act(async () => invalidateResources(['system']));
   expect(getIdentitySource).toHaveBeenCalledTimes(3);
   expect(field).toHaveValue('ldaps://draft.example');
-  vi.mocked(saveIdentitySource).mockRejectedValueOnce(new Error('版本冲突'));
+  expect(screen.getByRole('button', { name: '保存连接' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '保存连接' }));
-  await screen.findByText('版本冲突');
-  expect(saveIdentitySource).toHaveBeenCalledWith('ldap', expect.objectContaining({ server_url: 'ldaps://draft.example' }), 'a');
+  expect(saveIdentitySource).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '放弃草稿并载入' }));
+  const reloaded = await screen.findByDisplayValue('ldaps://changed.example');
+  fireEvent.change(reloaded, { target: { value: 'ldaps://approved.example' } });
+  vi.mocked(saveIdentitySource).mockResolvedValueOnce({ ...ldap, server_url: 'ldaps://approved.example', revision: 'c' });
+  fireEvent.click(screen.getByRole('button', { name: '保存连接' }));
+  await screen.findByText('身份源连接已保存');
+  expect(saveIdentitySource).toHaveBeenCalledWith('ldap', expect.objectContaining({ server_url: 'ldaps://approved.example' }), 'b');
   vi.mocked(getIdentitySource).mockRejectedValueOnce(Object.assign(new Error('权限已失效'), { status: 403 }));
   await act(async () => invalidateResources(['system']));
-  expect(field).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('LDAP 地址')).not.toBeInTheDocument();
 });
 it('tests current unsaved connection values and displays real failure without saving', async () => {
   mount();
