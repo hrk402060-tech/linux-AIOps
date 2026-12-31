@@ -51,9 +51,17 @@ def _resolve(plan: Plan, settings: Settings, cluster: KubernetesCluster) -> tupl
     token = (directory / "token").resolve(strict=True)
     if not token.is_relative_to(directory) or not token.is_file() or not 1 <= token.stat().st_size <= 16384:
         raise ValueError("执行身份不可用")
-    payload = json.dumps(plan.model_dump(), sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+    # Preserve the original digest of existing installation approvals.
+    helm = plan if isinstance(plan, flux.HelmPlan) else None
+    data = plan.model_dump(exclude={"mode", "current"}) if helm and not helm.current else plan.model_dump()
+    payload = json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
     digest = hashlib.sha256(payload + b"\0" + ca + b"\0" + policy.digest.encode()).hexdigest()
-    return Profile(plan.id, plan.label, plan.action, plan.summary(), True, "", digest), ca
+    trust = ""
+    if helm:
+        scope = json.dumps([cluster.id, plan.cluster_endpoint, cluster.revision, cluster.credential_revision,
+                            plan.identity, policy.digest, plan.namespace, helm.release]).encode()
+        trust = hashlib.sha256(scope + b"\0" + ca).hexdigest()
+    return Profile(plan.id, plan.label, plan.action, plan.summary(), True, "", digest, helm, trust), ca
 
 
 def profiles(settings: Settings, cluster: KubernetesCluster) -> list[Profile]:
@@ -73,7 +81,7 @@ def profiles(settings: Settings, cluster: KubernetesCluster) -> list[Profile]:
 
 
 def _dispatch(settings: Settings, cluster: KubernetesCluster, profile_id: str,
-              digest: str, operation_id: str, *, check: bool) -> Outcome:
+              digest: str, operation_id: str, *, check: bool, verified_spec: str = "") -> Outcome:
     client = None
     try:
         plan = next((p for p in _plans(settings, cluster) if p.id == profile_id), None)
@@ -82,11 +90,14 @@ def _dispatch(settings: Settings, cluster: KubernetesCluster, profile_id: str,
         bound, ca = _resolve(plan, settings, cluster)
         if not digest or bound.digest != digest:
             raise Blocked("变更方案、证书或目标策略已变化，请重新申请")
+        if isinstance(plan, flux.HelmPlan):
+            if plan.current and not verified_spec:
+                raise Blocked("缺少本平台已核验的原发布记录")
+            client = DeliveryClient(plan, settings, ca, check=check, operation_id=operation_id)
+            return flux.run(plan, client, operation_id, check=check, verified_spec=verified_spec)
         client = DeliveryClient(plan, settings, ca, check=check)
         if isinstance(plan, (capi.ScalePlan, capi.UpgradePlan)):
             return capi.run(plan, client, operation_id, check=check)
-        if isinstance(plan, flux.HelmPlan):
-            return flux.run(plan, client, operation_id, check=check)
         return velero.run(plan, client, operation_id, check=check)
     except Blocked as exc:
         return Outcome("unknown" if check else "failed", str(exc))
@@ -97,10 +108,10 @@ def _dispatch(settings: Settings, cluster: KubernetesCluster, profile_id: str,
 
 
 def execute(settings: Settings, cluster: KubernetesCluster, profile_id: str,
-            digest: str, operation_id: str) -> Outcome:
-    return _dispatch(settings, cluster, profile_id, digest, operation_id, check=False)
+            digest: str, operation_id: str, *, verified_spec: str = "") -> Outcome:
+    return _dispatch(settings, cluster, profile_id, digest, operation_id, check=False, verified_spec=verified_spec)
 
 
 def reconcile(settings: Settings, cluster: KubernetesCluster, profile_id: str,
-              digest: str, operation_id: str) -> Outcome:
-    return _dispatch(settings, cluster, profile_id, digest, operation_id, check=True)
+              digest: str, operation_id: str, *, verified_spec: str = "") -> Outcome:
+    return _dispatch(settings, cluster, profile_id, digest, operation_id, check=True, verified_spec=verified_spec)

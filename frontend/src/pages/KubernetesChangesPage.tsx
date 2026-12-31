@@ -1,25 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Form, Input, InputNumber, Pagination, Select, Space, Tag, Tooltip } from 'antd';
-import { ListChecks, RefreshCw } from 'lucide-react';
-import { getKubernetesClusters, kubernetesRequestError, type KubernetesCluster } from '../api/kubernetes';
+import { Alert, Button, Form, Input, InputNumber, Select, Skeleton, Tag, Tooltip } from 'antd';
+import { ClipboardList, ListChecks, RefreshCw } from 'lucide-react';
+import { kubernetesRequestError } from '../api/kubernetes';
 import {
   checkKubernetesChange, getHelmCharts, getKubernetesChangeCapabilities, previewHelmChange,
-  type ChangeCapabilities, type ChangeParameters, type ChangePreflight, type HelmChart,
+  type ChangeParameters, type ChangePreflight,
 } from '../api/kubernetesChanges';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { useResource } from '../hooks/useResource';
+import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { HelmResources, KubernetesHelmApprovals } from './KubernetesHelmApprovals';
 import { KubernetesBackupRegistry } from './KubernetesBackupRegistry';
+import { ChangeTargetPicker, useChangeTarget, type ChangeLink, type Target } from './KubernetesChangesPageTarget';
 import './kubernetesChanges.css';
 
 type Action = ChangeParameters['action'];
 type ChangeFields = { additional_nodes?: number; target_version?: string; namespace?: string;
   backup_name?: string; release_name?: string; chart_id?: string; chart_digest?: string };
 
-const PAGE_SIZE = 50;
 const actions: Array<{ value: Action; label: string }> = [
   { value: 'scale', label: '节点扩容' }, { value: 'upgrade', label: '版本升级' },
   { value: 'backup', label: '备份预检' }, { value: 'restore', label: '恢复预检' },
   { value: 'helm', label: 'Helm 预检' },
 ];
+const scope: Record<Action, string> = {
+  scale: '这里只做扩容预检。实际变更需在变更工单中选择受信方案并完成审批。',
+  upgrade: '这里只做版本预检。实际升级需在变更工单中选择受信方案并完成审批。',
+  backup: '这里可登记已有备份、校验文件及预检。生成备份需在变更工单中申请受信方案。',
+  restore: '这里可校验文件、登记候选目标及预检。执行恢复需在变更工单中申请受信方案。',
+  helm: '这里的资源预览和隔离演练不会部署业务应用。Helm 安装、升级与回退需在变更工单中申请受信方案。',
+};
 const labelPattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const statuses = {
   passed: { label: '通过', color: 'success' }, blocked: { label: '阻断', color: 'error' },
@@ -71,7 +81,7 @@ function PreflightResult({ result }: { result: ChangePreflight }) {
       <div><dt>登记版本</dt><dd>{result.current_version ?? '未知'}</dd></div>
       <div><dt>就绪节点</dt><dd>{result.node_count === null || result.ready_nodes === null
         ? '未知' : `${result.ready_nodes} / ${result.node_count}`}</dd></div>
-      <div><dt>快照时间</dt><dd>{result.observed_at ? new Date(result.observed_at).toLocaleString() : '无有效快照'}</dd></div>
+      <div><dt>快照时间</dt><dd>{result.observed_at ? formatPlatformDateTime(result.observed_at) : '无有效快照'}</dd></div>
       <div><dt>审计编号</dt><dd>{result.trace_id}</dd></div>
     </dl>
     <ul>{result.checks.map((check) => <li key={check.code}>
@@ -80,73 +90,44 @@ function PreflightResult({ result }: { result: ChangePreflight }) {
   </section>;
 }
 
-export function KubernetesChangesPage({ initialCluster }: { initialCluster?: KubernetesCluster }) {
+export function KubernetesChangesPage({ initialCluster, initialAction, onOperations }: {
+  initialCluster?: Target; initialAction?: Action; onOperations?: ChangeLink;
+}) {
   const [form] = Form.useForm<ChangeFields>();
-  const [page, setPage] = useState(1);
   const [reload, setReload] = useState(0);
-  const [clusters, setClusters] = useState<KubernetesCluster[]>([]);
-  const [total, setTotal] = useState(0);
-  const [clusterId, setClusterId] = useState(initialCluster?.id);
-  const [action, setAction] = useState<Action>('scale');
-  const [loading, setLoading] = useState(true);
+  const target = useChangeTarget(initialCluster);
+  const { cluster, list, unavailable } = target;
+  const [action, setAction] = useState<Action>(initialAction ?? 'scale');
   const [busy, setBusy] = useState(false);
-  const [listError, setListError] = useState('');
   const [error, setError] = useState('');
   const [result, setResult] = useState<ChangePreflight>();
   const [helmPreview, setHelmPreview] = useState<Awaited<ReturnType<typeof previewHelmChange>>>();
-  const [helmCharts, setHelmCharts] = useState<HelmChart[]>([]);
-  const [helmEnabled, setHelmEnabled] = useState(false);
-  const [capabilities, setCapabilities] = useState<ChangeCapabilities>();
-  const [capabilityError, setCapabilityError] = useState('');
   const requestRef = useRef<AbortController>();
-  const cluster = clusters.find((item) => item.id === clusterId);
-
-  useEffect(() => {
-    let ignore = false;
-    setLoading(true);
-    setListError('');
-    getKubernetesClusters({ status: 'active', offset: (page - 1) * PAGE_SIZE, limit: PAGE_SIZE })
-      .then((response) => {
-        if (ignore) return;
-        setClusters(response.items);
-        setTotal(response.total);
-        setClusterId((current) => response.items.some((item) => item.id === current) ? current : undefined);
-      })
-      .catch((reason: unknown) => { if (!ignore) setListError(kubernetesRequestError(reason)); })
-      .finally(() => { if (!ignore) setLoading(false); });
-    return () => { ignore = true; };
-  }, [page, reload]);
-  useEffect(() => {
-    if (!clusterId) {
-      setCapabilities(undefined);
-      setCapabilityError('');
-      return;
-    }
-    const controller = new AbortController();
-    setCapabilities(undefined);
-    setCapabilityError('');
-    getKubernetesChangeCapabilities(clusterId, controller.signal)
-      .then((value) => { if (!controller.signal.aborted) setCapabilities(value); })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setCapabilityError(kubernetesRequestError(reason));
-      });
-    return () => controller.abort();
-  }, [clusterId, reload]);
-  useEffect(() => () => requestRef.current?.abort(), []);
+  const capability = useResource(['kubernetes', 'change-capabilities', cluster?.id, cluster?.revision],
+    async signal => {
+      if (!cluster) throw new Error('请选择目标集群');
+      const value = await getKubernetesChangeCapabilities(cluster.id, signal);
+      if (value.cluster_id !== cluster.id || value.cluster_revision !== cluster.revision) {
+        throw new Error('集群或修订已变化，请刷新集群后重试');
+      }
+      return value;
+    }, { enabled: !!cluster, volatile: true, staleMs: 0, maxAgeMs: 30_000 });
+  const catalog = useResource(['kubernetes', 'preflight-charts', cluster?.id, cluster?.revision], getHelmCharts,
+    { enabled: action === 'helm' && !!cluster, staleMs: 0, maxAgeMs: 30_000, volatile: true });
+  const capabilities = capability.data;
+  const helmCharts = catalog.data?.charts ?? [];
+  const helmEnabled = !!catalog.data?.enabled && !catalog.error && !catalog.refreshing;
 
   function clearResult() { setResult(undefined); setHelmPreview(undefined); setError(''); }
 
   useEffect(() => {
-    if (action !== 'helm') return;
-    const controller = new AbortController();
-    getHelmCharts(controller.signal).then((catalog) => {
-      if (!controller.signal.aborted) { setHelmCharts(catalog.charts); setHelmEnabled(catalog.enabled); }
-    }).catch((reason: unknown) => { if (!controller.signal.aborted) setError(kubernetesRequestError(reason)); });
-    return () => controller.abort();
-  }, [action]);
+    clearResult();
+    setBusy(false);
+    return () => { requestRef.current?.abort(); requestRef.current = undefined; };
+  }, [cluster?.id, cluster?.revision]);
 
   async function run(fields: ChangeFields) {
-    if (!cluster || requestRef.current || loading || listError) return;
+    if (!cluster || requestRef.current || unavailable || (action === 'helm' && !helmEnabled)) return;
     const controller = new AbortController();
     requestRef.current = controller;
     clearResult();
@@ -164,33 +145,32 @@ export function KubernetesChangesPage({ initialCluster }: { initialCluster?: Kub
     } catch (reason) {
       if (!controller.signal.aborted) setError(kubernetesRequestError(reason));
     } finally {
-      requestRef.current = undefined;
+      if (requestRef.current === controller) requestRef.current = undefined;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
 
   return <section className="k8s-preflight">
     <div className="page-heading"><h2>集群变更预检</h2><Tooltip title="刷新集群">
-      <Button aria-label="刷新集群" disabled={busy} loading={loading} icon={<RefreshCw size={16} />}
-        onClick={() => { clearResult(); setReload((value) => value + 1); }} />
+      <Button aria-label="刷新集群" disabled={busy} loading={list.loading || list.refreshing} icon={<RefreshCw size={16} />}
+        onClick={() => {
+          clearResult(); setReload(value => value + 1);
+          void list.refresh(); void capability.refresh(); void catalog.refresh();
+        }} />
     </Tooltip></div>
-    {listError && <Alert type="error" showIcon message={listError} />}
-    <Space wrap className="k8s-preflight-controls">
-      <Select aria-label="目标集群" placeholder="选择集群" value={clusterId} loading={loading}
-        disabled={busy || loading || !!listError} showSearch optionFilterProp="label"
-        notFoundContent="无启用的集群" options={clusters.map((item) => ({ label: item.name, value: item.id }))}
-        onChange={(id) => { clearResult(); setClusterId(id); }} />
+    <ChangeTargetPicker target={target} busy={busy} onChange={() => { clearResult(); form.resetFields(); }}>
       <Select aria-label="变更类型" value={action} options={actions} disabled={busy}
         onChange={(value) => { clearResult(); form.resetFields(); setAction(value); }} />
-      {total > PAGE_SIZE && <Pagination simple current={page} pageSize={PAGE_SIZE} total={total} disabled={busy || loading}
-        onChange={(value) => { clearResult(); setPage(value); }} />}
-    </Space>
-    {action === 'backup' && <Alert type="info" message="支持登记已有备份及校验文件。生成备份暂未开放。" />}
-    {action === 'restore' && <Alert type="info" message="支持校验文件、登记候选目标及恢复预检。执行恢复暂未开放。" />}
-    {capabilityError && <Alert type="error" showIcon message={capabilityError} />}
+      {onOperations && <Button icon={<ClipboardList size={15} />} disabled={!cluster || busy || unavailable}
+        onClick={() => cluster && onOperations(cluster, action)}>前往变更工单</Button>}
+    </ChangeTargetPicker>
+    <Alert type="info" showIcon message={scope[action]} />
+    <ResourceFailure title="预检能力" {...capability} retained={!!capabilities} />
+    {capability.loading && <Skeleton active paragraph={{ rows: 1 }} title={false} />}
+    <ResourceFailure title="受信 Chart" {...catalog} retained={!!catalog.data} />
     {capabilities && <section className="k8s-change-capabilities" aria-label="变更能力">
       <div className="k8s-change-capabilities-heading">
-        <strong>变更能力</strong>
+        <strong>预检能力</strong>
         <span>{capabilities.snapshot_freshness === 'fresh' ? '快照有效' : '快照不可用或已过期'}</span>
       </div>
       <div className="k8s-change-capability-list">
@@ -214,19 +194,19 @@ export function KubernetesChangesPage({ initialCluster }: { initialCluster?: Kub
         </Form.Item></>}
       </Form.Item>}</div>
       <Button type="primary" htmlType="submit" icon={<ListChecks size={16} />}
-        disabled={!cluster || loading || !!listError || (action === 'helm' && !helmEnabled)}
+        disabled={!cluster || unavailable || (action === 'helm' && !helmEnabled)}
         loading={busy}>{action === 'restore' ? '运行恢复预检' : '运行预检'}</Button>
     </Form>
     {error && <Alert type="error" showIcon message={error} />}
-    {result && <PreflightResult result={result} />}
-    {cluster && !loading && !listError && (action === 'backup' || action === 'restore') &&
+    {cluster && result && <PreflightResult result={result} />}
+    {cluster && !list.error && (action === 'backup' || action === 'restore') &&
       <KubernetesBackupRegistry key={`${cluster.id}:${cluster.revision}:${action}:${reload}`}
         clusterId={cluster.id} revision={cluster.revision} mode={action} onChanged={clearResult} />}
-    {helmPreview && <section className="k8s-helm-resources" aria-label="Helm 资源预览">
+    {cluster && helmPreview && <section className="k8s-helm-resources" aria-label="Helm 资源预览">
       <h3>资源预览 · {helmPreview.chart.name} {helmPreview.chart.version}</h3>
       <HelmResources items={helmPreview.resources} />
     </section>}
-    {action === 'helm' && cluster && !listError &&
+    {action === 'helm' && cluster && !list.error &&
       <KubernetesHelmApprovals key={`${cluster.id}:${cluster.revision}:${reload}`} clusterId={cluster.id} preview={helmPreview} />}
   </section>;
 }

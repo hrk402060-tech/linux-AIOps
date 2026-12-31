@@ -5,7 +5,7 @@ import type { ClusterOperation, OperationWrite } from '../api/kubernetesOperatio
 import { formatPlatformDateTime as dateTime } from '../utils/platformPreferences';
 
 export const actionName: Record<ClusterOperation['action'], string> = {
-  scale: '节点扩容', upgrade: '版本升级', backup: '集群备份', restore: '集群恢复', helm: 'Helm 部署',
+  scale: '节点扩容', upgrade: '版本升级', backup: '集群备份', restore: '集群恢复', helm: 'Helm 应用',
 };
 const statusName: Record<ClusterOperation['status'], [string, string]> = {
   pending: ['待审批', 'warning'], approved: ['已批准 · 未执行', 'blue'], rejected: ['已拒绝', 'error'],
@@ -42,12 +42,13 @@ function OperationActions({ item, cluster, write, disabled, busy }: ActionProps)
   </div>;
   if (item.can_execute && item.status === 'approved') return <>
     <Button type="primary" icon={<Play size={15} />} disabled={disabled} onClick={() => setConfirm(true)}>执行变更</Button>
-    <Modal open={confirm} title={`确认执行${actionName[item.action]}`} okText="确认执行" cancelText="返回"
+    <Modal open={confirm} title={`确认执行${actionName[item.action]}变更`} okText="确认执行" cancelText="返回"
+      width={640}
       okButtonProps={{ disabled, danger: true }} confirmLoading={busy} onCancel={() => setConfirm(false)}
       onOk={() => { if (!disabled) { setConfirm(false); void write({ kind: 'execute', id: item.id }); } }}>
       <p>目标集群：{cluster}（修订 {item.cluster_revision}）</p>
       <p>工单编号：{item.id}</p>
-      <p style={{ overflowWrap: 'anywhere' }}>{item.label} · {item.summary}</p>
+      <p className="k8s-operation-summary">{item.label} · {item.summary}</p>
     </Modal>
   </>;
   return item.can_reconcile && ['running', 'unknown'].includes(item.status)
@@ -65,10 +66,10 @@ function Details(props: ActionProps) {
       <div><dt>申请有效至</dt><dd>{dateTime(item.expires_at)}</dd></div>
       <div><dt>最近更新</dt><dd>{dateTime(item.updated_at)}</dd></div>
       <div className="k8s-helm-wide"><dt>审计编号</dt><dd>{item.trace_id}</dd></div>
-      <div className="k8s-helm-wide"><dt>变更范围</dt><dd>{item.summary}</dd></div>
+      <div className="k8s-helm-wide"><dt>变更范围</dt><dd className="k8s-operation-summary">{item.summary}</dd></div>
       <div className="k8s-helm-wide"><dt>申请原因</dt><dd>{item.reason}</dd></div>
       {item.review_reason && <div className="k8s-helm-wide"><dt>审核意见</dt><dd>{item.review_reason}</dd></div>}
-      {item.result && <div className="k8s-helm-wide"><dt>执行结果</dt><dd>{item.result}</dd></div>}
+      {item.result && <div className="k8s-helm-wide"><dt>执行结果</dt><dd className="k8s-operation-summary">{item.result}</dd></div>}
     </dl>
     <OperationActions key={`${item.status}:${item.updated_at}`} {...props} />
   </div>;

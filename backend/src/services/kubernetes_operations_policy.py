@@ -13,6 +13,7 @@ from src.models.kubernetes_operation import KubernetesOperation as Operation
 from src.services import kubernetes_delivery
 from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy, KubernetesTargetPolicyError
 from src.services.kubernetes_delivery_types import Blocked, Profile
+from src.services.kubernetes_helm_history import bind_history
 from src.services.kubernetes_overview import overview
 from src.services.kubernetes_overview_jobs import db_now, utc
 
@@ -128,6 +129,7 @@ def scope_for(
     except Blocked:
         plans = {}
         catalog_error = True
+    bind_history(session, cluster.id, plans)
     digest, blocked = _readiness(session, cluster, settings, check_snapshot and bool(plans))
     busy = session.scalar(select(Operation.id).where(Operation.active_cluster_id == cluster.id)) is not None
     return Scope(cluster, digest, blocked, plans, admins, db_now(session), busy, principal.user_id, catalog_error)

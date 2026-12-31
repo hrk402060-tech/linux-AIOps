@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.database import Base
@@ -47,3 +47,31 @@ class KubernetesOperation(Base):
     result: Mapped[str | None] = mapped_column(Text)
     version: Mapped[int] = mapped_column(default=1)
     __mapper_args__ = {"version_id_col": version}
+
+
+class KubernetesHelmRevision(Base):
+    __tablename__ = "kubernetes_helm_revisions"
+    __table_args__ = (
+        Index("ix_helm_revision_chain", "cluster_id", "release_uid", "revision"),
+        CheckConstraint("generation > 0 AND revision > 0", name="ck_helm_revision_positive"),
+    )
+
+    operation_id: Mapped[str] = mapped_column(
+        ForeignKey("kubernetes_operations.id", ondelete="RESTRICT"), primary_key=True,
+    )
+    previous_id: Mapped[str | None] = mapped_column(
+        ForeignKey("kubernetes_helm_revisions.operation_id", ondelete="RESTRICT"),
+    )
+    cluster_id: Mapped[str] = mapped_column(String(36))
+    scope_digest: Mapped[str] = mapped_column(String(64))
+    namespace: Mapped[str] = mapped_column(String(63))
+    release: Mapped[str] = mapped_column(String(53))
+    release_uid: Mapped[str] = mapped_column(String(36))
+    generation: Mapped[int] = mapped_column(BigInteger)
+    revision: Mapped[int] = mapped_column(BigInteger)
+    repository: Mapped[str] = mapped_column(String(63))
+    repository_uid: Mapped[str] = mapped_column(String(36))
+    chart_digest: Mapped[str] = mapped_column(String(71))
+    chart_version: Mapped[str] = mapped_column(String(64))
+    spec_digest: Mapped[str] = mapped_column(String(64))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

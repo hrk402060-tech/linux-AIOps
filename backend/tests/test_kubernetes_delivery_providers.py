@@ -101,7 +101,8 @@ def test_flux_pinned_source_and_real_release_status() -> None:
     client = Provider()
     plan = flux.HelmPlan(**{**BASE, "namespace": "orders"}, action="helm", release="orders-web",
                          repository="stable", repository_uid=UID, chart_digest=HASH, chart_version="1.2.3")
-    repo: Object = {"metadata": {"uid": UID, "generation": 4}, "spec": {"ref": {"digest": HASH}},
+    repo: Object = {"metadata": {"uid": UID, "generation": 4, "name": "stable", "namespace": "orders"},
+                    "spec": {"ref": {"digest": HASH}},
                     "status": {"observedGeneration": 4, "artifact": {"revision": "1.2.3@" + HASH},
                                "conditions": [{"type": "Ready", "status": "True"}]}}
     client.records["/apis/source.toolkit.fluxcd.io/v1/namespaces/orders/ocirepositories/stable"] = repo

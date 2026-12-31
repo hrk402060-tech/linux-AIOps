@@ -13,6 +13,7 @@ from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy
 from src.services.kubernetes_cluster_transport import (
     RequestBudget, _PinnedHTTPSConnection, _read_body, _resolve_addresses,
 )
+from src.services import kubernetes_delivery_flux as flux
 from src.services.kubernetes_delivery_types import ActionPlan, Blocked, Object
 from src.services.kubernetes_kubeconfig import KubernetesClusterError, ParsedKubeconfig
 
@@ -42,7 +43,8 @@ def read_local(root: Path, relative: str, limit: int) -> bytes:
 
 
 class DeliveryClient:
-    def __init__(self, plan: ActionPlan, settings: Settings, ca: bytes, *, check: bool) -> None:
+    def __init__(self, plan: ActionPlan, settings: Settings, ca: bytes, *, check: bool,
+                 operation_id: str = "") -> None:
         root = Path(settings.kubernetes_delivery_root)
         token = read_local(root, f"{plan.identity}/token", 16_384).decode("ascii").strip()
         if not re.fullmatch(r"[a-zA-Z0-9._~-]{1,16384}", token):
@@ -53,6 +55,7 @@ class DeliveryClient:
                                        token, None, None, None, None)
         self.check, self.wrote = check, False
         self.plan = plan
+        self.operation_id = operation_id
         expected = f"system:serviceaccount:{plan.namespace}:linux-ops-{plan.identity}"
         if verify_identity(self.parsed, self.budget) != expected:
             raise Blocked("专用执行身份与变更方案不匹配")
@@ -69,6 +72,11 @@ class DeliveryClient:
                   "helm": f"/apis/helm.toolkit.fluxcd.io/v2/namespaces/{ns}/helmreleases"}
         if path != routes.get(self.plan.action):
             raise Blocked("操作与变更方案不匹配")
+        if self.plan.action == "helm" and (
+            not isinstance(self.plan, flux.HelmPlan) or self.plan.current or not self.operation_id
+            or flux.spec_digest(body) != flux.spec_digest(flux.document(self.plan, self.operation_id))
+        ):
+            raise Blocked("仅允许新建指定 Helm 发布")
         result = self._send("POST", path + "?fieldValidation=Strict", body)
         if result is None:
             raise Uncertain
@@ -77,7 +85,9 @@ class DeliveryClient:
     def patch(self, path: str, body: list[Object]) -> Object:
         ns = self.plan.namespace
         target = getattr(self.plan, "capi_cluster", None)
-        if self.plan.action not in {"scale", "upgrade"} or not target or (
+        if isinstance(self.plan, flux.HelmPlan):
+            self._check_release_patch(path, body, self.plan)
+        elif self.plan.action not in {"scale", "upgrade"} or not target or (
             path != f"/apis/cluster.x-k8s.io/v1beta2/namespaces/{ns}/clusters/{target}"
         ):
             raise Blocked("操作与集群计划不匹配")
@@ -85,6 +95,17 @@ class DeliveryClient:
         if result is None:
             raise Uncertain
         return result
+
+    def _check_release_patch(self, path: str, body: list[Object], plan: flux.HelmPlan) -> None:
+        target = f"/apis/helm.toolkit.fluxcd.io/v2/namespaces/{plan.namespace}/helmreleases/{plan.release}"
+        if path != target or len(body) != 7 or not all(isinstance(item, dict) for item in body):
+            raise Blocked("仅允许更新指定 Helm 发布")
+        spec = body[4].get("value")
+        if not isinstance(spec, dict):
+            raise Blocked("需要核验原发布规格")
+        expected = flux.patch_body(plan, self.operation_id, body[1].get("value"), spec)
+        if flux.spec_digest({"patch": body}) != flux.spec_digest({"patch": expected}):
+            raise Blocked("禁止修改未经审批的发布字段")
 
     def _send(self, method: str, path: str, body: Object | list[Object] | None) -> Object | None:
         if method != "GET" and (self.check or self.wrote):

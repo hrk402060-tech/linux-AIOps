@@ -44,6 +44,9 @@
 .k8s-backup-registry { display: grid; gap: 10px; min-width: 0; padding-top: 12px; border-top: 1px solid #e5e9e7; }
 .k8s-backup-row { display: grid; gap: 6px; border-top: 1px solid #eef1ef; padding: 8px 0; overflow-wrap: anywhere; }
 .k8s-operations .k8s-operation-select { width: 320px; max-width: 100%; }
+.k8s-operation-filter { display: flex; margin-bottom: 10px; }
+.k8s-operation-filter .ant-select { width: 180px; }
+.k8s-operation-summary { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.7; }
 .k8s-operations .k8s-helm-approval-form { overflow-wrap: anywhere; }
 .k8s-operations .k8s-operation-toggle, .k8s-operations .k8s-operation-head {
   display: grid; grid-template-columns: 16px minmax(180px, 1fr) minmax(100px, .4fr) 170px 140px;

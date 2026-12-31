@@ -1,9 +1,12 @@
 from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.services.kubernetes_kubeconfig import KubernetesClusterError, normalize_endpoint
+
+if TYPE_CHECKING:
+    from src.services.kubernetes_delivery_flux_plan import HelmPlan
 
 
 Name = Annotated[str, Field(max_length=63, pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")]
@@ -54,9 +57,21 @@ class Profile:
     available: bool
     reason: str
     digest: str
+    helm: "HelmPlan | None" = None
+    trust_digest: str = ""
+    verified_spec: str = ""
+
+
+@dataclass(frozen=True)
+class HelmReceipt:
+    uid: str
+    generation: int
+    revision: int
+    spec_digest: str
 
 
 @dataclass(frozen=True)
 class Outcome:
     status: Literal["failed", "running", "succeeded", "unknown"]
     result: str
+    receipt: HelmReceipt | None = None

@@ -20,7 +20,7 @@ vi.mock('../api/kubernetesChanges', () => ({
   runHelmAdmissionRehearsal: vi.fn(), executeHelmApproval: vi.fn(),
 }));
 
-const target = { id: 'test-cluster', name: '测试集群', revision: 5 } as KubernetesCluster;
+const target = { id: 'test-cluster', name: '测试集群', revision: 5, lifecycle: 'active' } as KubernetesCluster;
 const chart = { id: 'demo-1', name: 'Demo', version: '1.0.0', digest: `sha256:${'a'.repeat(64)}` };
 const approval: HelmApproval = {
   id: 'trace-helm', cluster_revision: 5, chart, release_name: 'demo', namespace: 'payments',

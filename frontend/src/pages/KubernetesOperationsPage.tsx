@@ -2,20 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Input, Pagination, Select, Skeleton, Space, Tag, Tooltip } from 'antd';
 import { ListChecks, RefreshCw, Send } from 'lucide-react';
 import { ApiError } from '../api/client';
-import { getKubernetesClusters, type KubernetesCluster } from '../api/kubernetes';
+import type { KubernetesCluster } from '../api/kubernetes';
 import {
   getClusterOperations, getOperationProfiles, updateClusterOperation, type OperationProfile, type OperationWrite,
 } from '../api/kubernetesOperations';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { denyResource, invalidateResources, resourceGeneration } from '../hooks/resourceStore';
-import { usePageState, useResource } from '../hooks/useResource';
+import { useResource } from '../hooks/useResource';
 import { usePagedResource } from '../hooks/usePagedResource';
+import {
+  ChangeTargetPicker, useChangeTarget, type ChangeAction, type ChangeLink, type Target,
+} from './KubernetesChangesPageTarget';
 import { actionName, KubernetesOperationRow, type WriteOperation } from './KubernetesOperationRow';
 import './kubernetesChanges.css';
 
 const pageSize = 10;
-const clusterPageSize = 50;
-type Target = Pick<KubernetesCluster, 'id' | 'name' | 'revision'>;
+type OrderContext = { cluster: KubernetesCluster; initialAction?: ChangeAction; onPreflight: ChangeLink };
 type Notice = { type: 'warning' | 'error' | 'success'; text: string };
 
 function requestId(): string {
@@ -45,7 +47,7 @@ function Application({ profile, revision, write, disabled, busy }: {
   }
   return <div className="k8s-helm-approval-form">
     <div><Tag color={profile.available ? 'blue' : 'warning'}>{actionName[profile.action]}</Tag>
-      <span>{profile.summary}</span></div>
+      <span className="k8s-operation-summary">{profile.summary}</span></div>
     {!profile.available ? <Alert type="warning" showIcon message={profile.reason || '当前方案不可申请'} /> : <>
       <label>申请原因<Input.TextArea value={draft} disabled={busy} rows={2} maxLength={300}
         placeholder="请填写 5 至 300 个字符" onChange={event => setDraft(event.target.value)} /></label>
@@ -101,19 +103,29 @@ function useOperationWrite(id: string, onCreated: () => void) {
   return { busy, notice, write };
 }
 
-function Profiles({ cluster, write, disabled, busy }: {
-  cluster: Target; write: WriteOperation; disabled: boolean; busy: boolean;
+function Profiles({ cluster, initialAction, onPreflight, write, disabled, busy, unavailable }: OrderContext & {
+  write: WriteOperation; disabled: boolean; busy: boolean; unavailable: boolean;
 }) {
   const [selected, setSelected] = useState<string>();
+  const [action, setAction] = useState<ChangeAction | undefined>(initialAction);
   const query = useResource(['kubernetes', 'operation-profiles', cluster.id, cluster.revision],
-    signal => getOperationProfiles(cluster.id, signal), { staleMs: 5000, maxAgeMs: 30_000, cancelOnUnmount: true });
-  const items = query.data?.items;
+    signal => getOperationProfiles(cluster.id, signal), { staleMs: 0, maxAgeMs: 30_000, volatile: true });
+  const items = query.data?.items.filter(item => !action || item.action === action);
   const plan = items?.find(item => item.id === selected);
   return <section aria-label="可用变更方案">
+    <Space wrap className="k8s-operation-filter">
+      <Select<ChangeAction> aria-label="方案类型" placeholder="全部变更类型" allowClear value={action}
+        disabled={busy} onChange={value => { setSelected(undefined); setAction(value); }}
+        options={(Object.keys(actionName) as ChangeAction[]).map(value => ({ value, label: actionName[value] }))} />
+      <Button icon={<ListChecks size={15} />} disabled={unavailable || busy}
+        onClick={() => onPreflight(cluster, plan?.action ?? action)}>前往变更预检</Button>
+    </Space>
     <ResourceFailure title="变更方案" {...query} retained={!!items} />
     {query.loading && <Skeleton active paragraph={{ rows: 1 }} title={false} />}
-    {items?.length === 0 && <Alert type="info" showIcon message="当前集群尚未配置变更方案"
+    {query.data?.items.length === 0 && <Alert type="info" showIcon message="当前集群尚未配置变更方案"
       description="缺少受信方案或可用执行环境，请联系平台管理员。" />}
+    {action && !!query.data?.items.length && !items?.length && <Alert type="info" showIcon
+      message={`${actionName[action]}没有匹配的变更方案`} />}
     {!!items?.length && <Select aria-label="变更方案" placeholder="选择变更方案" disabled={busy}
       className="k8s-operation-select" value={plan?.id} onChange={setSelected}
       options={items.map(item => ({ value: item.id, label: item.label, action: item.action }))}
@@ -123,7 +135,7 @@ function Profiles({ cluster, write, disabled, busy }: {
   </section>;
 }
 
-function ClusterOrders({ cluster, unavailable }: { cluster: Target; unavailable: boolean }) {
+function ClusterOrders({ cluster, unavailable, initialAction, onPreflight }: OrderContext & { unavailable: boolean }) {
   const [expanded, setExpanded] = useState<string>();
   const list = usePagedResource(['kubernetes', 'operations', cluster.id, cluster.revision],
     (page, signal) => getClusterOperations(cluster.id, (page - 1) * pageSize, pageSize, signal),
@@ -131,7 +143,8 @@ function ClusterOrders({ cluster, unavailable }: { cluster: Target; unavailable:
   const { busy, notice, write } = useOperationWrite(cluster.id, () => { setExpanded(undefined); list.setPage(1); });
   const blocked = unavailable || busy || !!list.error || list.loading || list.refreshing;
   return <>
-    <Profiles cluster={cluster} write={write} disabled={blocked} busy={busy} />
+    <Profiles cluster={cluster} initialAction={initialAction} onPreflight={onPreflight} unavailable={unavailable}
+      write={write} disabled={blocked} busy={busy} />
     {notice && <Alert showIcon type={notice.type} message={notice.text} />}
     <section className="k8s-helm-approvals" aria-label="变更记录">
       <div className="k8s-helm-approval-heading"><h3>变更记录</h3>
@@ -153,30 +166,18 @@ function ClusterOrders({ cluster, unavailable }: { cluster: Target; unavailable:
   </>;
 }
 
-export function KubernetesOperationsPage({ initialCluster, onPreflight }: {
-  initialCluster?: Target; onPreflight: (cluster: KubernetesCluster) => void;
+export function KubernetesOperationsPage({ initialCluster, initialAction, onPreflight }: {
+  initialCluster?: Target; initialAction?: ChangeAction; onPreflight: ChangeLink;
 }) {
-  const [selected, setSelected] = usePageState<string | undefined>('kubernetes:operation-target', initialCluster?.id);
-  const clusters = usePagedResource(['kubernetes', 'operation-targets', 'active'],
-    (page, signal) => getKubernetesClusters({ status: 'active', offset: (page - 1) * clusterPageSize,
-      limit: clusterPageSize }, signal),
-    { volatile: false, staleMs: 15_000, maxAgeMs: 60_000, pageStateKey: 'kubernetes:target-page' });
-  const cluster = clusters.data?.items.find(item => item.id === selected && item.lifecycle === 'active');
-  const unavailable = clusters.loading || clusters.refreshing || !!clusters.error;
+  const target = useChangeTarget(initialCluster);
+  const { cluster, unavailable, list } = target;
   return <section className="k8s-preflight k8s-operations">
     <div className="page-heading"><h2>集群变更工单</h2>
-      <Tooltip title="刷新集群与方案"><Button aria-label="刷新集群与方案" loading={clusters.refreshing}
+      <Tooltip title="刷新集群与方案"><Button aria-label="刷新集群与方案" loading={list.refreshing}
         icon={<RefreshCw size={16} />} onClick={() => invalidateResources(['kubernetes'])} /></Tooltip></div>
-    <ResourceFailure title="目标集群" {...clusters} retained={!!clusters.data} />
-    <Space wrap>
-      <Select aria-label="目标集群" className="k8s-operation-select" showSearch optionFilterProp="label"
-        placeholder="选择目标集群" loading={clusters.loading} value={cluster?.id} onChange={setSelected}
-        options={clusters.data?.items.map(item => ({ value: item.id, label: item.name })) ?? []} />
-      {clusters.data && clusters.data.total > clusterPageSize && <Pagination simple current={clusters.page}
-        pageSize={clusterPageSize} total={clusters.data.total} onChange={clusters.setPage} />}
-      {cluster && <Button icon={<ListChecks size={15} />} onClick={() => onPreflight(cluster)}>前往变更预检</Button>}
-    </Space>
-    {clusters.data?.total === 0 && <Alert type="info" showIcon message="暂无启用的集群，请先在集群接入中登记。" />}
-    {cluster && <ClusterOrders key={`${cluster.id}:${cluster.revision}`} cluster={cluster} unavailable={unavailable} />}
+    <ChangeTargetPicker target={target} />
+    {cluster && <ClusterOrders key={`${cluster.id}:${cluster.revision}`} cluster={cluster} unavailable={unavailable}
+      initialAction={initialCluster?.id === cluster.id && initialCluster.revision === cluster.revision ? initialAction : undefined}
+      onPreflight={onPreflight} />}
   </section>;
 }

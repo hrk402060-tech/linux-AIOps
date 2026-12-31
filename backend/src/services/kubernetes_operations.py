@@ -17,6 +17,7 @@ from src.services import kubernetes_clusters as clusters
 from src.services import kubernetes_delivery as delivery
 from src.services.kubernetes_delivery_types import Name, Outcome
 from src.services.kubernetes_helm_approvals import cluster_for_update
+from src.services.kubernetes_helm_history import observe
 from src.services.kubernetes_operations_policy import IN_PROGRESS, Scope, scope_for, serialize
 from src.services.kubernetes_overview_jobs import db_now
 
@@ -159,18 +160,20 @@ class Operations:
             self._save(row, "operation_execute")
         version = row.version
         if scope.bound(row) and not scope.blocked:
-            outcome = self._invoke(cluster, row, reconcile)
+            outcome = self._invoke(cluster, row, reconcile, scope)
         else:
             outcome = Outcome("unknown", "集群身份、授权或方案已变化，无法核对原任务")
         return self._finish(operation_id, version, outcome, reconcile)
 
-    def _invoke(self, cluster: KubernetesCluster, row: Operation, reconcile: bool) -> Outcome:
+    def _invoke(self, cluster: KubernetesCluster, row: Operation, reconcile: bool, scope: Scope) -> Outcome:
         run = delivery.reconcile if reconcile else delivery.execute
         try:
-            value = run(self.settings, cluster, row.profile_id, row.profile_digest, row.id)
+            verified = scope.plans[row.profile_id].verified_spec if row.action == "helm" else ""
+            value = run(self.settings, cluster, row.profile_id, row.profile_digest, row.id,
+                        **({"verified_spec": verified} if verified else {}))
             if value.status not in {"unknown", "running", "succeeded", "failed"} or not isinstance(value.result, str):
                 raise ValueError("Invalid adapter result")
-            return Outcome(value.status, value.result[:1000])
+            return Outcome(value.status, value.result[:1000], getattr(value, "receipt", None))
         except Exception as exc:
             logger.error("Cluster operation %s outcome unavailable (%s)", row.id, type(exc).__name__)
             return Outcome("unknown", "执行结果尚未确认，请核对原任务")
@@ -182,13 +185,23 @@ class Operations:
         row = self._item(operation_id)
         scope = self._scope(cluster, row, check_snapshot=False)
         # A late observation must never override a newer or definitive result.
-        if row.status not in IN_PROGRESS or (row.version != version and outcome.status in IN_PROGRESS):
+        if row.status not in IN_PROGRESS:
             return serialize(row, scope)
+        late = row.version != version and (row.action == "helm" or outcome.status in IN_PROGRESS)
+        if late and (reconcile or outcome.receipt is None):
+            return serialize(row, scope)
+        now = db_now(self.session)
         if not scope.bound(row):
             outcome = Outcome("unknown", "集群身份或方案已变化，无法确认原任务结果")
+        elif row.action == "helm":
+            outcome = observe(self.session, row, scope.plans[row.profile_id], outcome, now, reconcile=reconcile)
+        if late:
+            # Keep a delayed POST acknowledgement, not its obsolete running state.
+            clusters._commit(self.session)
+            return serialize(row, scope)
         row.status = outcome.status
         row.result = outcome.result
-        row.updated_at = db_now(self.session)
+        row.updated_at = now
         if row.status not in IN_PROGRESS:
             row.active_cluster_id = None
         self._save(row, "operation_reconcile" if reconcile else "operation_result")
