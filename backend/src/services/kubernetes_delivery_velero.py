@@ -1,56 +1,11 @@
 """Namespace-scoped Velero backups and non-overwriting isolated restores."""
 from datetime import datetime, timezone
-from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from src.services.kubernetes_delivery_scope import BackupPlan, RestorePlan
+from src.services.kubernetes_delivery_types import Blocked, Client, MARKER, Object, Outcome
 
-from src.services.kubernetes_delivery_types import ActionPlan, Blocked, Client, MARKER, Name, Object, Outcome
-
-Uid = Annotated[str, Field(pattern=r"^[a-f0-9-]{36}$")]
 EXCLUDED = ["secrets", "serviceaccounts", "roles.rbac.authorization.k8s.io",
             "rolebindings.rbac.authorization.k8s.io", "events", "events.events.k8s.io"]
-
-
-class StoragePlan(ActionPlan):
-    source: Name
-    storage: Name
-    storage_uid: Uid
-    expected_volumes: int = Field(ge=0, le=256)
-
-    @model_validator(mode="after")
-    def validate_scope(self) -> "StoragePlan":
-        if self.source.startswith("kube-") or self.source in {"default", self.namespace}:
-            raise ValueError("仅支持独立业务命名空间")
-        if self.endpoint != self.cluster_endpoint:
-            raise ValueError("请在目标集群登记备份存储")
-        return self
-
-
-class BackupPlan(StoragePlan):
-    action: Literal["backup"]
-    source_uid: Uid
-    ttl_hours: int = Field(ge=1, le=8760, default=720)
-
-    def summary(self) -> str:
-        return (f"备份 {self.source} 至 {self.storage}，预期卷快照 {self.expected_volumes} 个，"
-                f"保留 {self.ttl_hours} 小时。不含密钥、身份及授权。")
-
-
-class RestorePlan(StoragePlan):
-    action: Literal["restore"]
-    backup: Name
-    backup_uid: Uid
-    target: Name
-
-    @model_validator(mode="after")
-    def isolated_target(self) -> "RestorePlan":
-        if not self.target.startswith("restore-") or self.target in {self.source, self.namespace}:
-            raise ValueError("恢复目标必须为独立新命名空间")
-        return self
-
-    def summary(self) -> str:
-        return (f"从 {self.storage} 的 {self.backup} 恢复 {self.source} 至空目标 {self.target}，"
-                f"预期卷 {self.expected_volumes} 个。不覆盖现有对象。")
 
 
 def _map(value: object) -> Object:
@@ -61,7 +16,46 @@ def _uid(record: Object) -> object:
     return _map(record.get("metadata")).get("uid")
 
 
-def _good_backup(record: Object, plan: StoragePlan) -> bool:
+def _count(value: object, expected: int) -> bool:
+    return type(value) is int and value == expected
+
+
+def _matching_scope(spec: Object, plan: BackupPlan | RestorePlan) -> bool:
+    namespaces = spec.get("includedNamespaces")
+    excluded = spec.get("excludedResources")
+    filters = ("labelSelector", "orLabelSelectors", "excludedNamespaces", "includedResources",
+               "includedNamespaceScopedResources", "excludedNamespaceScopedResources",
+               "includedClusterScopedResources", "excludedClusterScopedResources")
+    return (
+        isinstance(namespaces, list) and all(isinstance(n, str) for n in namespaces)
+        and sorted(namespaces) == sorted(entry.source for entry in plan.entries)
+        and spec.get("includeClusterResources") is (None if plan.expected_volumes else False)
+        and isinstance(excluded, list) and all(k in excluded for k in EXCLUDED)
+        and not any(spec.get(k) for k in filters)
+    )
+
+
+def _volumes(client: Client, namespace: str, expected: int, labels: dict[str, str] | None = None) -> bool:
+    pvcs = client.get(f"/api/v1/namespaces/{namespace}/persistentvolumeclaims?limit=257") or {}
+    items = pvcs.get("items")
+    metadata = _map(pvcs.get("metadata"))
+    if (not isinstance(items, list) or len(items) != expected or metadata.get("continue")
+            or not _count(metadata.get("remainingItemCount", 0), 0)):
+        return False
+    names: set[str] = set()
+    for item in items:
+        meta = _map(_map(item).get("metadata"))
+        name = meta.get("name")
+        tags = _map(meta.get("labels"))
+        if (not isinstance(name, str) or not name or name in names or meta.get("deletionTimestamp")
+                or _map(_map(item).get("status")).get("phase") != "Bound"
+                or any(tags.get(k) != v for k, v in (labels or {}).items())):
+            return False
+        names.add(name)
+    return True
+
+
+def _good_backup(record: Object, plan: BackupPlan | RestorePlan) -> bool:
     spec, status = _map(record.get("spec")), _map(record.get("status"))
     progress = _map(status.get("progress"))
     count = progress.get("itemsBackedUp")
@@ -73,36 +67,55 @@ def _good_backup(record: Object, plan: StoragePlan) -> bool:
         return False
     return (
         bool(_uid(record)) and not _map(record.get("metadata")).get("deletionTimestamp")
-        and spec.get("includedNamespaces") == [plan.source] and spec.get("storageLocation") == plan.storage
-        and spec.get("includeClusterResources") is False
-        and isinstance(spec.get("excludedResources"), list) and all(k in spec["excludedResources"] for k in EXCLUDED)
+        and _matching_scope(spec, plan) and spec.get("storageLocation") == plan.storage
+        and spec.get("snapshotVolumes") is (plan.expected_volumes > 0)
+        and not spec.get("defaultVolumesToFsBackup")
         and status.get("phase") == "Completed" and bool(status.get("completionTimestamp"))
         and not status.get("warnings") and not status.get("errors")
-        and isinstance(count, int) and count > 0 and count == progress.get("totalItems")
-        and status.get("volumeSnapshotsAttempted", 0) == plan.expected_volumes
-        and status.get("volumeSnapshotsCompleted", 0) == plan.expected_volumes
+        and type(count) is int and count > 0 and _count(progress.get("totalItems"), count)
+        and _count(status.get("volumeSnapshotsAttempted", 0), plan.expected_volumes)
+        and _count(status.get("volumeSnapshotsCompleted", 0), plan.expected_volumes)
+        and _count(status.get("csiVolumeSnapshotsAttempted", 0), 0)
+        and _count(status.get("csiVolumeSnapshotsCompleted", 0), 0)
     )
 
 
-def _spec(plan: BackupPlan | RestorePlan, client: Client, root: str) -> Object:
+def _storage_matches(plan: BackupPlan | RestorePlan, client: Client, root: str) -> bool:
     location = client.get(f"{root}/backupstoragelocations/{plan.storage}") or {}
-    if (_uid(location) != plan.storage_uid or _map(location.get("status")).get("phase") != "Available"
-            or _map(location.get("metadata")).get("deletionTimestamp")):
+    return (_uid(location) == plan.storage_uid and _map(location.get("status")).get("phase") == "Available"
+            and not _map(location.get("metadata")).get("deletionTimestamp"))
+
+
+def _sources_match(plan: BackupPlan, client: Client) -> bool:
+    for entry in plan.entries:
+        namespace = client.get("/api/v1/namespaces/" + entry.source) or {}
+        if (_uid(namespace) != entry.source_uid or _map(namespace.get("metadata")).get("deletionTimestamp")
+                or _map(namespace.get("status")).get("phase") != "Active"
+                or not _volumes(client, entry.source, entry.volumes)):
+            return False
+    return True
+
+
+def _spec(plan: BackupPlan | RestorePlan, client: Client, root: str) -> Object:
+    if not _storage_matches(plan, client, root):
         raise Blocked("备份存储不可用或已替换")
-    base: Object = {"includedNamespaces": [plan.source], "includeClusterResources": False,
-                    "excludedResources": EXCLUDED}
+    base: Object = {"includedNamespaces": [entry.source for entry in plan.entries],
+                    "excludedResources": list(EXCLUDED)}
+    # With explicit namespaces Velero's automatic mode lets PVCs bring in related PVs.
+    if not plan.expected_volumes:
+        base["includeClusterResources"] = False
     if isinstance(plan, BackupPlan):
-        namespace = client.get("/api/v1/namespaces/" + plan.source) or {}
-        if _uid(namespace) != plan.source_uid or _map(namespace.get("metadata")).get("deletionTimestamp"):
-            raise Blocked("来源命名空间已变化")
+        if not _sources_match(plan, client):
+            raise Blocked("来源命名空间或卷清单不可用，请核对身份、卷数及绑定状态")
         return {**base, "storageLocation": plan.storage, "ttl": f"{plan.ttl_hours}h0m0s",
                 "snapshotVolumes": plan.expected_volumes > 0, "defaultVolumesToFsBackup": False}
     backup = client.get(f"{root}/backups/{plan.backup}") or {}
     if _uid(backup) != plan.backup_uid or not _good_backup(backup, plan):
         raise Blocked("备份未完成、已过期、已更换或卷覆盖与方案不符")
-    if client.get("/api/v1/namespaces/" + plan.target) is not None:
-        raise Blocked("恢复目标已存在，禁止覆盖")
-    return {**base, "backupName": plan.backup, "namespaceMapping": {plan.source: plan.target},
+    for target in plan.mapping.values():
+        if client.get("/api/v1/namespaces/" + target) is not None:
+            raise Blocked("恢复目标已存在，禁止覆盖")
+    return {**base, "backupName": plan.backup, "namespaceMapping": plan.mapping,
             "restorePVs": plan.expected_volumes > 0, "existingResourcePolicy": "none"}
 
 
@@ -112,26 +125,24 @@ def _restored(plan: RestorePlan, client: Client, row: Object) -> Outcome:
     count = progress.get("itemsRestored")
     root = f"/apis/velero.io/v1/namespaces/{plan.namespace}"
     backup = client.get(f"{root}/backups/{plan.backup}") or {}
-    storage = client.get(f"{root}/backupstoragelocations/{plan.storage}") or {}
-    if (_uid(backup) != plan.backup_uid or _uid(storage) != plan.storage_uid
+    if (_uid(backup) != plan.backup_uid or not _storage_matches(plan, client, root)
             or not _good_backup(backup, plan)):
         return Outcome("unknown", "恢复来源或备份存储与工单不匹配")
-    if (spec.get("backupName") != plan.backup or spec.get("namespaceMapping") != {plan.source: plan.target}
-            or spec.get("includedNamespaces") != [plan.source] or spec.get("includeClusterResources") is not False
+    if (spec.get("backupName") != plan.backup or spec.get("namespaceMapping") != plan.mapping
+            or not _matching_scope(spec, plan) or spec.get("restorePVs") is not (plan.expected_volumes > 0)
             or spec.get("existingResourcePolicy") != "none"
             or not state.get("completionTimestamp") or state.get("warnings") or state.get("errors")
-            or not isinstance(count, int) or count <= 0 or count != progress.get("totalItems")):
+            or type(count) is not int or count <= 0 or not _count(progress.get("totalItems"), count)):
         return Outcome("unknown", "恢复条数、来源、警告或错误需要核实")
-    target = client.get("/api/v1/namespaces/" + plan.target) or {}
-    if _map(target.get("status")).get("phase") != "Active":
-        return Outcome("unknown", "尚未确认恢复命名空间可用")
-    pvcs = client.get(f"/api/v1/namespaces/{plan.target}/persistentvolumeclaims?limit=257") or {}
-    items = pvcs.get("items")
-    if (not isinstance(items, list) or len(items) != plan.expected_volumes
-            or _map(pvcs.get("metadata")).get("continue")
-            or any(_map(_map(item).get("status")).get("phase") != "Bound" for item in items)):
-        return Outcome("unknown", "恢复卷数量或绑定状态尚未核实")
-    return Outcome("succeeded", f"已恢复 {count} 项至 {plan.target}，确认绑定卷 {len(items)} 个")
+    labels = {"velero.io/backup-name": plan.backup, "velero.io/restore-name": str(_map(row["metadata"])["name"])}
+    for entry in plan.entries:
+        target = client.get("/api/v1/namespaces/" + entry.target) or {}
+        if (_map(target.get("status")).get("phase") != "Active"
+                or _map(target.get("metadata")).get("deletionTimestamp")):
+            return Outcome("unknown", "尚未确认全部恢复命名空间可用")
+        if not _volumes(client, entry.target, entry.volumes, labels):
+            return Outcome("unknown", "恢复卷归属、数量或绑定状态尚未核实")
+    return Outcome("succeeded", f"已恢复 {count} 项至 {len(plan.entries)} 个命名空间，确认绑定卷 {plan.expected_volumes} 个")
 
 
 def run(plan: BackupPlan | RestorePlan, client: Client, operation_id: str, *, check: bool) -> Outcome:
@@ -157,6 +168,8 @@ def run(plan: BackupPlan | RestorePlan, client: Client, operation_id: str, *, ch
         return Outcome("running", f"{name} 已提交，等待 Velero 完成")
     if isinstance(plan, RestorePlan):
         return _restored(plan, client, row)
+    if not _storage_matches(plan, client, root) or not _sources_match(plan, client):
+        return Outcome("unknown", "备份存储、来源或卷清单已变化，请核实原工单")
     if not _good_backup(row, plan):
         return Outcome("unknown", "备份完成标志与备份范围、卷快照或有效期不一致")
     return Outcome("succeeded", f"备份 {name}，UID {_uid(row)}，已确认 {plan.expected_volumes} 个卷快照")

@@ -41,7 +41,9 @@ def backup() -> tuple[Provider, velero.BackupPlan, Object]:
     client.records["/apis/velero.io/v1/namespaces/velero/backupstoragelocations/primary"] = {
         "status": {"phase": "Available"}, "metadata": {"uid": UID},
     }
-    client.records["/api/v1/namespaces/orders"] = {"metadata": {"uid": UID}}
+    client.records["/api/v1/namespaces/orders"] = {"metadata": {"uid": UID}, "status": {"phase": "Active"}}
+    client.records["/api/v1/namespaces/orders/persistentvolumeclaims?limit=257"] = {
+        "items": [{"metadata": {"name": "disk"}, "status": {"phase": "Bound"}}]}
     plan = velero.BackupPlan(**BASE, action="backup", source="orders", source_uid=UID, storage="primary",
                              storage_uid=UID, expected_volumes=1)
     assert velero.run(plan, client, TASK, check=False).status == "running"
@@ -84,7 +86,8 @@ def test_restore_rejects_replaced_source_or_existing_target() -> None:
     restored["status"] = {"phase": "Completed", "completionTimestamp": datetime.now(timezone.utc).isoformat(),
                           "progress": {"itemsRestored": 2, "totalItems": 2}}
     client.records["/api/v1/namespaces/restore-orders"] = {"status": {"phase": "Active"}}
-    pvc = {"status": {"phase": "Pending"}}
+    pvc = {"status": {"phase": "Pending"}, "metadata": {"name": "disk", "labels": {
+        "velero.io/backup-name": plan.backup, "velero.io/restore-name": "ops-" + UID}}}
     client.records["/api/v1/namespaces/restore-orders/persistentvolumeclaims?limit=257"] = {"items": [pvc]}
     assert velero.run(plan, client, UID, check=True).status == "unknown"
     pvc["status"]["phase"] = "Bound"

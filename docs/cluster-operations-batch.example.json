@@ -1,0 +1,25 @@
+[
+  {
+    "id": "commerce-backup", "label": "订单与支付备份", "action": "backup",
+    "cluster_id": "example-cluster", "cluster_endpoint": "https://192.0.2.10:6443",
+    "endpoint": "https://192.0.2.10:6443", "identity": "backup", "namespace": "velero",
+    "storage": "primary", "storage_uid": "33333333-3333-4333-8333-333333333333",
+    "namespaces": [
+      {"source": "orders", "source_uid": "22222222-2222-4222-8222-222222222222", "volumes": 1},
+      {"source": "payments", "source_uid": "77777777-7777-4777-8777-777777777777", "volumes": 0}
+    ],
+    "expected_volumes": 1, "ttl_hours": 720
+  },
+  {
+    "id": "commerce-restore", "label": "订单与支付隔离恢复", "action": "restore",
+    "cluster_id": "example-cluster", "cluster_endpoint": "https://192.0.2.10:6443",
+    "endpoint": "https://192.0.2.10:6443", "identity": "restore", "namespace": "velero",
+    "storage": "primary", "storage_uid": "33333333-3333-4333-8333-333333333333",
+    "backup": "ops-44444444-4444-4444-8444-444444444444", "backup_uid": "55555555-5555-4555-8555-555555555555",
+    "namespaces": [
+      {"source": "orders", "target": "restore-orders", "volumes": 1},
+      {"source": "payments", "target": "restore-payments", "volumes": 0}
+    ],
+    "expected_volumes": 1
+  }
+]
