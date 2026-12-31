@@ -2,6 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Button, Input, Pagination, Tag, Tooltip } from 'antd';
 import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
 import { kubernetesRequestError } from '../api/kubernetes';
+import { ApiError } from '../api/client';
+import { ResourceFailure } from '../components/ResourceFailure';
+import { usePagedResource } from '../hooks/usePagedResource';
+import { denyResource, invalidateResource, resourceGeneration, updateResource } from '../hooks/resourceStore';
 import {
   decideHelmApproval, executeHelmApproval, getHelmApprovals, runHelmAdmissionRehearsal, submitHelmApproval,
   type HelmAdmissionResult, type HelmApproval, type HelmApprovalList, type HelmExecutionResult,
@@ -70,7 +74,7 @@ function DecisionForm({ busy, onConfirm }: { busy: boolean; onConfirm: (value: '
     <div className="k8s-helm-approval-actions">
       <Input id={id} placeholder="yes / no" autoComplete="off" maxLength={16} disabled={busy}
         value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
-      <Button type="primary" htmlType="submit" autoInsertSpace={false} disabled={!valid} loading={busy}>确认</Button>
+      <Button type="primary" htmlType="submit" autoInsertSpace={false} disabled={busy || !valid}>确认</Button>
     </div>
   </form>;
 }
@@ -227,49 +231,52 @@ function ApprovalDetails({ clusterId, item, busy, onConfirm }: {
   </section>;
 }
 
-export function KubernetesHelmApprovals({ clusterId, preview }: { clusterId: string; preview?: HelmPreview }) {
-  const [data, setData] = useState<HelmApprovalList>();
-  const [page, setPage] = useState(1);
-  const [reload, setReload] = useState(0);
+export function KubernetesHelmApprovals({ clusterId, preview, revision, reload = 0, unavailable }: {
+  clusterId: string; preview?: HelmPreview; revision?: number; reload?: number; unavailable?: boolean;
+}) {
+  const key = ['kubernetes', 'helm-approvals', clusterId, revision];
+  const list = usePagedResource(key,
+    (page, signal) => getHelmApprovals(clusterId, (page - 1) * PAGE_SIZE, signal),
+    { staleMs: 0, maxAgeMs: 30_000, volatile: true });
+  const { data, page, setPage, refresh } = list;
+  const loading = list.loading || list.refreshing;
+  const blocked = !!unavailable || loading || !!list.error || page !== list.requestedPage || !data;
+  const lastReload = useRef(reload);
   const [selection, setSelection] = useState<string>();
   const [submittedPreview, setSubmittedPreview] = useState<string>();
-  const [listError, setListError] = useState('');
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const mutation = useRef<AbortController>();
   const previewId = preview?.preflight.status !== 'blocked' ? preview?.preview_id : null;
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setListError('');
-    getHelmApprovals(clusterId, (page - 1) * PAGE_SIZE, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setData(result);
-    }).catch((reason: unknown) => {
-      if (!controller.signal.aborted) setListError(kubernetesRequestError(reason));
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [clusterId, page, reload]);
+    if (lastReload.current === reload) return;
+    lastReload.current = reload;
+    void refresh();
+  }, [reload, refresh]);
   useEffect(() => () => mutation.current?.abort(), []);
 
   async function change(run: (signal: AbortSignal) => Promise<HelmApproval>, submitting?: string) {
-    if (mutation.current) return;
+    if (blocked || mutation.current) return;
+    const generation = resourceGeneration();
     const controller = new AbortController();
     mutation.current = controller;
     setError('');
     setBusy(true);
     try {
       const item = await run(controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || generation !== resourceGeneration()) return;
       if (submitting) {
         setSubmittedPreview(submitting);
         setPage(1);
       } else {
-        setData((current) => current && { ...current, items: current.items.map((entry) => entry.id === item.id ? item : entry) });
+        updateResource<HelmApprovalList>([...key, page], current =>
+          ({ ...current, items: current.items.map(entry => entry.id === item.id ? item : entry) }));
       }
-      setReload((value) => value + 1);
+      invalidateResource([...key, submitting ? 1 : page]);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(kubernetesRequestError(reason));
+      if (controller.signal.aborted || generation !== resourceGeneration()) return;
+      if (reason instanceof ApiError && [401, 403].includes(reason.status)) denyResource('kubernetes', reason);
+      else { setError(kubernetesRequestError(reason)); void refresh(); }
     } finally {
       mutation.current = undefined;
       if (!controller.signal.aborted) setBusy(false);
@@ -278,19 +285,20 @@ export function KubernetesHelmApprovals({ clusterId, preview }: { clusterId: str
 
   return <section className="k8s-helm-approvals" aria-label="Helm 审批">
     {preview && previewId && previewId !== submittedPreview &&
-      <PreviewApplication key={previewId} preview={preview} busy={busy}
+      <PreviewApplication key={previewId} preview={preview} busy={busy || blocked}
         onSubmit={(reason) => { void change((signal) => submitHelmApproval(clusterId, previewId, reason, signal), previewId); }} />}
     {error && <Alert type="error" showIcon message={error} />}
     <div className="k8s-helm-approval-heading"><h3>审批记录</h3>
       <Tooltip title="刷新审批记录">
         <Button size="small" aria-label="刷新审批记录" disabled={busy || loading}
-          icon={<RefreshCw size={14} />} onClick={() => setReload((value) => value + 1)} />
+          icon={<RefreshCw size={14} />} onClick={() => void refresh()} />
       </Tooltip>
     </div>
     <div aria-busy={loading}>
-      {listError && <Alert type="error" showIcon message={listError} />}
+      <ResourceFailure title="审批记录" {...list} retained={!!data}
+        error={list.error ? new Error(kubernetesRequestError(list.error)) : null} />
       {loading && !data && <span role="status">正在读取审批记录…</span>}
-      {!loading && !listError && data?.total === 0 && <span>暂无审批记录</span>}
+      {data?.total === 0 && <span>暂无审批记录</span>}
       {data?.items.map((item) => <div className="k8s-helm-approval-row" key={item.id}>
         <Button type="text" aria-label={`查看审批：${item.release_name}`} aria-expanded={selection === item.id}
           className="k8s-helm-approval-toggle" disabled={busy}
@@ -299,7 +307,8 @@ export function KubernetesHelmApprovals({ clusterId, preview }: { clusterId: str
           <span>{item.release_name} · {item.namespace}</span>
           <Tag color={statuses[item.status].color}>{statuses[item.status].text}</Tag>
         </Button>
-        {selection === item.id && <ApprovalDetails clusterId={clusterId} item={item} busy={busy || loading || !!listError}
+        {selection === item.id && <ApprovalDetails key={`${item.id}:${item.cluster_revision}:${item.status}`}
+          clusterId={clusterId} item={item} busy={busy || blocked}
           onConfirm={(value) => { void change((signal) => decideHelmApproval(clusterId, item.id, value, signal)); }} />}
       </div>)}
       {data && data.total > PAGE_SIZE && <Pagination simple current={page} pageSize={PAGE_SIZE} total={data.total}

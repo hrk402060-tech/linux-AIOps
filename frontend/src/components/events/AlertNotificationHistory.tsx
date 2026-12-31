@@ -1,12 +1,17 @@
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
-import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Empty, Modal, Space, Table, Tag, Tooltip, message } from 'antd';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Button, Descriptions, Empty, Modal, Skeleton, Space, Table, Tag, Tooltip, message } from 'antd';
 import { CheckCheck, ChevronDown, ChevronRight, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AuthUser } from '../../api/auth';
 import { canAccessPage } from '../../utils/pageAccess';
+import { ApiError } from '../../api/client';
+import { ResourceFailure } from '../ResourceFailure';
+import { usePagedResource } from '../../hooks/usePagedResource';
+import { readPageState } from '../../hooks/useResource';
+import { denyResource, invalidateResource, keyOf, readResource, resourceGeneration, updateResource } from '../../hooks/resourceStore';
 import {
   acknowledgeAlertNotification, getAlertNotifications, getNotificationHistory, retryAlertNotification,
-  type AlertNotification, type NotificationKind, type NotificationStatus,
+  type AlertNotification, type AlertNotificationList, type NotificationKind, type NotificationStatus,
 } from '../../api/alertNotifications';
 import './AlertNotifications.css';
 
@@ -23,76 +28,133 @@ const kinds: Record<NotificationKind, string> = {
 const formatTime = (value: string | null) => value ? formatPlatformDateTime(value) : '-';
 
 type HistoryProps = {
-  currentUser: Pick<AuthUser, 'role' | 'permissions'>; alertId?: string; onUpdated?: () => void; refreshVersion?: number; checking?: boolean;
+  currentUser: Pick<AuthUser, 'role' | 'permissions' | 'access_revision' | 'asset_scope'> & Partial<Pick<AuthUser, 'id'>>;
+  alertId?: string; onUpdated?: () => void; refreshVersion?: number; checking?: boolean;
 };
+function scopeOf(user: HistoryProps['currentUser'], alertId?: string) {
+  return keyOf([user.id, user.role, user.access_revision, user.asset_scope, user.permissions, alertId]);
+}
 export function AlertNotificationHistory(props: HistoryProps) {
-  return <NotificationHistoryContext key={`${props.alertId ?? 'all'}:${props.currentUser.role}`} {...props} />;
+  if (!canAccessPage(props.currentUser, 'alerts') || props.alertId === '') return null;
+  const scope = scopeOf(props.currentUser, props.alertId);
+  return <NotificationHistoryContext key={scope} {...props} scope={scope} />;
 }
 
-function NotificationHistoryContext({ currentUser, alertId, onUpdated, refreshVersion, checking }: HistoryProps) {
-  const [items, setItems] = useState<AlertNotification[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(false);
-  const [confirmedHistory, setAuthoritative] = useState(false);
-  const authoritative = confirmedHistory && !checking;
-  const [loadError, setLoadError] = useState('');
+const domain = 'notification-history';
+type ScopedHistory = HistoryProps & { scope: string };
+function useHistory({ scope, alertId, refreshVersion }: ScopedHistory) {
+  const key = [domain, scope];
+  const list = usePagedResource(key, async (page, signal): Promise<AlertNotificationList> => {
+    const result = alertId ? await getAlertNotifications(alertId, signal)
+      : await getNotificationHistory((page - 1) * PAGE_SIZE, PAGE_SIZE, signal);
+    if (!Array.isArray(result?.items) || (alertId && result.items.some(item => item.alert_id !== alertId))) {
+      throw new ApiError('通知记录与当前告警不匹配，请刷新重试。', 410);
+    }
+    const total = 'total' in result ? result.total : result.items.length;
+    if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < result.items.length) {
+      throw new Error('通知记录总数无效，请刷新重试。');
+    }
+    return { items: result.items, total };
+  }, {
+    staleMs: 0, maxAgeMs: 60_000, volatile: false,
+    pageStateKey: alertId ? null : `${domain}:${scope}`,
+  });
+  const version = useRef(refreshVersion);
+  useLayoutEffect(() => {
+    if (version.current === refreshVersion) return;
+    version.current = refreshVersion;
+    invalidateResource([domain, scope, list.requestedPage]);
+  }, [refreshVersion, scope, list.requestedPage]);
+  const pageCount = Math.max(1, Math.ceil((list.data?.total ?? 0) / PAGE_SIZE));
+  const overflow = !!list.data && list.page > pageCount;
+  useLayoutEffect(() => {
+    if (overflow && list.page === list.requestedPage) list.setPage(pageCount);
+  }, [overflow, list.page, list.requestedPage, list.setPage, pageCount]);
+  return { ...list, overflow };
+}
+
+function applyNotification(user: HistoryProps['currentUser'], next: AlertNotification, page?: number) {
+  const all = scopeOf(user);
+  const displayed = page ?? readPageState<{ displayed: number }>(`${domain}:${all}`)?.displayed ?? 1;
+  const keys = [[domain, all, displayed]];
+  if (next.alert_id) keys.push([domain, scopeOf(user, next.alert_id), 1]);
+  const match = (item: AlertNotification) => item.id === next.id && item.alert_id === next.alert_id;
+  for (const key of keys) {
+    if (!readResource<AlertNotificationList>(key)?.items.some(match)) continue;
+    updateResource<AlertNotificationList>(key, data => ({
+      ...data, items: data.items.map(row => match(row) ? { ...row, ...next } : row),
+    }));
+  }
+}
+
+function useHistoryActions(
+  { currentUser, alertId, onUpdated, refreshVersion, checking }: ScopedHistory, list: ReturnType<typeof useHistory>,
+) {
+  const items = list.data?.items ?? [];
+  const loading = list.loading || list.refreshing;
+  const [uncertain, setUncertain] = useState(false);
+  const authoritative = !!list.data && !list.error && !list.overflow && list.page === list.requestedPage
+    && !checking && !loading && !uncertain;
   const [busyId, setBusyId] = useState<string | null>(null);
   const [acknowledging, setAcknowledging] = useState<AlertNotification | null>(null);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const mounted = useRef(true);
+  const session = useRef(resourceGeneration());
   const [messages, holder] = message.useMessage();
   const admin = currentUser.role === 'admin';
   const canAcknowledge = canAccessPage(currentUser, 'alerts', 'write');
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current += 1; }; }, []);
-  const load = async () => {
-    const requestId = ++generation.current;
-    setLoading(true); setAuthoritative(false); setLoadError('');
-    try {
-      const result = alertId ? await getAlertNotifications(alertId) : await getNotificationHistory((page - 1) * PAGE_SIZE, PAGE_SIZE);
-      if (!mounted.current || requestId !== generation.current) return;
-      if (!Array.isArray(result.items) || (alertId && result.items.some((item) => item.alert_id !== alertId))) {
-        throw new Error('通知记录与当前告警不匹配，请刷新重试。');
-      }
-      setItems(result.items); setTotal('total' in result && typeof result.total === 'number' ? result.total : result.items.length);
-      setAuthoritative(true);
-    } catch (error) {
-      if (mounted.current && requestId === generation.current) setLoadError(error instanceof Error ? error.message : '通知记录加载失败');
-    } finally { if (mounted.current && requestId === generation.current) setLoading(false); }
+  useLayoutEffect(() => () => { generation.current++; }, [refreshVersion, list.requestedPage]);
+  useLayoutEffect(() => {
+    if (acknowledging && !items.some(row => row.id === acknowledging.id && row.alert_id === acknowledging.alert_id
+      && row.status === 'sent' && !row.acknowledged_at)) setAcknowledging(null);
+  }, [acknowledging, items]);
+  const refresh = async () => {
+    if (await list.refreshConfirmed()) setUncertain(false);
   };
-  useEffect(() => { void load(); return () => { generation.current += 1; }; }, [alertId, page, refreshVersion]);
   const update = async (item: AlertNotification, action: 'retry' | 'acknowledge') => {
     const current = items.find((entry) => entry.id === item.id);
-    if (!mounted.current || inFlight.current || !authoritative || loading || !current
+    if (session.current !== resourceGeneration() || inFlight.current || !authoritative || !current
       || (alertId && current.alert_id !== alertId) || current.acknowledged_at
       || (action === 'retry' ? !admin || !['failed', 'blocked', 'retry'].includes(current.status)
         || current.attempts >= current.max_attempts : !canAcknowledge || current.status !== 'sent')) return;
     const requestId = generation.current;
+    const valid = () => requestId === generation.current && session.current === resourceGeneration();
     inFlight.current = true; setBusyId(item.id);
     try {
       const next = await (action === 'retry' ? retryAlertNotification(item.id) : acknowledgeAlertNotification(item.id));
-      if (!mounted.current || requestId !== generation.current) return;
+      if (!valid()) return;
       if (next.id !== item.id || next.alert_id !== current.alert_id) throw new Error('通知操作结果不匹配，请刷新核实。');
-      setItems((current) => current.map((entry) => entry.id === next.id ? next : entry));
+      applyNotification(currentUser, next, alertId ? undefined : list.page);
       setAcknowledging(null);
       messages.success(action === 'retry' ? '重试已提交' : '已记录人工查看确认');
       onUpdated?.();
     } catch (error) {
-      if (mounted.current && requestId === generation.current) {
-        setAuthoritative(false);
+      if (valid()) {
+        setUncertain(true);
+        if (error instanceof ApiError && [401, 403].includes(error.status)) denyResource(domain, error);
         if (error instanceof TypeError) setAcknowledging(null);
         messages.error(error instanceof Error ? error.message : '通知操作结果待核实，请刷新后确认，不会自动重试');
       }
-    } finally { inFlight.current = false; if (mounted.current) setBusyId(null); }
+    } finally { inFlight.current = false; setBusyId(null); }
   };
+  return { busyId, loading, authoritative, acknowledging, setAcknowledging, holder, canAcknowledge, admin,
+    inFlight, items, update, refresh };
+}
+
+function NotificationHistoryContext(props: ScopedHistory) {
+  const { alertId } = props;
+  const list = useHistory(props);
+  const { busyId, loading, authoritative, acknowledging, setAcknowledging, holder, canAcknowledge, admin,
+    inFlight, items, update, refresh } = useHistoryActions(props, list);
   return <section className="notification-history">{holder}
-    <div className="notification-history-heading"><h3>通知发送记录</h3><Tooltip title="刷新通知记录"><Button aria-label="刷新通知记录" disabled={loading || busyId !== null} icon={<RefreshCw size={16} />} onClick={() => void load()} /></Tooltip></div>
+    <div className="notification-history-heading"><h3>通知发送记录</h3><Tooltip title="刷新通知记录"><Button aria-label="刷新通知记录" disabled={loading || busyId !== null} icon={<RefreshCw size={16} />} onClick={() => void refresh()} /></Tooltip></div>
     <p className="notification-history-caption">已发送表示邮件服务器接受，不代表管理员已查看或问题已恢复。{alertId ? '当前告警最多展示最近 100 条记录。' : null}</p>
-    {loadError ? <Alert type="error" showIcon message={loadError} /> : <div className="table-frame"><Table<AlertNotification>
-      rowKey="id" dataSource={items} loading={loading} size="small" scroll={{ x: alertId ? 1080 : 1240 }}
-      pagination={alertId ? false : { current: page, pageSize: PAGE_SIZE, total, showSizeChanger: false,
-        disabled: loading || busyId !== null || acknowledging !== null, onChange: setPage }}
+    <ResourceFailure title="通知记录" {...list} retained={!!list.data && !list.overflow} refresh={refresh} />
+    {(list.loading || (list.overflow && !list.error)) && <Skeleton active title={false} paragraph={{ rows: 3 }} />}
+    {list.data && !list.overflow && <div className="table-frame"><Table<AlertNotification>
+      rowKey="id" dataSource={items} size="small" scroll={{ x: alertId ? 1080 : 1240 }}
+      pagination={alertId ? false : { current: list.page, pageSize: PAGE_SIZE, total: list.data.total, showSizeChanger: false,
+        disabled: busyId !== null || acknowledging !== null, onChange: list.setPage }}
       locale={{ emptyText: <Empty description="暂无通知记录" /> }} columns={[
         { title: '通知内容', width: 210, render: (_, item) => <div className="notification-kind"><strong>{item.title || kinds[item.kind]}</strong>{item.title ? <small>{kinds[item.kind]}</small> : null}{!alertId ? <small>{item.alert_id || '未匹配资产'}</small> : null}</div> },
         { title: '发送状态', width: 100, render: (_, item) => <Tag color={statuses[item.status].color}>{statuses[item.status].label}</Tag> },

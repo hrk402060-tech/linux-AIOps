@@ -42,11 +42,14 @@ export function getAlertNotificationConfig(signal?: AbortSignal): Promise<AlertN
 export function saveAlertNotificationConfig(payload: AlertNotificationConfigInput): Promise<AlertNotificationConfig> {
   return request('/api/v1/alert-notification-config', { method: 'PATCH', body: JSON.stringify(payload) });
 }
-export function getAlertNotifications(alertId: string): Promise<{ items: AlertNotification[] }> {
-  return request(`/api/v1/alerts/${encodeURIComponent(alertId)}/notifications`);
+function historyOptions(signal?: AbortSignal): RequestInit | undefined {
+  return signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) } : undefined;
 }
-export function getNotificationHistory(offset = 0, limit = 50): Promise<AlertNotificationList> {
-  return request(`/api/v1/alert-notifications?offset=${offset}&limit=${limit}`);
+export function getAlertNotifications(alertId: string, signal?: AbortSignal): Promise<{ items: AlertNotification[] }> {
+  return request(`/api/v1/alerts/${encodeURIComponent(alertId)}/notifications`, historyOptions(signal));
+}
+export function getNotificationHistory(offset = 0, limit = 50, signal?: AbortSignal): Promise<AlertNotificationList> {
+  return request(`/api/v1/alert-notifications?offset=${offset}&limit=${limit}`, historyOptions(signal));
 }
 export function retryAlertNotification(id: string): Promise<AlertNotification> {
   return request(`/api/v1/alert-notifications/${encodeURIComponent(id)}/retry`, { method: 'POST' });

@@ -1,161 +1,142 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client';
-import { usePageState, useViewVisible } from './useResource';
+import { usePageState, useResource } from './useResource';
+import { denyResource, invalidateResource, resourceGeneration, updateResource } from './resourceStore';
 import {
-  getKubernetesClusters, kubernetesRequestError, updateKubernetesCluster, type KubernetesCluster,
+  getKubernetesClusters, kubernetesRequestError, updateKubernetesCluster,
+  type KubernetesCluster, type KubernetesClusterList,
 } from '../api/kubernetes';
-import { getKubernetesOverview, refreshKubernetesOverview, type KubernetesOverview } from '../api/kubernetesOverview';
+import { getKubernetesOverview, refreshKubernetesOverview } from '../api/kubernetesOverview';
 
-export function useKubernetesOverview(allowed: boolean, initialCluster?: KubernetesCluster | Pick<KubernetesCluster, 'id'>) {
-  const explicit = initialCluster && 'revision' in initialCluster;
-  const [search, setSearch] = usePageState(allowed && !explicit ? 'kubernetes:overview:search' : null, '');
-  const [clusters, setClusters] = useState<KubernetesCluster[]>(
-    initialCluster && 'revision' in initialCluster ? [initialCluster] : [],
-  );
-  const [total, setTotal] = useState(0);
-  const [nextOffset, setNextOffset] = useState(0);
-  const [selectedId, setSelectedId] = useState(search ? '' : initialCluster?.id ?? '');
-  const [data, setData] = useState<KubernetesOverview | null>(null);
-  const [listLoading, setListLoading] = useState(true);
-  const [listError, setListError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [pollSeconds, setPollSeconds] = useState(30);
-  const sequence = useRef(0);
-  const listSequence = useRef(0);
-  const live = useRef(allowed);
-  const selected = useRef(selectedId);
-  const pending = useRef(false);
-  const readController = useRef<AbortController | null>(null);
-  const writeController = useRef<AbortController | null>(null);
-  live.current = allowed;
-  selected.current = selectedId;
-  useEffect(() => {
-    live.current = allowed;
-    return () => {
-      live.current = false; sequence.current += 1; listSequence.current += 1;
-      readController.current?.abort(); writeController.current?.abort();
-    };
-  }, [allowed]);
+type Initial = KubernetesCluster | Pick<KubernetesCluster, 'id'>;
+const clusterKey = (search: string) => ['kubernetes', 'overview-targets', search];
+const unavailable = (err: Error | null) => err instanceof ApiError && [401, 403, 404, 410].includes(err.status);
+const LIMIT = 50;
 
-  const loadClusters = useCallback(async (append = false, offset = 0) => {
-    if (!live.current) return;
-    const serial = ++listSequence.current;
-    setListLoading(true); setListError('');
-    try {
-      const result = await getKubernetesClusters({ offset, limit: 50, search });
-      if (!live.current || serial !== listSequence.current) return;
-      setClusters((previous) => {
-        const base = append ? previous : search ? [] : previous.filter((item) => item.id === selected.current);
-        return [...new Map([...base, ...result.items].map((item) => [item.id, item])).values()];
-      });
-      setTotal(result.total);
-      setNextOffset(offset + result.items.length);
-      if (!append && (search || !selected.current)) {
-        const next = result.items.some((item) => item.id === selected.current) ? selected.current
-          : result.items.find((item) => item.lifecycle === 'active')?.id ?? result.items[0]?.id ?? '';
-        if (next !== selected.current) {
-          readController.current?.abort(); sequence.current += 1;
-          selected.current = next; setData(null); setSelectedId(next);
-        }
-      }
-    } catch (failure) {
-      if (live.current && serial === listSequence.current) setListError(kubernetesRequestError(failure));
-    } finally {
-      if (live.current && serial === listSequence.current) setListLoading(false);
-    }
-  }, [search]);
+function useTargets(allowed: boolean, initial?: Initial) {
+  const explicit = initial && 'revision' in initial ? initial : undefined;
+  const [savedSearch, setSearch] = usePageState(allowed ? 'kubernetes:overview:search' : null, '');
+  const [savedChoice, setChoice] = usePageState(allowed ? 'kubernetes:overview:choice' : null, initial?.id ?? '');
+  // A connection link takes precedence on entry only. Later manual choices are remembered.
+  const [landing, setLanding] = useState(explicit?.id);
+  const search = landing ? '' : savedSearch;
+  const choice = landing ?? savedChoice;
+  useLayoutEffect(() => {
+    if (!allowed || !landing) return;
+    setSearch('');
+    setChoice(landing);
+    setLanding(undefined);
+  }, [allowed, landing, setChoice, setSearch]);
+  const [offset, setOffset] = useState(0);
+  const list = useResource(clusterKey(search), signal => getKubernetesClusters({ offset: 0, limit: LIMIT, search }, signal),
+    { enabled: allowed, staleMs: 0, maxAgeMs: 60_000, cancelOnUnmount: true });
+  const more = useResource([...clusterKey(search), offset],
+    signal => getKubernetesClusters({ offset, limit: LIMIT, search }, signal),
+    { enabled: allowed && offset > 0, volatile: true, staleMs: 0 });
   useEffect(() => {
-    if (allowed) void loadClusters();
-    return () => { listSequence.current += 1; };
-  }, [allowed, loadClusters]);
-
-  const load = useCallback(async () => {
-    const id = selectedId;
-    if (!id || !live.current) return;
-    readController.current?.abort();
-    const controller = new AbortController();
-    readController.current = controller;
-    const serial = ++sequence.current;
-    setLoading(true);
-    try {
-      const result = await getKubernetesOverview(id, controller.signal);
-      if (!live.current || selected.current !== id || serial !== sequence.current || result.cluster_id !== id) return;
-      setData(result); setError('');
-    } catch (failure) {
-      if (!controller.signal.aborted && live.current && selected.current === id && serial === sequence.current) {
-        setError(kubernetesRequestError(failure));
-        if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) setData(null);
-      }
-    } finally {
-      if (readController.current === controller) readController.current = null;
-      if (live.current && selected.current === id && serial === sequence.current) setLoading(false);
-    }
-  }, [selectedId]);
-  useEffect(() => {
-    if (allowed) void load();
-    return () => { sequence.current += 1; readController.current?.abort(); writeController.current?.abort(); };
-  }, [allowed, load]);
-  const collecting = data?.collection_state === 'queued' || data?.collection_state === 'running';
-  const visible = useViewVisible();
-  useEffect(() => {
-    if (!visible || !allowed || !selectedId || (!collecting && !pollSeconds)) return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden && navigator.onLine && !pending.current && !readController.current) void load();
-    }, collecting ? 2_000 : pollSeconds * 1_000);
-    return () => window.clearInterval(timer);
-  }, [allowed, selectedId, collecting, pollSeconds, load, visible]);
-
-  const refresh = async () => {
-    const id = selectedId;
-    if (!id || !live.current || pending.current) return;
-    pending.current = true; setBusy(true); setError(''); setNotice('');
-    const controller = new AbortController();
-    writeController.current = controller;
-    try {
-      const result = await refreshKubernetesOverview(id, controller.signal);
-      if (!live.current || selected.current !== id || controller.signal.aborted) return;
-      setNotice(result.merged ? '正在采集中，已合并刷新请求' : '已加入采集队列');
-      await load();
-    } catch (failure) {
-      if (live.current && selected.current === id && !controller.signal.aborted) setError(kubernetesRequestError(failure));
-    } finally {
-      pending.current = false;
-      if (live.current) setBusy(false);
-    }
-  };
-  const cluster = clusters.find((item) => item.id === selectedId);
-  const setCollectionInterval = async (seconds: 0 | 60 | 300) => {
-    if (!cluster || !live.current || pending.current) return;
-    const id = cluster.id;
-    pending.current = true; setBusy(true); setError('');
-    try {
-      const updated = await updateKubernetesCluster(id, {
-        collection_interval_seconds: seconds, expected_revision: cluster.revision,
-      });
-      if (!live.current || selected.current !== id) return;
-      setClusters((previous) => previous.map((item) => item.id === updated.id ? updated : item));
-      await load();
-    } catch (failure) {
-      if (live.current && selected.current === id) {
-        setError(kubernetesRequestError(failure));
-        await loadClusters();
-      }
-    } finally {
-      pending.current = false;
-      if (live.current) setBusy(false);
-    }
-  };
-  const selectCluster = (id: string) => {
-    readController.current?.abort(); writeController.current?.abort();
-    sequence.current += 1;
-    selected.current = id;
-    setData(null); setError(''); setNotice(''); setSelectedId(id);
-  };
+    const result = more.data;
+    if (!offset || !result || more.refreshing || more.error) return;
+    updateResource<KubernetesClusterList>(clusterKey(search), prior => {
+      if (prior.items.length !== offset) return prior;
+      const rows = new Map([...prior.items, ...result.items].map(item => [item.id, item]));
+      return { total: result.total, items: [...rows.values()] };
+    });
+    setOffset(0);
+  }, [offset, search, more.data, more.refreshing, more.error]);
+  const rows = list.data?.items ?? [];
+  const pinned = explicit && !search && choice === explicit.id && !unavailable(list.error)
+    && (!list.data || list.data.total > rows.length) && !rows.some(row => row.id === explicit.id);
+  const clusters = pinned ? [explicit, ...rows] : rows;
+  const cluster = clusters.find(item => item.id === choice)
+    ?? (!choice || !explicit || search ? rows.find(item => item.lifecycle === 'active') ?? rows[0] : undefined);
+  const selectedId = cluster?.id ?? '';
+  const listLoading = list.loading || list.refreshing || more.loading || more.refreshing;
+  const listError = list.error || more.error;
+  const confirmed = !!cluster && !pinned && !listLoading && !listError;
   return {
-    clusters, total, nextOffset, cluster, selectedId, selectCluster, data, loading, listLoading, busy, error, listError, notice,
-    collecting, pollSeconds, setPollSeconds, refresh, loadClusters, search, setSearch, setCollectionInterval,
+    clusters, cluster, selectedId, confirmed, search, listLoading,
+    listError: listError ? kubernetesRequestError(listError) : '',
+    total: list.data?.total ?? 0, nextOffset: rows.length,
+    loadClusters: (append = false, next = 0) => {
+      if (append && next > 0) setOffset(next);
+      else if (offset && more.error) void more.refresh();
+      else void list.refresh();
+    },
+    selectCluster: setChoice,
+    setSearch: (value: string) => { setOffset(0); setSearch(value); },
+  };
+}
+
+function useActions(target: ReturnType<typeof useTargets>, writable: boolean, key: readonly unknown[]) {
+  const { cluster, search, selectedId } = target;
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [failure, setFailure] = useState('');
+  const pending = useRef<AbortController>();
+  useEffect(() => {
+    setNotice(''); setFailure(''); setBusy(false);
+    return () => { pending.current?.abort(); pending.current = undefined; };
+  }, [selectedId]);
+  const run = async (seconds?: 0 | 60 | 300) => {
+    if (!writable || !cluster || pending.current) return;
+    const controller = new AbortController();
+    const generation = resourceGeneration();
+    const current = () => !controller.signal.aborted && resourceGeneration() === generation;
+    pending.current = controller;
+    setBusy(true); setFailure(''); setNotice('');
+    try {
+      if (seconds === undefined) {
+        const result = await refreshKubernetesOverview(selectedId, controller.signal);
+        if (!current() || result.cluster_id !== selectedId) return;
+        setNotice(result.merged ? '正在采集中，已合并刷新请求' : '已加入采集队列');
+      } else {
+        const updated = await updateKubernetesCluster(selectedId, {
+          collection_interval_seconds: seconds, expected_revision: cluster.revision,
+        });
+        if (!current() || updated.id !== selectedId) return;
+        updateResource<KubernetesClusterList>(clusterKey(search), prior => ({
+          ...prior, items: prior.items.map(row => row.id === updated.id ? updated : row),
+        }));
+      }
+      invalidateResource(key);
+    } catch (err) {
+      if (!current()) return;
+      if (err instanceof ApiError && [401, 403].includes(err.status)) denyResource('kubernetes', err);
+      else {
+        setFailure(kubernetesRequestError(err));
+        if (seconds !== undefined) target.loadClusters();
+      }
+    } finally {
+      if (pending.current === controller) { pending.current = undefined; setBusy(false); }
+    }
+  };
+  return { busy, notice, failure, refresh: () => run(), setCollectionInterval: run };
+}
+
+export function useKubernetesOverview(allowed: boolean, initialCluster?: Initial) {
+  useLayoutEffect(() => {
+    if (!allowed) denyResource('kubernetes', new ApiError('集群查看权限已变更', 403));
+  }, [allowed]);
+  const target = useTargets(allowed, initialCluster);
+  const { selectedId, cluster } = target;
+  const [pollSeconds, setPollSeconds] = usePageState(allowed ? 'kubernetes:overview:poll' : null, 30);
+  const key = ['kubernetes', 'overview-snapshot', selectedId, cluster?.revision];
+  const summary = useResource(key, async signal => {
+    const result = await getKubernetesOverview(selectedId, signal);
+    if (result.cluster_id !== selectedId) throw new ApiError('总览与当前集群不一致，请重试', 409);
+    return result;
+  }, {
+    enabled: allowed && !!selectedId, staleMs: 0, maxAgeMs: 60_000, cancelOnUnmount: true,
+    pollMs: data => ['queued', 'running'].includes(data?.collection_state ?? '') ? 2_000 : pollSeconds * 1_000,
+  });
+  const data = summary.data ?? null;
+  const collecting = data?.collection_state === 'queued' || data?.collection_state === 'running';
+  const writable = allowed && target.confirmed && cluster?.lifecycle === 'active' && !!data
+    && !summary.error && !summary.refreshing;
+  const actions = useActions(target, writable, key);
+  return {
+    ...target, ...actions, data, writable, collecting, pollSeconds, setPollSeconds,
+    loading: summary.loading, retry: summary.refresh,
+    error: summary.error ? kubernetesRequestError(summary.error) : actions.failure,
   };
 }

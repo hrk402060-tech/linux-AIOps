@@ -99,8 +99,9 @@ export function updateServiceAsset(
   }, '服务器关系更新失败');
 }
 
-export function getServiceDependencies(serviceId: string): Promise<CmdbServiceDependency[]> {
-  return request(`${endpoint}/services/${serviceId}/dependencies`, undefined, '服务依赖加载失败');
+export function getServiceDependencies(serviceId: string, signal?: AbortSignal): Promise<CmdbServiceDependency[]> {
+  return request(`${endpoint}/services/${serviceId}/dependencies`,
+    signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined, '服务依赖加载失败');
 }
 
 export function createServiceDependency(

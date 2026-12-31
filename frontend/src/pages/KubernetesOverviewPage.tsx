@@ -10,6 +10,7 @@ import type {
 } from '../api/kubernetesOverview';
 import { useKubernetesOverview } from '../hooks/useKubernetesOverview';
 import { useKubernetesResources } from '../hooks/useKubernetesResources';
+import { usePageState } from '../hooks/useResource';
 import { KubernetesCollectionTag } from './KubernetesCollectionTag';
 import './kubernetesOverview.css';
 
@@ -132,11 +133,13 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
 }) {
   const allowed = currentUser.role === 'admin';
   const view = useKubernetesOverview(allowed, initialCluster);
-  const [resourceTab, setResourceTab] = useState('summary');
-  const [resourceKind, setResourceKind] = useState<KubernetesResourceKind>('nodes');
-  const [resourceSearch, setResourceSearch] = useState('');
-  const [resourceNamespace, setResourceNamespace] = useState('');
-  const [resourceStatusFilter, setResourceStatusFilter] = useState('');
+  const stateKey = (field: string) => allowed && !(initialCluster && 'revision' in initialCluster)
+    ? `kubernetes:inventory:${field}` : null;
+  const [resourceTab, setResourceTab] = usePageState(stateKey('tab'), 'summary');
+  const [resourceKind, setResourceKind] = usePageState<KubernetesResourceKind>(stateKey('kind'), 'nodes');
+  const [resourceSearch, setResourceSearch] = usePageState(stateKey('search'), '');
+  const [resourceNamespace, setResourceNamespace] = usePageState(stateKey('namespace'), '');
+  const [resourceStatusFilter, setResourceStatusFilter] = usePageState(stateKey('status'), '');
   const resources = useKubernetesResources(
     view.selectedId, view.data?.snapshot_run_id, resourceKind,
     { search: resourceSearch, namespace: resourceNamespace, status: resourceStatusFilter },
@@ -176,7 +179,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
           ? <Button icon={<ArrowLeft size={16} />} onClick={() => setResourceTab('summary')}>返回总览</Button>
           : <Button icon={<List size={16} />} disabled={!view.selectedId} onClick={() => openResources()}>资源清单</Button>}
         <Button type="primary" icon={<RefreshCw size={16} />} aria-label="采集最新数据"
-          loading={view.busy} disabled={!cluster || Boolean(disabled) || view.busy || view.collecting || Boolean(view.listError)}
+          loading={view.busy} disabled={!view.writable || view.busy || view.collecting}
           onClick={() => void view.refresh()}>采集最新数据</Button>
       </div>
     </div>
@@ -195,7 +198,8 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
     </div>
     {view.listError ? <Alert showIcon type="error" message={view.listError} action={
       <Button onClick={() => void view.loadClusters()}>重试</Button>} /> : null}
-    {view.error ? <Alert showIcon type="error" message={view.error} /> : null}
+    {view.error ? <Alert showIcon type="error" message={view.error}
+      action={<Button onClick={() => void view.retry()}>重新读取总览</Button>} /> : null}
     {view.notice ? <Alert showIcon type="info" message={view.notice} /> : null}
     {view.listLoading && !view.selectedId && !view.clusters.length ? <div className="k8s-loading"><Spin /><span>正在加载集群</span></div> : null}
     {!view.listLoading && !view.listError && !view.clusters.length
@@ -217,7 +221,7 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
         <span>最近成功 {date(data?.last_success_at)}</span>
         <span>采集周期</span>
         <Select aria-label="集群采集周期" value={cluster?.collection_interval_seconds} placeholder="—"
-          disabled={view.busy || !cluster || Boolean(disabled)} onChange={view.setCollectionInterval}
+          disabled={view.busy || !view.writable} onChange={view.setCollectionInterval}
           options={[{ value: 0, label: '手动采集' }, { value: 60, label: '60 秒' }, { value: 300, label: '5 分钟' }]} />
       </div>
       {resourceTab === 'summary' ? <>
@@ -297,7 +301,8 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
                 { value: 'Failed', label: 'Failed' }, { value: 'Active', label: 'Active' },
               ]} />
           </div>
-          {resources.error ? <Alert showIcon type="error" message={resources.error} /> : null}
+          {resources.error ? <Alert showIcon type="error" message={resources.error}
+            action={<Button onClick={() => void resources.retry()}>重新读取清单</Button>} /> : null}
           {resources.data ? <div className="k8s-statusline k8s-times">
             {resources.data.resource_state === 'complete' ? <Tag color="success">
               完整清单 · {resourceLabels[resourceKind]} {resources.data.resource_total} 个
@@ -334,7 +339,8 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
           <Drawer title={`${resourceKinds.find((item) => item.value === resourceKind)?.label ?? '资源'}详情`}
             open={resources.detailOpen} onClose={resources.clearDetail}
             loading={resources.detailLoading} width="min(520px, 100vw)">
-            {resources.detailError ? <Alert showIcon type="error" message={resources.detailError} /> : null}
+            {resources.detailError ? <Alert showIcon type="error" message={resources.detailError}
+              action={<Button onClick={() => void resources.detailRetry()}>重新读取详情</Button>} /> : null}
             {resources.detail?.item ? <div data-snapshot-id={resources.detail.run_id}>
               <ResourceDetailFields item={resources.detail.item} observedAt={resources.detail.observed_at}
                 node={resourceKind === 'nodes'} />

@@ -206,7 +206,8 @@ export function KubernetesChangesPage({ initialCluster, initialAction, onOperati
       <h3>资源预览 · {helmPreview.chart.name} {helmPreview.chart.version}</h3>
       <HelmResources items={helmPreview.resources} />
     </section>}
-    {action === 'helm' && cluster && !list.error &&
-      <KubernetesHelmApprovals key={`${cluster.id}:${cluster.revision}:${reload}`} clusterId={cluster.id} preview={helmPreview} />}
+    {action === 'helm' && cluster &&
+      <KubernetesHelmApprovals key={`${cluster.id}:${cluster.revision}`} clusterId={cluster.id} revision={cluster.revision}
+        reload={reload} unavailable={unavailable} preview={helmPreview} />}
   </section>;
 }

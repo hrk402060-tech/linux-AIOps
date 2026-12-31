@@ -18,15 +18,9 @@ const exceptions = {
   'pages/TerminalPage.tsx': { getAssets: 1, getTerminalSessions: 1 },
   'pages/useOperationsConversations.ts': { getOperationsConversation: 5, getOperationsConversations: 3 },
   'pages/AIAgentPage.tsx': { getAgentWorkspace: 1 },
-  // Cluster snapshot and approval flows.
-  'hooks/useKubernetesOverview.ts': { getKubernetesClusters: 1, getKubernetesOverview: 1 },
-  'hooks/useKubernetesResources.ts': { getKubernetesResources: 1, getKubernetesResource: 1 },
-  'pages/KubernetesClustersPage.tsx': { getKubernetesClusters: 1 },
-  'pages/KubernetesHelmApprovals.tsx': { getHelmApprovals: 1 },
+  // Identity checks and permission-specific settings.
   'components/AccessGate.tsx': { getIdentityOptions: 1 },
   'components/IdentityMfaGate.tsx': { getIdentityMfaStatus: 1 },
-  'components/CmdbDetailPanel.tsx': { getServiceDependencies: 1 },
-  'components/events/AlertNotificationHistory.tsx': { getAlertNotifications: 1, getNotificationHistory: 1 },
   'components/events/AlertNotificationsTab.tsx': { getAlertNotificationConfig: 1 },
   'components/events/DiagnosticGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/DiagnosticGrantsTab.tsx': { getDiagnosticGrants: 1, getAssets: 1, getDiagnosticGrantAudit: 1 },

@@ -1,8 +1,12 @@
-import { Alert, Button, Descriptions, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, Descriptions, Form, Input, Modal, Select, Skeleton, Space, Table, Tag, Tooltip, message } from 'antd';
 import { Activity, ChevronRight, GitBranch, Link2, Network, Pencil, RotateCcw, Server, Unlink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { createServiceDependency, getServiceDependencies, updateServiceDependency } from '../api/cmdb';
+import { ApiError } from '../api/client';
+import { denyResource, resourceGeneration, updateResource } from '../hooks/resourceStore';
+import { usePageState, useResource } from '../hooks/useResource';
+import { ResourceFailure } from './ResourceFailure';
 import type { Asset } from '../types/asset';
 import type { CmdbEntityRow, CmdbServiceAsset, CmdbServiceDependency, CmdbServiceTree } from '../types/cmdb';
 
@@ -35,20 +39,32 @@ function relatedAssets(row: CmdbEntityRow): CmdbServiceAsset[] {
     .filter((relation) => relation.status === 'active').map((relation) => [relation.asset_id, relation])).values());
 }
 
-export function CmdbDetailPanel({
+export function CmdbDetailPanel(props: Props) {
+  return <ServiceDetails key={props.row.key} {...props} />;
+}
+
+function ServiceDetails({
   row, assets, services, canWrite, pendingRelations, onClose, onEdit, onBind, onUnbind, onRestore, onViewMonitoring, onViewProbes,
 }: Props) {
   const [bindOpen, setBindOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<BindingValues>();
   const [dependencyForm] = Form.useForm<DependencyValues>();
-  const [dependencies, setDependencies] = useState<CmdbServiceDependency[] | null>(null);
   const [dependencyOpen, setDependencyOpen] = useState(false);
-  const [dependencyLoading, setDependencyLoading] = useState(false);
   const [dependencySubmitting, setDependencySubmitting] = useState(false);
-  const dependencyRequest = useRef(0);
+  const writing = useRef(false);
+  const mounted = useRef(true);
+  const scope = useRef(resourceGeneration());
   const [messages, holder] = message.useMessage();
   const service = row.type === 'service' ? row.service : undefined;
+  const [requested, setRequested] = usePageState(service ? `cmdb:dependencies:${service.id}` : null, false);
+  const query = useResource(['cmdb', 'dependencies', service?.id],
+    signal => getServiceDependencies(service!.id, signal),
+    { enabled: !!service && requested, cancelOnUnmount: true, staleMs: 15_000, maxAgeMs: 60_000 });
+  const denied = scope.current !== resourceGeneration()
+    || (query.error instanceof ApiError && [401, 403, 404, 410].includes(query.error.status));
+  const dependencies = denied ? undefined : query.data;
+  const writable = canWrite && !denied;
   const serverRelations = relatedAssets(row);
   const path = [
     { type: '业务系统', entity: row.business },
@@ -60,45 +76,47 @@ export function CmdbDetailPanel({
     (asset) => !service?.assets.some((relation) => relation.asset_id === asset.id),
   );
   useEffect(() => {
-    setDependencies(null); setDependencyLoading(false); setBindOpen(false); setDependencyOpen(false);
-    dependencyRequest.current += 1;
-    return () => { dependencyRequest.current += 1; };
-  }, [row.key]);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (writable) return;
+    setBindOpen(false); setDependencyOpen(false);
+  }, [writable]);
   const submitBind = async (values: BindingValues): Promise<void> => {
-    if (!service || submitting) return;
+    if (!service || !writable || submitting) return;
     setSubmitting(true);
     try { await onBind(service.id, values.asset_id, values.relation_role); setBindOpen(false); form.resetFields(); }
     catch (error) { messages.error(error instanceof Error ? error.message : '服务器绑定失败'); }
     finally { setSubmitting(false); }
   };
-  const loadDependencies = async () => {
-    if (!service) return;
-    const request = ++dependencyRequest.current;
-    setDependencyLoading(true);
-    try {
-      const result = await getServiceDependencies(service.id);
-      if (request === dependencyRequest.current) setDependencies(result);
-    } catch (error) { if (request === dependencyRequest.current) messages.error(error instanceof Error ? error.message : '服务依赖加载失败'); }
-    finally { if (request === dependencyRequest.current) setDependencyLoading(false); }
-  };
-  const submitDependency = async (values: DependencyValues): Promise<void> => {
-    if (!service || dependencySubmitting) return;
+  const writeDependency = async (request: () => Promise<CmdbServiceDependency>, adding: boolean) => {
+    if (!service || !writable || writing.current || scope.current !== resourceGeneration()) return;
+    writing.current = true;
     setDependencySubmitting(true);
     try {
-      await createServiceDependency(service.id, values);
-      messages.success('服务依赖已添加');
-      setDependencyOpen(false);
-      dependencyForm.resetFields();
-      await loadDependencies();
-    } catch (error) { messages.error(error instanceof Error ? error.message : '服务依赖创建失败'); }
-    finally { setDependencySubmitting(false); }
-  };
-  const disableDependency = async (item: CmdbServiceDependency) => {
-    try {
-      await updateServiceDependency(item.id, { status: 'disabled' });
-      messages.success('服务依赖已停用');
-      await loadDependencies();
-    } catch (error) { messages.error(error instanceof Error ? error.message : '服务依赖更新失败'); }
+      const saved = await request();
+      if (scope.current !== resourceGeneration()) return;
+      // apiFetch already invalidated CMDB reads. Reflect the acknowledged row while they settle.
+      for (const id of [saved.source_service_id, saved.target_service_id]) {
+        updateResource<CmdbServiceDependency[]>(['cmdb', 'dependencies', id], rows =>
+          rows.some(row => row.id === saved.id) ? rows.map(row => row.id === saved.id ? saved : row) : [...rows, saved]);
+      }
+      if (!mounted.current) return;
+      messages.success(adding ? '服务依赖已添加' : '服务依赖已停用');
+      if (adding) {
+        setRequested(true);
+        setDependencyOpen(false);
+        dependencyForm.resetFields();
+      }
+    } catch (error) {
+      if (scope.current !== resourceGeneration()) return;
+      if (error instanceof ApiError && [401, 403].includes(error.status)) denyResource('cmdb', error);
+      if (mounted.current) messages.error(error instanceof Error ? error.message : '服务依赖更新失败');
+    } finally {
+      writing.current = false;
+      if (mounted.current) setDependencySubmitting(false);
+    }
   };
   const descriptionItems = [
     { key: 'type', label: '类型', children: typeLabels[row.type] },
@@ -135,21 +153,33 @@ export function CmdbDetailPanel({
           ]} />
         </section>
         {service ? <section aria-label="服务依赖">
-          <div className="cmdb-inspector-section-heading"><h3>服务依赖</h3><Space wrap size={4}>{canWrite ? <Button size="small" icon={<GitBranch size={14} />} onClick={() => setDependencyOpen(true)}>添加依赖</Button> : null}<Button size="small" loading={dependencyLoading} onClick={() => void loadDependencies()}>加载依赖</Button></Space></div>
+          <div className="cmdb-inspector-section-heading"><h3>服务依赖</h3>
+            <Space wrap size={4}>
+              {writable ? <Button size="small" icon={<GitBranch size={14} />} disabled={dependencySubmitting}
+                onClick={() => setDependencyOpen(true)}>添加依赖</Button> : null}
+              <Button size="small" loading={query.loading || query.refreshing}
+                onClick={() => requested ? void query.refresh() : setRequested(true)}>加载依赖</Button>
+            </Space>
+          </div>
+          <ResourceFailure title="服务依赖" {...query} retained={!!dependencies} />
+          {query.loading && <Skeleton active title={false} paragraph={{ rows: 2 }} />}
           {dependencies ? <Table<CmdbServiceDependency> size="small" scroll={{ x: 380 }} rowKey="id" pagination={false} dataSource={dependencies} locale={{ emptyText: '尚未登记服务依赖' }} columns={[
             { title: '方向', render: (_, item) => item.source_service_id === service.id ? `当前服务 → ${item.target_service_name}` : `${item.source_service_name} → 当前服务` },
             { title: '类型', dataIndex: 'dependency_type', width: 110 },
             { title: '状态', dataIndex: 'status', width: 90, render: (value) => <Tag color={value === 'active' ? 'green' : 'default'}>{value === 'active' ? '有效' : '已停用'}</Tag> },
-            ...(canWrite ? [{ title: '操作', width: 70, align: 'right' as const, render: (_: unknown, item: CmdbServiceDependency) => item.status === 'active' ? <Button type="text" danger onClick={() => void disableDependency(item)}>停用</Button> : null }] : []),
-          ]} /> : <Alert type="info" showIcon message="依赖关系尚未加载" description="点击“加载依赖”读取当前服务的上下游关系。" />}
+            ...(writable ? [{ title: '操作', width: 70, align: 'right' as const, render: (_: unknown, item: CmdbServiceDependency) => item.status === 'active' ? <Button type="text" danger
+              disabled={dependencySubmitting || !!query.error || query.refreshing}
+              onClick={() => void writeDependency(() => updateServiceDependency(item.id, { status: 'disabled' }), false)}>停用</Button> : null }] : []),
+          ]} /> : !requested && <Alert type="info" showIcon message="依赖关系尚未加载" />}
         </section> : null}
       </div>
     </aside>
-    <Modal title="绑定承载服务器" open={bindOpen} confirmLoading={submitting} okText="确认绑定" onOk={() => form.submit()} onCancel={() => setBindOpen(false)} destroyOnHidden>
+    <Modal title="绑定承载服务器" open={writable && bindOpen} confirmLoading={submitting} okText="确认绑定" onOk={() => form.submit()} onCancel={() => setBindOpen(false)} destroyOnHidden>
       <Form form={form} layout="vertical" initialValues={{ relation_role: 'primary' }} onFinish={submitBind}><Form.Item name="asset_id" label="服务器" rules={[{ required: true }]}><Select showSearch optionFilterProp="label" options={availableAssets.map((asset) => ({ value: asset.id, label: `${asset.name} · ${asset.host}` }))} /></Form.Item><Form.Item name="relation_role" label="关系角色" rules={[{ required: true }]}><Select options={['primary', 'secondary', 'worker', 'database', 'other'].map((value) => ({ value, label: value }))} /></Form.Item></Form>
     </Modal>
-    <Modal title="添加服务依赖" open={dependencyOpen} confirmLoading={dependencySubmitting} okText="确认添加" onOk={() => dependencyForm.submit()} onCancel={() => setDependencyOpen(false)} destroyOnHidden>
-      <Form form={dependencyForm} layout="vertical" onFinish={submitDependency}>
+    <Modal title="添加服务依赖" open={writable && dependencyOpen} confirmLoading={dependencySubmitting} okText="确认添加" onOk={() => dependencyForm.submit()} onCancel={() => setDependencyOpen(false)} destroyOnHidden>
+      <Form form={dependencyForm} layout="vertical" preserve={false}
+        onFinish={(values: DependencyValues) => service && void writeDependency(() => createServiceDependency(service.id, values), true)}>
         <Form.Item name="target_service_id" label="依赖服务" rules={[{ required: true, message: '请选择依赖服务' }]}>
           <Select showSearch optionFilterProp="label" options={services.filter((item) => item.id !== service?.id && item.lifecycle_status === 'active').map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} />
         </Form.Item>

@@ -6,6 +6,7 @@ import type { AuthUser } from '../api/auth';
 import { ApiError } from '../api/client';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { usePagedResource } from '../hooks/usePagedResource';
+import { usePageState } from '../hooks/useResource';
 import { KubernetesCollectionTag } from './KubernetesCollectionTag';
 import {
   createKubernetesCluster, getKubernetesClusters, kubernetesFailureMessage, kubernetesRequestError,
@@ -51,9 +52,11 @@ function certificateCell(value: string | null) {
 export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
   currentUser: Pick<AuthUser, 'role'>; onOpenOverview?: (cluster: KubernetesCluster) => void;
 }) {
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState<KubernetesClusterLifecycle | ''>('');
+  const writable = currentUser.role === 'admin';
+  const [search, setSearch] = usePageState(writable ? 'kubernetes:connections:search' : null, '');
+  const [searchInput, setSearchInput] = useState(search);
+  const [status, setStatus] = usePageState<KubernetesClusterLifecycle | ''>(
+    writable ? 'kubernetes:connections:status' : null, '');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editor, setEditor] = useState<ConnectionEditor | null>(null);
@@ -64,19 +67,19 @@ export function KubernetesClustersPage({ currentUser, onOpenOverview }: {
   const [busy, setBusy] = useState(false);
   const operationId = useRef(0);
   const mutationPending = useRef(false);
-  const writable = currentUser.role === 'admin';
   const allowed = useRef(writable);
   allowed.current = writable;
 
   const list = usePagedResource(['kubernetes', 'connections', search, status],
     (next, signal) => getKubernetesClusters({
       offset: (next - 1) * PAGE_SIZE, limit: PAGE_SIZE, search, status: status || undefined,
-    }, signal), { enabled: writable, pollMs: 30_000 });
+    }, signal), { enabled: writable, pollMs: 30_000, volatile: false, staleMs: 0, maxAgeMs: 60_000,
+      pageStateKey: writable ? 'kubernetes:connections:position' : null });
   const { data, page, setPage, loading, refreshing, refresh: load } = list;
   const total = data?.total;
   const lastPage = total === undefined ? page : Math.max(1, Math.ceil(total / PAGE_SIZE));
   const loadError = list.error ? new Error(kubernetesRequestError(list.error)) : null;
-  const authoritative = !!data && !refreshing && !loadError && page <= lastPage;
+  const authoritative = !!data && !refreshing && !loadError && page === list.requestedPage && page <= lastPage;
   useEffect(() => {
     if (page > lastPage) setPage(lastPage);
   }, [lastPage, page, setPage]);
