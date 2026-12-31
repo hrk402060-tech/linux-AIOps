@@ -96,8 +96,16 @@ async def _invalid(_request: Request, error: Exception) -> JSONResponse:
     return JSONResponse({"detail": str(error)}, status_code=code)
 
 
+def _writable(session: Session) -> bool:
+    if session.get_bind().dialect.name != "postgresql":
+        return session.scalar(text("SELECT 1")) == 1
+    return session.scalar(text(
+        "SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'"
+    )) is True
+
+
 def health(session: Session = Depends(get_session)) -> dict[str, str]:
-    if session.scalar(text("SELECT 1")) != 1 or _revision(session) not in {None, REVISION}:
+    if not _writable(session) or _revision(session) not in {None, REVISION}:
         raise HTTPException(503, "管理数据库不可用")
     return {"status": "ok"}
 
@@ -106,7 +114,7 @@ def status(
     _principal: AuthPrincipal = Depends(require_admin), session: Session = Depends(get_session),
 ) -> dict[str, object]:
     revision = _revision(session)
-    valid = revision in {None, REVISION} and session.scalar(text("SELECT 1")) == 1
+    valid = revision in {None, REVISION} and _writable(session)
     return {"status": "healthy" if valid else "degraded", "database": "ok" if valid else "error",
             "schema_revision": revision, "checked_at": datetime.now(timezone.utc)}
 

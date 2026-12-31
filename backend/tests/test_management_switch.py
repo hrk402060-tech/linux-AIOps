@@ -13,8 +13,47 @@ finally:
 
 
 def snapshot() -> dict:
-    return {"active": "a", "pending": "new", "web": "gateway", "phase": "ready",
+    return {"id": "1" * 32, "active": "a", "pending": "new", "web": "gateway", "phase": "ready",
             "slots": {"a": {"api": "old-api", "db": "old-db"}, "new": {"api": "new-api", "db": "new-db"}}}
+
+
+def test_pair_is_stopped_before_backup_and_restarted_as_one_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = snapshot()
+    state["replicas"] = 2
+    state["slots"]["a"]["peer"] = "second"
+    calls = []
+    monkeypatch.setattr(recovery, "verify_container", Mock())
+    monkeypatch.setattr(recovery, "validate_db", Mock())
+    monkeypatch.setattr(recovery, "wait_api", Mock())
+    monkeypatch.setattr(recovery, "wait_web", Mock())
+    monkeypatch.setattr(recovery, "docker", lambda *args: calls.append((args[0], args[-1])))
+
+    def backup(*_args: object) -> dict:
+        assert calls == [("stop", "gateway"), ("stop", "old-api"), ("stop", "second")]
+        return {"manifest_sha256": "1" * 64, "revision": "61", "tables": 84, "rows": 34}
+
+    monkeypatch.setattr(recovery, "backup", backup)
+    recovery.create_backup(tmp_path, state, tmp_path / "backup", Mock(), Mock())
+    assert calls[-3:] == [("start", "old-api"), ("start", "second"), ("start", "gateway")]
+
+
+def test_incomplete_pair_blocks_cutover_before_old_site_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = snapshot()
+    state["replicas"] = 2
+    state["slots"]["a"]["peer"] = "second"
+    pause = Mock()
+    monkeypatch.setattr(recovery, "pause", pause)
+    monkeypatch.setattr(recovery, "validate_db", Mock())
+    monkeypatch.setattr(recovery, "verify_container", Mock())
+    monkeypatch.setattr(recovery, "serve", Mock())
+    monkeypatch.setattr(recovery, "clear_sessions", Mock())
+    with pytest.raises(ValueError, match="replica"):
+        recovery.switch(tmp_path, state, "pending", "new", Mock(), Mock())
+    pause.assert_not_called()
 
 
 def test_switch_requires_confirmation_for_this_exact_candidate(tmp_path, monkeypatch):

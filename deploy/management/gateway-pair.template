@@ -1,0 +1,52 @@
+limit_req_zone $binary_remote_addr zone=management_login:8m rate=15r/m;
+
+upstream management_api {
+    zone management_api 128k;
+    resolver 127.0.0.11 valid=2s ipv6=off;
+    resolver_timeout 2s;
+    server __API__:8000 resolve max_fails=1 fail_timeout=4s;
+    server __API__-peer:8000 resolve max_fails=1 fail_timeout=4s;
+}
+
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+    root /srv/web;
+    index management.html;
+    client_max_body_size 1m;
+    gzip on;
+    gzip_types application/javascript text/css;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
+    proxy_connect_timeout 2s;
+    proxy_read_timeout 120s;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_next_upstream off;
+    location = /api/v1/auth/login {
+        limit_req zone=management_login burst=6 nodelay;
+        proxy_pass http://management_api;
+    }
+    location /api/ {
+        error_page 418 = @write;
+        if ($request_method !~ ^(GET|HEAD)$) { return 418; }
+        # Docker DNS may remove a peer while a connection is pending.
+        # Start a fresh peer selection only for a failed read, never for mutations.
+        error_page 502 504 = @retry_read;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+        proxy_pass http://management_api;
+    }
+    location @retry_read {
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+        proxy_pass http://management_api;
+    }
+    location @write { proxy_pass http://management_api; }
+    location /assets/ { expires 1y; try_files $uri =404; }
+    location / { expires -1; try_files $uri /management.html; }
+}

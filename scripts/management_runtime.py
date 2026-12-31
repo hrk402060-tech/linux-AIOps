@@ -104,7 +104,8 @@ def app_args(home: Path, state: State, slot: str, secret: dict[str, str]) -> tup
     return args, env
 
 
-def start_backend(home: Path, state: State, slot: str, secret: dict[str, str], first: str | None = None) -> str:
+def start_backend(home: Path, state: State, slot: str, secret: dict[str, str],
+                  first: str | None = None, *, peer: bool = False) -> str:
     args, env = app_args(home, state, slot, secret)
     if first:
         setup = {**env, "AUTH_BOOTSTRAP_USERNAME": "admin", "AUTH_BOOTSTRAP_PASSWORD": first}
@@ -115,11 +116,21 @@ def start_backend(home: Path, state: State, slot: str, secret: dict[str, str], f
         docker("run", "--rm", *args, *[arg for key in setup for arg in ("-e", key)],
                state["images"]["api"], "python", "-B", "-c", code, env=setup)
     cid = docker("run", "-d", *args, *labels(state, "api"), "--restart", "unless-stopped",
-                 "--name", f"{prefix(state)}-api-{slot}", *[arg for key in env for arg in ("-e", key)],
+                 "--name", f"{prefix(state)}-api-{slot}" + ("-peer" if peer else ""),
+                 *[arg for key in env for arg in ("-e", key)],
                  state["images"]["api"], "python", "-B", "-m", "uvicorn", "src.management_app:app",
                  "--host", "0.0.0.0", "--port", "8000", "--no-access-log", env=env)
     verify_container(state, cid, "api")
     return cid
+
+
+def start_replicas(home: Path, state: State, slot: str, secret: dict[str, str],
+                   target: dict[str, str], first: str | None = None) -> None:
+    target["api"] = start_backend(home, state, slot, secret, first)
+    wait_api(state, target["api"])
+    if state.get("replicas", 1) == 2:
+        target["peer"] = start_backend(home, state, slot, secret, peer=True)
+        wait_api(state, target["peer"])
 
 
 def wait_api(state: State, cid: str) -> None:

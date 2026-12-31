@@ -1,0 +1,10 @@
+ARG BASE
+FROM ${BASE}
+ENV HOME=/tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app:/sdk
+COPY app/src/ /app/src/
+COPY sdk/ /sdk/
+COPY scripts/management_ha_bootstrap.py /opt/management_ha_bootstrap.py
+WORKDIR /app
+USER 10001:10001
+EXPOSE 8000
+ENTRYPOINT ["python","-B","-m","uvicorn","src.management_app:app","--host","0.0.0.0","--port","8000","--no-access-log"]

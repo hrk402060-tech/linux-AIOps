@@ -1,6 +1,7 @@
 """Exercise the isolated management runtime without importing the original app."""
 import base64
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import secrets
@@ -217,6 +218,31 @@ def test_backup_recovery_of_interrupted_run(tmp_path: Path) -> None:
         history = restarted.get(JOBS).json()
         assert history["total"] == 1 and history["items"][0]["error_code"] == "backup_interrupted"
         assert restarted.get(f"{API}/audit-log?action=failed").json()["total"] == 1
+
+
+def test_replica_start_preserves_active_backup_until_lease_expires(tmp_path: Path) -> None:
+    config = settings(tmp_path)
+    with TestClient(create_app(config)) as first:
+        new = sign_in(first, "owner", config.auth_bootstrap_password.get_secret_value())
+        identifier = str(uuid4())
+        with first.app.state.session_factory() as db:
+            db.add(PlatformDataJob(id=identifier, kind="backup", status="running", operator_username="owner",
+                                   active_key="management", parameters={}, result={}, lease_token=str(uuid4()),
+                                   lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)))
+            db.commit()
+        with TestClient(create_app(config)) as peer:
+            assert peer.post(f"{AUTH}/login", json={"username": "owner", "password": new}).status_code == 200
+            assert peer.get(JOBS).json()["items"][0]["status"] == "running"
+            assert peer.post(JOBS, json={"kind": "backup", "confirmation": "yes"}).status_code == 409
+        with first.app.state.session_factory() as db:
+            db.get(PlatformDataJob, identifier).lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+            db.commit()
+        with TestClient(create_app(config)):
+            result = first.get(JOBS).json()["items"][0]
+            assert result["status"] == "failed" and result["error_code"] == "backup_interrupted"
+        with first.app.state.session_factory() as db:
+            job = db.get(PlatformDataJob, identifier)
+            assert job.active_key is job.lease_expires_at is job.lease_token is None
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The production backup store requires Linux no-follow semantics")

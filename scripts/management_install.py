@@ -16,8 +16,8 @@ import subprocess
 import sys
 
 from management_runtime import (
-    State, docker, labels, prefix, provision_db, start_backend, start_web,
-    validate_db, verify_container, wait_api, wait_web,
+    State, docker, labels, prefix, provision_db, start_replicas, start_web,
+    validate_db, verify_container, wait_web,
 )
 
 BUNDLE = Path(__file__).resolve().parents[1]
@@ -80,7 +80,8 @@ def persist(home: Path, state: State) -> None:
 
 
 def gateway(home: Path, slot: str, state: State) -> None:
-    text = (home / "gateway.template").read_text(encoding="utf8")
+    template = "gateway-pair.template" if state.get("replicas", 1) == 2 else "gateway.template"
+    text = (home / template).read_text(encoding="utf8")
     write(home / "gateway/site.conf", text.replace("__API__", f"{prefix(state)}-api-{slot}"), True)
 
 
@@ -100,7 +101,7 @@ def images() -> dict[str, str]:
 def install_files(home: Path) -> None:
     names = json.loads((BUNDLE / "files.json").read_bytes())
     for name in names:
-        if name.split("/")[0] not in {"app", "sdk", "web", "scripts", "gateway.template"}:
+        if name.split("/")[0] not in {"app", "sdk", "web", "scripts", "gateway.template", "gateway-pair.template"}:
             continue
         dst = home / name
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -147,15 +148,17 @@ def cleanup_owned(state: State, allow_data: bool) -> None:
             docker(kind, "rm", name)
 
 
-def install(home: Path, bind: str, port: int) -> State:
+def install(home: Path, bind: str, port: int, replicas: int = 1) -> State:
     address = origin(bind, port)
+    if replicas not in (1, 2):
+        raise ValueError("invalid API replica count")
     if home.exists():
         raise ValueError("installation path already exists; no changes made")
     with socket.socket() as probe:
         probe.bind((bind, port))
     verify_files(BUNDLE)
     state: State = {"id": secrets.token_hex(16), "bind": bind, "port": port, "origin": address,
-                    "images": images(), "active": "a", "slots": {}, "phase": "initializing"}
+                    "images": images(), "active": "a", "slots": {}, "phase": "initializing", "replicas": replicas}
     new_home(home)
     initial = secrets.token_urlsafe(22) + "Ab1!"
     secret = {"db": secrets.token_hex(32),
@@ -168,9 +171,8 @@ def install(home: Path, bind: str, port: int) -> State:
         prepare_network(state)
         db = provision_db(state, "a", secret, (BUNDLE/"empty.dump").read_bytes())
         validate_db(state, db)
-        api = start_backend(home, state, "a", secret, first=initial)
-        wait_api(state, api)
-        state["slots"]["a"] = {"db": db, "api": api}
+        state["slots"]["a"] = {"db": db}
+        start_replicas(home, state, "a", secret, state["slots"]["a"], first=initial)
         gateway(home, "a", state)
         state["web"] = start_web(home, state)
         wait_web(state)
@@ -203,6 +205,7 @@ def main() -> None:
     parser.add_argument("--home", type=Path, required=True)
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18088)
+    parser.add_argument("--api-replicas", type=int, choices=(1, 2), default=1)
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--confirm")
@@ -213,7 +216,7 @@ def main() -> None:
     if os.environ.get("DOCKER_HOST") and not os.environ["DOCKER_HOST"].startswith("unix:///"):
         raise RuntimeError("a local Docker socket is required")
     if args.action == "install":
-        state = install(args.home, args.bind, args.port)
+        state = install(args.home, args.bind, args.port, args.api_replicas)
     else:
         descriptor = os.open(args.home, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
         try:
@@ -222,7 +225,9 @@ def main() -> None:
             maintain(args, state, persist, gateway)
         finally:
             os.close(descriptor)
-    print(json.dumps({k: state.get(k) for k in ("id", "origin", "phase", "active", "pending", "previous", "last_backup")}))
+    print(json.dumps({k: state.get(k) for k in (
+        "id", "origin", "phase", "replicas", "active", "pending", "previous", "last_backup",
+    )}))
 
 
 if __name__ == "__main__":

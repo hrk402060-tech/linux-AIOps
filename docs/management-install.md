@@ -1,6 +1,6 @@
 # 独立管理站离线安装与恢复
 
-本包提供本地账号、权限、业务目录、登录与变更审计、平台设置、状态和备份。独立建库，不连接现有部署或外部资产。只在新的安装目录使用，不是原站升级包。主机要求 Linux x86_64、本机 Docker Engine 和 CLI、Python 3.11 或更高版本、root、可用的本地持久磁盘。镜像随包提供，无需联网拉取。为数据库、备份及第二套恢复卷预留空间。
+本包提供本地账号、权限、业务目录、登录与变更审计、平台设置、状态和备份。独立建库，不连接现有部署或外部资产。只在新的安装目录使用，不是原站升级包。主机要求 Linux x86_64、本机 Docker Engine 和 CLI、Python 3.11 或更高版本、root、可用的本地持久磁盘。单机镜像随包提供，无需联网拉取。为数据库、备份及第二套恢复卷预留空间。
 
 ## 首次安装
 
@@ -11,7 +11,7 @@ sha256sum -c management-linux-amd64.tar.gz.sha256
 mkdir -m 700 ./management-bundle
 tar -xzf management-linux-amd64.tar.gz -C ./management-bundle
 instance=/opt/management-local
-python3 -B ./management-bundle/scripts/management_install.py install --home "$instance" --bind 127.0.0.1 --port 18088
+python3 -B ./management-bundle/scripts/management_install.py install --home "$instance" --bind 127.0.0.1 --port 18088 --api-replicas 2
 tool="$instance/scripts/management_install.py"
 python3 -B "$tool" status --home "$instance"
 ```
@@ -19,6 +19,10 @@ python3 -B "$tool" status --home "$instance"
 输出应为 `phase=ready`、`active=a`。默认入口只在服务器本机 `http://127.0.0.1:18088`，通过已批准的管理通道以同一地址访问。登录账户 `admin`，临时密码由服务器现场随机生成，仅管理员在受信终端查看 `$instance/initial-login.txt`。首次进入必须修改密码；验证能再次登录后由管理员移除该临时文件。安装器不覆盖已有目录，不绑定全部网卡。此 HTTP 入口不直接发布到公网。
 
 安装目录为 0700。限制访问并分别保管 `private.json`、`state.json`、对应版本的离线包及存储卷。密钥丢失会导致加密文件无法复验。维护请使用已安装目录下的工具，避免在同一个实例并行运行。安装命令失败时保留失败状态供检查，勿在原路径再次覆盖。
+
+`--api-replicas 2` 创建两个共享同一数据库和备份卷的管理服务，网关自动选择可用副本。读取可尝试另一副本，写入不重放；若页面未确认写入结果，请先核对实际记录。管理服务连接只读库时不通过健康检查。`status` 检查两个副本，单个副本故障时即使页面仍可访问也应修复。省略参数时沿用单副本安装。单机的网关、数据库与宿主机仍为单点。多节点交付另见 [高可用部署](management-ha.md)。
+
+重建或迁移的独立离线命令和输入结构见 [跨集群业务迁移与隔离重建](continuity.md)。它们不在单机安装时自动执行。
 
 ## 备份与回切
 

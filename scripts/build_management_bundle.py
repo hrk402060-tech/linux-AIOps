@@ -26,6 +26,11 @@ EXCLUDE = {"__pycache__", "testing", "tests", "test", "pytest_plugin.py", "mypy"
 COMMANDS = {"python3": "api", "nginx": "web", "postgres": "db"}
 STATIC = [f"scripts/management_{name}.py" for name in ("install", "runtime", "recovery", "backup")]
 STATIC += ["docs/management-install.md", "docs/management-backup.md"]
+STATIC += ["scripts/continuity.py", "scripts/continuity_contract.py",
+           "docs/continuity.md", "docs/cluster-cold-recovery.md"]
+STATIC += ["scripts/management_ha.py", "scripts/management_ha_bootstrap.py",
+           "scripts/management_ha_images.py", "docs/management-ha.md"]
+STATIC += ["deploy/management/ha/" + n for n in ("Dockerfile.api", "Dockerfile.web", "Dockerfile.init", "nginx.conf")]
 FileMap = dict[str, Path | bytes]
 
 
@@ -179,6 +184,7 @@ def collect(sdk: Path, web: Path, images: Path, schema: Path) -> FileMap:
         if dump.read(5) != b"PGDMP":
             raise ValueError("invalid PostgreSQL schema archive")
     files: FileMap = {"images.tar": images, "empty.dump": schema, "images.json": encode(image_ids(images)),
+                      "gateway-pair.template": regular(ROOT, "deploy/management/gateway-pair.template"),
                       "gateway.template": regular(ROOT, "deploy/management/gateway.template")}
     names = regular(ROOT, "backend/management-files.txt").read_text(encoding="utf8").splitlines()
     if len(set(names)) != 36 or len(names) != 36 or not all(n.endswith(".py") for n in names):
