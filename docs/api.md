@@ -117,3 +117,5 @@
 `GET /api/v1/system/data-jobs?category=backup&offset=0&limit=8` 返回 `items` 和 `total`。`backup` 包含备份和复验，`cleanup` 仅含清理；按创建时间、任务编号降序，无参数保留最近 50 项的旧格式。
 
 人工清理先 `GET /api/v1/system/data-jobs/preview`，再将完整预览作为 `preview` 和 `kind=cleanup`、`confirmation=delete` 一同提交给 `POST /api/v1/system/data-jobs`。预览只对原操作者、原范围和本次运行有效，5 分钟后失效。服务端重新核对截止时间、保留天数和统计值；预览失效需重新统计和确认。不要持久化或日志输出预览令牌。备份与复验分别为 `kind=backup` 和 `kind=verify_backup`；二者都要求 `confirmation=yes`，后者还要求 `backup_job_id`。
+
+默认无参数预览仍用于监控历史。手工管理作业清理使用 `scope=cleanup_runs` 或 `scope=verification_runs`，本次 `retention_days` 为 30–3650 天，默认 365。服务端在入队和执行前核对具体候选，详见[管理作业分类保留](management-history.md)。

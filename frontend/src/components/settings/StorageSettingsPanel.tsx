@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Input, Modal, Table, Tag } from 'antd';
+import { Alert, Button, Descriptions, Input, Modal, Radio, Table, Tag, Typography } from 'antd';
 import { Archive, ListFilter, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
-import { createSettingsDataJob, getCleanupPreview, getSettingsDataJobs, type CleanupPreview, type SettingsDataJob, type SettingsJobPage } from '../../api/settingsData';
+import { createSettingsDataJob, getCleanupPreview, getSettingsDataJobs, type CleanupPreview, type CleanupScope, type SettingsDataJob, type SettingsJobPage } from '../../api/settingsData';
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
 import { useViewVisible } from '../../hooks/useResource';
 import { usePagedResource } from '../../hooks/usePagedResource';
@@ -10,11 +10,20 @@ import { ResourceFailure } from '../ResourceFailure';
 
 const statuses = { queued: '排队中', running: '执行中', completed: '已完成', failed: '失败' };
 const kinds = { cleanup: '历史清理', backup: '创建备份', verify_backup: '恢复验证' };
+const scopeLabels = { monitoring_snapshots: '服务器监控历史', cleanup_runs: '清理任务记录', verification_runs: '备份复验记录' };
+const scopeOptions = Object.entries(scopeLabels).map(([value, label]) => ({ value, label }));
 type Category = 'cleanup' | 'backup';
 const pageSize = 8;
 const isDenied = (cause: unknown) => cause instanceof Error && 'status' in cause &&
   [401, 403, 404, 410].includes(Number(cause.status));
 const validPreview = (value: CleanupPreview) => !!value.confirmation_token && Date.parse(value.expires_at) > Date.now();
+
+function matchesPreview(value: CleanupPreview, scope: CleanupScope, days: number) {
+  return (value.scope ?? 'monitoring_snapshots') === scope &&
+    (scope === 'monitoring_snapshots' || value.retention_days === days) &&
+    Array.isArray(value.counts) && value.counts.length === 1 && value.counts[0]?.resource === scope &&
+    Number.isSafeInteger(value.total) && value.total >= 0 && value.counts[0].count === value.total;
+}
 
 function useDataJobs(tab: Category) {
   const [polling, setPolling] = useState(false);
@@ -38,6 +47,11 @@ export function StorageSettingsPanel({ tab }: { tab: Category }) {
 
 function DataJobsPanel({ tab }: { tab: Category }) {
   const [preview, setPreview] = useState<CleanupPreview | null>(null);
+  const [range, setRange] = useState<CleanupScope>('monitoring_snapshots');
+  const [retention, setRetention] = useState({ cleanup_runs: '365', verification_runs: '365' });
+  const days = range === 'monitoring_snapshots' ? '' : retention[range];
+  const validDays = range === 'monitoring_snapshots' || (/^\d+$/.test(days) && Number(days) >= 30 && Number(days) <= 3650);
+  const approved = preview && validPreview(preview) && validDays && matchesPreview(preview, range, Number(days));
   const jobs = useDataJobs(tab);
   const visible = useViewVisible();
   const [session] = useState(resourceGeneration);
@@ -51,11 +65,22 @@ function DataJobsPanel({ tab }: { tab: Category }) {
   const scopeGeneration = useRef(0);
   const mutation = useRef(false);
   const reading = useRef<AbortController>();
+  const submitting = working && !reading.current;
   const selected = jobs.data?.items.find(item => item.id === verifyId && item.kind === 'backup' && item.status === 'completed');
   const current = (scope: number) => session === resourceGeneration() && scope === scopeGeneration.current;
   const clear = () => {
     setConfirmation(''); setPreview(null);
     setVerifyId(undefined); setVerifyText('');
+  };
+  const changeRange = (next: CleanupScope, value?: string) => {
+    if (mutation.current && !reading.current) return;
+    scopeGeneration.current += 1;
+    reading.current?.abort(); reading.current = undefined;
+    mutation.current = false; setWorking(false);
+    clear(); setError(''); setNotice(''); setRange(next);
+    if (value !== undefined && next !== 'monitoring_snapshots') {
+      setRetention(previous => ({ ...previous, [next]: value }));
+    }
   };
   useLayoutEffect(() => {
     if (denied || !visible) {
@@ -83,14 +108,18 @@ function DataJobsPanel({ tab }: { tab: Category }) {
     setError(cause instanceof Error ? cause.message : fallback);
   };
   const inspect = async () => {
-    if (mutation.current || denied || !visible || jobs.error) return;
+    if (mutation.current || denied || !visible || jobs.error || !validDays) return;
     const scope = scopeGeneration.current;
     const controller = new AbortController();
     reading.current = controller;
     mutation.current = true; setWorking(true); setError(''); setNotice(''); clear();
     try {
-      const result = await getCleanupPreview(controller.signal);
+      const result = await getCleanupPreview(controller.signal, range === 'monitoring_snapshots'
+        ? undefined : { scope: range, retention_days: Number(days) });
       if (!current(scope) || controller.signal.aborted) return;
+      if (!matchesPreview(result, range, Number(days))) {
+        setError('预览与所选范围或保留天数不一致，已阻止清理。请核对服务版本后重新统计。'); return;
+      }
       if (!validPreview(result)) { setError('清理预览已失效，请重新统计清理范围'); return; }
       setPreview(result);
     } catch (cause) {
@@ -101,7 +130,7 @@ function DataJobsPanel({ tab }: { tab: Category }) {
   };
   const enqueue = async (kind: SettingsDataJob['kind']) => {
     if (mutation.current || !jobs.ready || denied || !visible || session !== resourceGeneration()) return;
-    if (kind === 'cleanup' && (!preview || !validPreview(preview) || !preview.total || confirmation !== 'delete')) return;
+    if (kind === 'cleanup' && (!preview || !approved || !preview.total || !validPreview(preview) || confirmation !== 'delete')) return;
     if (kind === 'backup' && confirmation !== 'yes') return;
     if (kind === 'verify_backup' && (!selected || verifyText !== 'yes')) return;
     const scope = scopeGeneration.current;
@@ -127,7 +156,19 @@ function DataJobsPanel({ tab }: { tab: Category }) {
     {error ? <Alert type="error" showIcon message={error} /> : null}
     {notice ? <Alert type="success" showIcon message={notice} /> : null}
     {tab === 'cleanup' ? <>
-      <Button icon={<ListFilter size={16} />} disabled={working || !!jobs.error} onClick={() => void inspect()}>统计清理范围</Button>
+      <div className="settings-job-actions">
+        <Radio.Group aria-label="清理范围" optionType="button" buttonStyle="solid" options={scopeOptions}
+          value={range} disabled={submitting} onChange={event => changeRange(event.target.value)} />
+        {range !== 'monitoring_snapshots' ? <label>本次保留 <Input aria-label="本次保留天数" value={days}
+          style={{ width: 80 }} inputMode="numeric" autoComplete="off" disabled={submitting} aria-invalid={!validDays}
+          status={validDays ? undefined : 'error'} onChange={event => changeRange(range, event.target.value)} /> 天</label> : null}
+        <Button icon={<ListFilter size={16} />} disabled={working || !!jobs.error || !validDays}
+          loading={working && !submitting} onClick={() => void inspect()}>统计清理范围</Button>
+      </div>
+      {range !== 'monitoring_snapshots' ? <Typography.Text type={validDays ? 'secondary' : 'danger'}>
+        {validDays ? '仅手动清理已完成的记录。' : '保留天数须为 30 至 3650 的整数。'}
+        {range === 'cleanup_runs' ? '保留最近一次清理记录' : '保留每份备份最近一次复验记录'}、失败记录、审计和备份文件。
+      </Typography.Text> : null}
       {preview ? <Descriptions className="settings-result" column={1} size="small" items={[
         { key: 'retention', label: '保留期限', children: `${preview.retention_days} 天` },
         { key: 'cutoff', label: '截止时间', children: formatPlatformDateTime(preview.cutoff_at) },
@@ -141,8 +182,8 @@ function DataJobsPanel({ tab }: { tab: Category }) {
       <Input aria-label={tab === 'cleanup' ? '输入 delete 确认清理' : '输入 yes 确认备份操作'}
         placeholder={tab === 'cleanup' ? 'delete' : 'yes'} value={confirmation} disabled={working || (tab === 'cleanup' && !preview)}
         autoComplete="off" onChange={(event) => setConfirmation(event.target.value)} />
-      {tab === 'cleanup' ? <Button danger icon={<Trash2 size={16} />} loading={working}
-        disabled={!jobs.ready || !preview || !validPreview(preview) || !preview.total || confirmation !== 'delete'}
+      {tab === 'cleanup' ? <Button danger icon={<Trash2 size={16} />} loading={submitting}
+        disabled={!jobs.ready || !approved || !preview?.total || confirmation !== 'delete'}
         onClick={() => void enqueue('cleanup')}>执行清理</Button>
         : <Button icon={<Archive size={16} />} loading={working} disabled={!jobs.ready || confirmation !== 'yes'}
           onClick={() => void enqueue('backup')}>创建备份</Button>}
@@ -156,7 +197,8 @@ function DataJobsPanel({ tab }: { tab: Category }) {
         showSizeChanger: false, showTotal: total => `共 ${total} 条`,
         onChange: page => { clear(); setNotice(''); setError(''); jobs.setPage(page); },
       } : false} columns={[
-        { title: '任务', dataIndex: 'kind', render: (value: SettingsDataJob['kind']) => kinds[value] },
+        { title: '任务', render: (_, item) => item.kind === 'cleanup' && item.result.scope
+          ? `清理：${scopeLabels[item.result.scope]}` : kinds[item.kind] },
         { title: '状态', dataIndex: 'status', render: (value: SettingsDataJob['status']) =>
           <Tag color={value === 'completed' ? 'success' : value === 'failed' ? 'error' : 'default'}>{statuses[value]}</Tag> },
         { title: '创建时间', dataIndex: 'created_at', render: (value: string) => formatPlatformDateTime(value) },
@@ -168,6 +210,8 @@ function DataJobsPanel({ tab }: { tab: Category }) {
             onClick={() => { clear(); setVerifyId(item.id); }}>重新验证</Button> : null },
       ]} expandable={{ expandedRowRender: (item) => <div className="settings-job-result">
         <span>任务 ID：<code>{item.id}</code></span>
+        {item.kind === 'cleanup' && item.result.scope && <span>清理范围：{scopeLabels[item.result.scope]}
+          {item.result.retention_days !== undefined ? `，保留 ${item.result.retention_days} 天` : ''}</span>}
         {item.result.filename ? <span>文件：<code>{item.result.filename}</code></span> : null}
         {item.result.sha256 ? <span>SHA-256：<code>{item.result.sha256}</code></span> : null}
         {item.result.table_count !== undefined ? <span>表：{item.result.table_count}，记录：{item.result.row_count}，大小：{item.result.bytes} 字节</span> : null}

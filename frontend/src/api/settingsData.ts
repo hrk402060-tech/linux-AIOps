@@ -1,6 +1,9 @@
 import { apiFetch, parseApiResponse } from './client';
 
+export type CleanupScope = 'monitoring_snapshots' | 'cleanup_runs' | 'verification_runs';
+type ManualCleanup = { scope: Exclude<CleanupScope, 'monitoring_snapshots'>; retention_days: number };
 export interface CleanupPreview {
+  scope?: CleanupScope;
   retention_days: number; cutoff_at: string;
   expires_at: string; confirmation_token: string;
   counts: Array<{ resource: string; label: string; count: number }>; total: number;
@@ -10,6 +13,7 @@ export interface SettingsDataJob {
   status: 'queued' | 'running' | 'completed' | 'failed';
   created_at: string; started_at: string | null; finished_at: string | null; error_code: string | null;
   result: {
+    scope?: CleanupScope; retention_days?: number;
     verified?: boolean; verification_target?: string; filename?: string; table_count?: number;
     row_count?: number; bytes?: number; sha256?: string; key_version?: string;
     requires_original_master_key?: boolean; total?: number;
@@ -17,9 +21,10 @@ export interface SettingsDataJob {
   };
 }
 const base = '/api/v1/system/data-jobs';
-export async function getCleanupPreview(signal?: AbortSignal): Promise<CleanupPreview> {
+export async function getCleanupPreview(signal?: AbortSignal, manual?: ManualCleanup): Promise<CleanupPreview> {
   const timeout = AbortSignal.timeout(10_000);
-  return parseApiResponse<CleanupPreview>(await apiFetch(`${base}/preview`, {
+  const query = manual ? `?scope=${manual.scope}&retention_days=${manual.retention_days}` : '';
+  return parseApiResponse<CleanupPreview>(await apiFetch(`${base}/preview${query}`, {
     cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   }), '清理范围统计失败');
 }

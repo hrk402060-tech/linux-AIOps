@@ -11,7 +11,7 @@ from src.config import Settings
 from src.models.auth import User
 from src.models.platform_data import PlatformDataJob
 from src.schemas.platform_data import DataJobCreate
-from src.services import platform_data, platform_data_backup, platform_data_cleanup
+from src.services import platform_data, platform_data_backup, platform_data_cleanup, platform_data_history
 from src.services.crypto import CredentialVault
 from src.services.platform_data_snapshot import SnapshotError
 
@@ -57,6 +57,8 @@ def _claim(session: Session) -> tuple[str, str] | None:
 def _execute(
     session: Session, settings: Settings, vault: CredentialVault, item: PlatformDataJob,
 ) -> dict[str, object]:
+    if item.kind == platform_data_history.KIND:
+        return platform_data.execute_history(session, item)
     if item.kind == "cleanup":
         cutoff = datetime.fromisoformat(str(item.parameters["cutoff_at"]))
         return platform_data_cleanup.cleanup(session, cutoff)

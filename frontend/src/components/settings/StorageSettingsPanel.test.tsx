@@ -42,7 +42,7 @@ it('previews only and enqueues cleanup only after explicit delete confirmation',
   await waitFor(() => expect(getSettingsDataJobs).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: '执行清理' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '统计清理范围' }));
-  await screen.findByText('服务器监控历史');
+  await screen.findByText('预览有效至');
   expect(createSettingsDataJob).not.toHaveBeenCalled();
   fireEvent.change(screen.getByRole('textbox', { name: '输入 delete 确认清理' }), { target: { value: 'yes' } });
   expect(screen.getByRole('button', { name: '执行清理' })).toBeDisabled();

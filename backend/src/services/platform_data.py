@@ -12,8 +12,8 @@ from sqlalchemy.orm import Session
 from src.config import Settings
 from src.models.cmdb import CmdbChangeAudit
 from src.models.platform_data import PlatformDataJob
-from src.schemas.platform_data import DataCleanupPreview, DataJobCreate, DataJobResponse
-from src.services import platform_data_cleanup, platform_settings
+from src.schemas.platform_data import DataCleanupPreview, DataJobCreate, DataJobResponse, HistoryScope
+from src.services import platform_data_cleanup, platform_data_history as history, platform_settings
 from src.services.platform_data_backup import backup_directory
 from src.services.platform_data_snapshot import MAX_ROWS, MAX_SNAPSHOT_BYTES
 
@@ -36,11 +36,17 @@ def _token(scope: dict[str, object], operator: str, user_id: str | None) -> str:
     return hmac.digest(_PREVIEW_KEY, body.encode(), "sha256").hex()
 
 
-def preview(session: Session, settings: Settings, operator: str, user_id: str | None) -> dict[str, object]:
+def preview(session: Session, settings: Settings, operator: str, user_id: str | None,
+            scope: HistoryScope | None = None, retention_days: int | None = None) -> dict[str, object]:
     now = _now()
-    scope = platform_data_cleanup.preview(session, int(policy(session, settings)["retention_days"]), now)
-    scope["expires_at"] = (now + _PREVIEW_TTL).isoformat()
-    return {**scope, "confirmation_token": _token(scope, operator, user_id)}
+    if scope is not None:
+        days = retention_days if retention_days is not None else 365
+        return history.preview(session, scope, days, now, operator, user_id, _token)
+    if retention_days is not None:
+        raise ValueError("请选择要清理的作业历史类型")
+    body = platform_data_cleanup.preview(session, int(policy(session, settings)["retention_days"]), now)
+    body["expires_at"] = (now + _PREVIEW_TTL).isoformat()
+    return {**body, "confirmation_token": _token(body, operator, user_id)}
 
 
 def _approved_cutoff(
@@ -57,7 +63,7 @@ def _approved_cutoff(
     expires = approved.expires_at.astimezone(timezone.utc)
     if not (now - _PREVIEW_TTL < cutoff + timedelta(days=days) <= now < expires):
         raise ValueError(error)
-    scope = approved.model_dump(exclude={"confirmation_token"})
+    scope = approved.model_dump(exclude={"confirmation_token", "scope"})
     scope.update(cutoff_at=cutoff.isoformat(), expires_at=expires.isoformat())
     if not hmac.compare_digest(_token(scope, operator, user_id), approved.confirmation_token):
         raise ValueError(error)
@@ -68,7 +74,10 @@ def _approved_cutoff(
 
 
 def serialize(item: PlatformDataJob) -> dict[str, object]:
-    return DataJobResponse.model_validate(item).model_dump(mode="json")
+    response = DataJobResponse.model_validate(item)
+    if item.kind == history.KIND:
+        response.kind = "cleanup"
+    return response.model_dump(mode="json")
 
 
 def list_jobs(
@@ -76,7 +85,7 @@ def list_jobs(
 ) -> dict[str, object]:
     query = select(PlatformDataJob)
     if category:
-        kinds = ("cleanup",) if category == "cleanup" else ("backup", "verify_backup")
+        kinds = ("cleanup", history.KIND) if category == "cleanup" else ("backup", "verify_backup")
         query = query.where(PlatformDataJob.kind.in_(kinds))
     items = session.scalars(query.order_by(
         PlatformDataJob.created_at.desc(), PlatformDataJob.id.desc(),
@@ -88,12 +97,15 @@ def list_jobs(
 
 
 def audit(session: Session, job: PlatformDataJob, action: str) -> None:
+    details = {"kind": job.kind, "status": job.status, "error_code": job.error_code}
+    if job.kind == history.KIND:
+        details.update({key: job.parameters.get(key) for key in ("scope", "retention_days", "history_before", "total")})
     session.add(CmdbChangeAudit(
         id=str(uuid4()), entity_type="platform_data", entity_id=job.id,
         action=action, operator_username=job.operator_username,
         operator_user_id=job.operator_user_id, trace_id=job.id,
         before_snapshot=None,
-        after_snapshot={"kind": job.kind, "status": job.status, "error_code": job.error_code},
+        after_snapshot=details,
     ))
 
 
@@ -104,7 +116,15 @@ def enqueue(
     storage = policy(session, settings)
     parameters: dict[str, object] = {"retention_days": storage["retention_days"]}
     directory = None
-    if payload.kind == "cleanup":
+    kind = payload.kind
+    result = {"progress": 0, "phase": "queued",
+              "limits": {"max_rows": MAX_ROWS, "max_snapshot_bytes": MAX_SNAPSHOT_BYTES}}
+    if payload.kind == "cleanup" and payload.preview is not None and payload.preview.scope is not None:
+        # A distinct internal kind keeps both old and current schedulers' cleanup clocks intact.
+        kind = history.KIND
+        parameters = history.approve(session, payload.preview, operator, operator_user_id, _token, _now)
+        result.update(scope=payload.preview.scope, retention_days=payload.preview.retention_days)
+    elif payload.kind == "cleanup":
         days = int(storage["retention_days"])
         if payload.preview is not None:
             parameters["cutoff_at"] = _approved_cutoff(session, days, payload.preview, operator, operator_user_id)
@@ -121,11 +141,9 @@ def enqueue(
         parameters["backup_job_id"] = reference.id
         directory = reference.artifact_directory
     item = PlatformDataJob(
-        id=str(uuid4()), kind=payload.kind, status="queued", active_key="storage",
+        id=str(uuid4()), kind=kind, status="queued", active_key="storage",
         operator_username=operator, operator_user_id=operator_user_id,
-        parameters=parameters,
-        result={"progress": 0, "phase": "queued",
-                "limits": {"max_rows": MAX_ROWS, "max_snapshot_bytes": MAX_SNAPSHOT_BYTES}},
+        parameters=parameters, result=result,
         artifact_directory=directory,
     )
     session.add(item)
@@ -140,3 +158,7 @@ def enqueue(
         logger.warning("Platform data job enqueue failed")
         raise
     return item
+
+
+def execute_history(session: Session, item: PlatformDataJob) -> dict[str, object]:
+    return history.execute(session, item, _token, _now)

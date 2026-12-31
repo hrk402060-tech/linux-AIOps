@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+HistoryScope = Literal["cleanup_runs", "verification_runs"]
+
 
 class DataResourceCount(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -14,12 +16,19 @@ class DataResourceCount(BaseModel):
 
 class DataCleanupPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    scope: HistoryScope | None = None
     retention_days: int = Field(strict=True, ge=1)
     cutoff_at: datetime
     counts: list[DataResourceCount] = Field(max_length=32)
     total: int = Field(strict=True, ge=0)
     expires_at: datetime
     confirmation_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> "DataCleanupPreview":
+        if self.scope is not None and not 30 <= self.retention_days <= 3650:
+            raise ValueError("作业历史保留天数必须在 30 至 3650 天之间")
+        return self
 
 
 class DataJobCreate(BaseModel):

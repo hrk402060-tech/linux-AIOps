@@ -6,21 +6,26 @@ from sqlalchemy.orm import Session
 
 from src.auth import AuthPrincipal, require_system_admin
 from src.database import get_session
-from src.schemas.platform_data import DataCleanupPreview, DataJobCreate, DataJobResponse
+from src.schemas.platform_data import DataCleanupPreview, DataJobCreate, DataJobResponse, HistoryScope
 from src.services import platform_data
 
 router = APIRouter(prefix="/system/data-jobs", tags=["platform-data"],
                    dependencies=[Depends(require_system_admin)])
 
 
-@router.get("/preview", response_model=DataCleanupPreview)
+@router.get("/preview", response_model=DataCleanupPreview, response_model_exclude_none=True)
 def preview_cleanup(
     request: Request, response: Response,
+    scope: HistoryScope | None = None,
+    retention_days: int | None = Query(None, ge=30, le=3650),
     principal: AuthPrincipal = Depends(require_system_admin), session: Session = Depends(get_session),
 ) -> dict[str, object]:
     response.headers["Cache-Control"] = "no-store"
+    if scope is None and retention_days is not None:
+        raise HTTPException(status_code=422, detail="请选择要清理的作业历史类型")
     try:
-        return platform_data.preview(session, request.app.state.runtime_settings, principal.username, principal.user_id)
+        return platform_data.preview(session, request.app.state.runtime_settings,
+                                     principal.username, principal.user_id, scope, retention_days)
     except (ValueError, SQLAlchemyError) as error:
         raise HTTPException(status_code=503, detail="无法读取清理范围，请稍后重试") from error
 

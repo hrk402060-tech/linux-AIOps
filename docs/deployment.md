@@ -22,11 +22,11 @@ Compose 为后端挂载 `platform_storage:/var/lib/linux-ops`，镜像创建的�
 
 数据任务默认由后台执行，`PLATFORM_DATA_WORKERS_ENABLED=false` 仅用于隔离
 测试/暂停调度。清理预览不会删除；手动清理需 `delete`，备份/复验需 `yes`。
-清理范围目前仅监控历史，保护最新快照和告警/恢复证据。备份是有界加密逻辑
+自动清理仅限监控历史，保护最新快照和告警/恢复证据。手动还可按类别清理已完成的管理作业记录，详见[分类保留说明](management-history.md)。备份是有界加密逻辑
 快照，包含数据库配置与数据，不包含原凭据主密钥；恢复需另行保有对应主密钥。
 系统会读取磁盘备份并实际恢复到隔离 SQLite，验证数据摘要和外键。
 该报告不证明 PostgreSQL/MySQL 原生恢复成功，也不提供覆盖生产的恢复按钮。
-PostgreSQL/MySQL 原生容灾恢复不在平台交付范围内。
+原站 PostgreSQL 原生恢复演练见[值守手册](management-handover.md)。另有独立管理站的[离线安装和数据库切换流程](management-install.md)，该工具仅适用于其单独创建的实例。
 
 ### 功能授权与漏洞模型
 
