@@ -17,7 +17,7 @@ from src.services import kubernetes_clusters as clusters
 from src.services import kubernetes_delivery as delivery
 from src.services.kubernetes_delivery_types import Name, Outcome
 from src.services.kubernetes_helm_approvals import cluster_for_update
-from src.services.kubernetes_helm_history import observe
+from src.services.kubernetes_helm_history import observe, register
 from src.services.kubernetes_operations_policy import IN_PROGRESS, Scope, scope_for, serialize
 from src.services.kubernetes_overview_jobs import db_now
 
@@ -145,7 +145,8 @@ class Operations:
     def run(self, operation_id: str, *, reconcile: bool) -> dict[str, object]:
         cluster = cluster_for_update(self.session, self.cluster_id)
         row = self._item(operation_id)
-        scope = self._scope(cluster, row, check_snapshot=not reconcile)
+        adoption = row.action == "helm_adopt"
+        scope = self._scope(cluster, row, check_snapshot=adoption or not reconcile)
         if reconcile:
             if row.status not in IN_PROGRESS:
                 raise HTTPException(status_code=409, detail="仅可核对执行中或结果未知的变更")
@@ -159,7 +160,9 @@ class Operations:
             row.updated_at = scope.now
             self._save(row, "operation_execute")
         version = row.version
-        if scope.bound(row) and not scope.blocked:
+        if adoption and not scope.adoption_valid(row):
+            outcome = Outcome("failed", "审批、快照或所选目标已失效，未纳管")
+        elif scope.bound(row) and not scope.blocked:
             outcome = self._invoke(cluster, row, reconcile, scope)
         else:
             outcome = Outcome("unknown", "集群身份、授权或方案已变化，无法核对原任务")
@@ -169,8 +172,9 @@ class Operations:
         run = delivery.reconcile if reconcile else delivery.execute
         try:
             verified = scope.plans[row.profile_id].verified_spec if row.action == "helm" else ""
+            origin = getattr(scope.plans[row.profile_id], "origin", None)
             value = run(self.settings, cluster, row.profile_id, row.profile_digest, row.id,
-                        **({"verified_spec": verified} if verified else {}))
+                        **({"verified_spec": verified} if verified else {}), **({"origin": origin} if origin else {}))
             if value.status not in {"unknown", "running", "succeeded", "failed"} or not isinstance(value.result, str):
                 raise ValueError("Invalid adapter result")
             return Outcome(value.status, value.result[:1000], getattr(value, "receipt", None))
@@ -183,15 +187,32 @@ class Operations:
     ) -> dict[str, object]:
         cluster = cluster_for_update(self.session, self.cluster_id)
         row = self._item(operation_id)
-        scope = self._scope(cluster, row, check_snapshot=False)
+        adoption = row.action == "helm_adopt"
+        try:
+            scope = self._scope(cluster, row, check_snapshot=adoption)
+        except HTTPException as exc:
+            # A revoked requester must not leave a completed read holding the cluster.
+            if adoption and exc.status_code == 403 and row.version == version and row.status in IN_PROGRESS:
+                row.status, row.active_cluster_id = "failed", None
+                row.updated_at = db_now(self.session)
+                row.result = "当前账号已失去管理权限，未纳管"
+                self._save(row, "operation_result")
+            raise
         # A late observation must never override a newer or definitive result.
         if row.status not in IN_PROGRESS:
+            return serialize(row, scope)
+        if adoption and row.version != version:
             return serialize(row, scope)
         late = row.version != version and (row.action == "helm" or outcome.status in IN_PROGRESS)
         if late and (reconcile or outcome.receipt is None):
             return serialize(row, scope)
         now = db_now(self.session)
-        if not scope.bound(row):
+        if adoption:
+            if scope.adoption_valid(row):
+                outcome = register(self.session, row, scope.plans[row.profile_id], outcome, now)
+            else:
+                outcome = Outcome("failed", "审批、快照或所选目标已失效，未纳管")
+        elif not scope.bound(row):
             outcome = Outcome("unknown", "集群身份或方案已变化，无法确认原任务结果")
         elif row.action == "helm":
             outcome = observe(self.session, row, scope.plans[row.profile_id], outcome, now, reconcile=reconcile)

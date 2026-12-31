@@ -126,7 +126,7 @@ def test_postgres_migration_roundtrip(isolated_pg: tuple[Engine, str]) -> None:
              "kubernetes_cluster_audits", "kubernetes_connection_tests", "kubernetes_collection_runs",
              "kubernetes_resource_snapshots", "platform_data_jobs", "kubernetes_helm_approvals",
              "kubernetes_backup_artifacts", "knowledge_sync_rounds", "kubernetes_operations",
-             "kubernetes_helm_revisions"}
+             "kubernetes_helm_revisions", "kubernetes_helm_adoptions"}
     assert set(inspect(engine).get_table_names()) == before | added
     migrate("downgrade", "20261110_51")
     assert set(inspect(engine).get_table_names()) == before

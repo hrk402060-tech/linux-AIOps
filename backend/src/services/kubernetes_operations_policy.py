@@ -89,6 +89,10 @@ class Scope:
             and row.reviewer_id != self.actor and not self.busy and self.eligible(row)
         )
 
+    def adoption_valid(self, row: Operation) -> bool:
+        return bool(row.action == "helm_adopt" and row.reviewer_id and row.reviewer_id != row.requester_id
+                    and self.eligible(row) and row.active_cluster_id == row.cluster_id)
+
     def catalog(self) -> list[dict[str, object]]:
         if self.catalog_error:
             raise HTTPException(status_code=503, detail="变更方案配置暂不可用，请核对配置后重试")

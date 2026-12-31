@@ -75,3 +75,21 @@ class KubernetesHelmRevision(Base):
     chart_version: Mapped[str] = mapped_column(String(64))
     spec_digest: Mapped[str] = mapped_column(String(64))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class KubernetesHelmAdoption(Base):
+    __tablename__ = "kubernetes_helm_adoptions"
+    __table_args__ = (
+        UniqueConstraint("cluster_id", "release_uid", name="uq_helm_adoption_object"),
+        CheckConstraint("repository_generation > 0", name="ck_helm_adoption_generation"),
+    )
+
+    operation_id: Mapped[str] = mapped_column(
+        ForeignKey("kubernetes_helm_revisions.operation_id", ondelete="RESTRICT"), primary_key=True,
+    )
+    cluster_id: Mapped[str] = mapped_column(String(36))
+    release_uid: Mapped[str] = mapped_column(String(36))
+    namespace_uid: Mapped[str] = mapped_column(String(36))
+    repository_generation: Mapped[int] = mapped_column(BigInteger)
+    repository_spec_digest: Mapped[str] = mapped_column(String(64))
+    marker: Mapped[str | None] = mapped_column(String(36))

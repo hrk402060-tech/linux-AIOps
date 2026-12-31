@@ -13,12 +13,17 @@ import { usePagedResource } from '../hooks/usePagedResource';
 import {
   ChangeTargetPicker, useChangeTarget, type ChangeAction, type ChangeLink, type Target,
 } from './KubernetesChangesPageTarget';
-import { actionName, KubernetesOperationRow, type WriteOperation } from './KubernetesOperationRow';
+import { actionName, adoptionScope, KubernetesOperationRow, type WriteOperation } from './KubernetesOperationRow';
 import './kubernetesChanges.css';
 
 const pageSize = 10;
 type OrderContext = { cluster: KubernetesCluster; initialAction?: ChangeAction; onPreflight: ChangeLink };
 type Notice = { type: 'warning' | 'error' | 'success'; text: string };
+type OperationAction = OperationProfile['action'];
+
+function preflightAction(action?: OperationAction): ChangeAction | undefined {
+  return action === 'helm_adopt' ? 'helm' : action;
+}
 
 function requestId(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -48,6 +53,7 @@ function Application({ profile, revision, write, disabled, busy }: {
   return <div className="k8s-helm-approval-form">
     <div><Tag color={profile.available ? 'blue' : 'warning'}>{actionName[profile.action]}</Tag>
       <span className="k8s-operation-summary">{profile.summary}</span></div>
+    {profile.action === 'helm_adopt' && <Alert type="info" showIcon message={adoptionScope} />}
     {!profile.available ? <Alert type="warning" showIcon message={profile.reason || '当前方案不可申请'} /> : <>
       <label>申请原因<Input.TextArea value={draft} disabled={busy} rows={2} maxLength={300}
         placeholder="请填写 5 至 300 个字符" onChange={event => setDraft(event.target.value)} /></label>
@@ -103,22 +109,27 @@ function useOperationWrite(id: string, onCreated: () => void) {
   return { busy, notice, write };
 }
 
-function Profiles({ cluster, initialAction, onPreflight, write, disabled, busy, unavailable }: OrderContext & {
+function useProfiles(cluster: KubernetesCluster) {
+  return useResource(['kubernetes', 'operation-profiles', cluster.id, cluster.revision],
+    signal => getOperationProfiles(cluster.id, signal), { staleMs: 0, maxAgeMs: 30_000, volatile: true });
+}
+
+function Profiles({ cluster, initialAction, onPreflight, query, write, disabled, busy, unavailable }: OrderContext & {
+  query: ReturnType<typeof useProfiles>;
   write: WriteOperation; disabled: boolean; busy: boolean; unavailable: boolean;
 }) {
   const [selected, setSelected] = useState<string>();
-  const [action, setAction] = useState<ChangeAction | undefined>(initialAction);
-  const query = useResource(['kubernetes', 'operation-profiles', cluster.id, cluster.revision],
-    signal => getOperationProfiles(cluster.id, signal), { staleMs: 0, maxAgeMs: 30_000, volatile: true });
-  const items = query.data?.items.filter(item => !action || item.action === action);
+  const [action, setAction] = useState<OperationAction | undefined>(initialAction);
+  const items = query.data?.items.filter(item => !action || item.action === action
+    || (action === 'helm' && item.action === 'helm_adopt'));
   const plan = items?.find(item => item.id === selected);
   return <section aria-label="可用变更方案">
     <Space wrap className="k8s-operation-filter">
-      <Select<ChangeAction> aria-label="方案类型" placeholder="全部变更类型" allowClear value={action}
+      <Select<OperationAction> aria-label="方案类型" placeholder="全部变更类型" allowClear value={action}
         disabled={busy} onChange={value => { setSelected(undefined); setAction(value); }}
-        options={(Object.keys(actionName) as ChangeAction[]).map(value => ({ value, label: actionName[value] }))} />
+        options={(Object.keys(actionName) as OperationAction[]).map(value => ({ value, label: actionName[value] }))} />
       <Button icon={<ListChecks size={15} />} disabled={unavailable || busy}
-        onClick={() => onPreflight(cluster, plan?.action ?? action)}>前往变更预检</Button>
+        onClick={() => onPreflight(cluster, preflightAction(plan?.action ?? action))}>前往变更预检</Button>
     </Space>
     <ResourceFailure title="变更方案" {...query} retained={!!items} />
     {query.loading && <Skeleton active paragraph={{ rows: 1 }} title={false} />}
@@ -130,20 +141,21 @@ function Profiles({ cluster, initialAction, onPreflight, write, disabled, busy, 
       className="k8s-operation-select" value={plan?.id} onChange={setSelected}
       options={items.map(item => ({ value: item.id, label: item.label, action: item.action }))}
       optionRender={option => <><Tag>{actionName[option.data.action]}</Tag>{option.label}</>} />}
-    {plan && <Application key={`${plan.id}:${plan.summary}`} profile={plan} revision={cluster.revision}
+    {plan && <Application key={`${plan.action}:${plan.id}:${plan.summary}`} profile={plan} revision={cluster.revision}
       write={write} busy={busy} disabled={disabled || !!query.error || query.refreshing} />}
   </section>;
 }
 
 function ClusterOrders({ cluster, unavailable, initialAction, onPreflight }: OrderContext & { unavailable: boolean }) {
   const [expanded, setExpanded] = useState<string>();
+  const profiles = useProfiles(cluster);
   const list = usePagedResource(['kubernetes', 'operations', cluster.id, cluster.revision],
     (page, signal) => getClusterOperations(cluster.id, (page - 1) * pageSize, pageSize, signal),
     { volatile: false, staleMs: 0, maxAgeMs: 30_000, pollMs: 15_000, pageStateKey: `kubernetes:orders:${cluster.id}` });
   const { busy, notice, write } = useOperationWrite(cluster.id, () => { setExpanded(undefined); list.setPage(1); });
   const blocked = unavailable || busy || !!list.error || list.loading || list.refreshing;
   return <>
-    <Profiles cluster={cluster} initialAction={initialAction} onPreflight={onPreflight} unavailable={unavailable}
+    <Profiles cluster={cluster} initialAction={initialAction} onPreflight={onPreflight} unavailable={unavailable} query={profiles}
       write={write} disabled={blocked} busy={busy} />
     {notice && <Alert showIcon type={notice.type} message={notice.text} />}
     <section className="k8s-helm-approvals" aria-label="变更记录">
@@ -159,7 +171,11 @@ function ClusterOrders({ cluster, unavailable, initialAction, onPreflight }: Ord
       </div>}
       {list.data?.items.map(item => <KubernetesOperationRow key={item.id} item={item} cluster={cluster.name}
         open={expanded === item.id} toggle={() => setExpanded(expanded === item.id ? undefined : item.id)}
-        write={write} busy={busy} disabled={blocked} />)}
+        adoptionReady={item.action === 'helm_adopt' && item.cluster_revision === cluster.revision && profiles.data?.items.some(plan =>
+          plan.action === 'helm_adopt' && plan.id === item.profile_id && plan.available && plan.summary === item.summary)}
+        write={write} busy={busy}
+        disabled={blocked || (item.action === 'helm_adopt' && ['pending', 'approved'].includes(item.status)
+          && (!!profiles.error || profiles.refreshing))} />)}
       {list.data && list.data.total > pageSize && <Pagination simple current={list.page} pageSize={pageSize}
         total={list.data.total} disabled={busy} onChange={page => { setExpanded(undefined); list.setPage(page); }} />}
     </section>

@@ -23,15 +23,12 @@ class CurrentRelease(BaseModel):
     chart_version: Version
 
 
-class HelmPlan(ActionPlan):
-    action: Literal["helm"]
+class HelmTarget(ActionPlan):
     release: Annotated[Name, Field(max_length=53)]
     repository: Name
     repository_uid: UID
     chart_digest: Digest
     chart_version: Version
-    mode: Literal["install", "upgrade", "rollback"] = "install"
-    current: CurrentRelease | None = None
 
     @model_validator(mode="after")
     def local_target(self) -> Self:
@@ -39,6 +36,43 @@ class HelmPlan(ActionPlan):
             self.namespace in {"default", "flux-system"}
         ):
             raise ValueError("仅允许已登记集群的独立工作负载命名空间")
+        return self
+
+
+class HelmAdoptionPlan(HelmTarget):
+    action: Literal["helm_adopt"]
+    management_identity: Name
+    namespace_uid: UID
+    release_uid: UID
+    generation: int = Field(gt=0, lt=2**63 - 1)
+    revision: int = Field(gt=0, lt=2**63 - 1)
+    spec_digest: Digest
+    repository_generation: int = Field(gt=0, lt=2**63)
+    repository_spec_digest: Digest
+    marker: UID | None
+
+    @model_validator(mode="after")
+    def separate_roles(self) -> Self:
+        if self.identity == self.management_identity:
+            raise ValueError("纳管必须使用独立只读身份")
+        return self
+
+    def summary(self) -> str:
+        return (f"只读核验 {self.namespace}/{self.release}，命名空间 UID {self.namespace_uid}，"
+                f"发布 UID {self.release_uid}，代次 {self.generation}，修订 {self.revision}，"
+                f"原标记 {self.marker or '不存在'}，规格 {self.spec_digest}。"
+                f"来源 {self.repository} ({self.repository_uid})，代次 {self.repository_generation}，"
+                f"来源规格 {self.repository_spec_digest}，Chart {self.chart_version}，{self.chart_digest}。"
+                f"核验身份 {self.identity}，后续变更身份 {self.management_identity}；只登记当前版本。")
+
+
+class HelmPlan(HelmTarget):
+    action: Literal["helm"]
+    mode: Literal["install", "upgrade", "rollback"] = "install"
+    current: CurrentRelease | None = None
+
+    @model_validator(mode="after")
+    def validate_transition(self) -> Self:
         if (self.mode == "install") != (self.current is None):
             raise ValueError("仅升级和回退必须绑定已核验的当前发布")
         old = self.current

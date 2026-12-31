@@ -6,11 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from src.services.kubernetes_kubeconfig import KubernetesClusterError, normalize_endpoint
 
 if TYPE_CHECKING:
-    from src.services.kubernetes_delivery_flux_plan import HelmPlan
+    from src.services.kubernetes_delivery_flux_plan import HelmAdoptionPlan, HelmPlan
 
 
 Name = Annotated[str, Field(max_length=63, pattern=r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")]
-Action = Literal["scale", "upgrade", "backup", "restore", "helm"]
+Action = Literal["scale", "upgrade", "backup", "restore", "helm", "helm_adopt"]
 Object = dict[str, object]
 MARKER = "linux-ops.io/operation-id"
 
@@ -49,6 +49,17 @@ class ActionPlan(BaseModel):
 
 
 @dataclass(frozen=True)
+class HelmOrigin:
+    operation_id: str
+    release_uid: str
+    namespace_uid: str
+    repository_uid: str
+    repository_generation: int
+    repository_spec_digest: str
+    marker: str | None
+
+
+@dataclass(frozen=True)
 class Profile:
     id: str
     label: str
@@ -57,9 +68,10 @@ class Profile:
     available: bool
     reason: str
     digest: str
-    helm: "HelmPlan | None" = None
+    helm: "HelmPlan | HelmAdoptionPlan | None" = None
     trust_digest: str = ""
     verified_spec: str = ""
+    origin: HelmOrigin | None = None
 
 
 @dataclass(frozen=True)

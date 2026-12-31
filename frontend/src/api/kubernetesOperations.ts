@@ -3,7 +3,7 @@ import type { ChangeParameters } from './kubernetesChanges';
 
 interface OperationSummary {
   id: string;
-  action: ChangeParameters['action'];
+  action: ChangeParameters['action'] | 'helm_adopt';
   label: string;
   summary: string;
   reason: string;

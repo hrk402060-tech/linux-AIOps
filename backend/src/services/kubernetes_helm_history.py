@@ -5,9 +5,11 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
-from src.models.kubernetes_operation import KubernetesHelmRevision as Revision, KubernetesOperation as Operation
-from src.services.kubernetes_delivery_flux_plan import HelmPlan
-from src.services.kubernetes_delivery_types import HelmReceipt, Outcome, Profile
+from src.models.kubernetes_operation import (
+    KubernetesHelmAdoption as Adoption, KubernetesHelmRevision as Revision, KubernetesOperation as Operation,
+)
+from src.services.kubernetes_delivery_flux_plan import HelmAdoptionPlan, HelmPlan
+from src.services.kubernetes_delivery_types import HelmOrigin, HelmReceipt, Outcome, Profile
 
 
 def _verified(session: Session, cluster_id: str, ids: set[str], *, latest: bool) -> dict[str, Revision]:
@@ -15,7 +17,12 @@ def _verified(session: Session, cluster_id: str, ids: set[str], *, latest: bool)
         return {}
     query = select(Revision).join(Operation, Operation.id == Revision.operation_id).where(
         Revision.cluster_id == cluster_id, Revision.operation_id.in_(ids), Revision.verified_at.is_not(None),
-        Operation.cluster_id == cluster_id, Operation.action == "helm", Operation.status == "succeeded",
+        Operation.cluster_id == cluster_id, Operation.status == "succeeded",
+        (Operation.action == "helm") | ((Operation.action == "helm_adopt") & Revision.previous_id.is_(None) &
+            select(Adoption.operation_id).where(
+                Adoption.operation_id == Revision.operation_id, Adoption.release_uid == Revision.release_uid,
+                Adoption.cluster_id == cluster_id,
+            ).exists()),
         Operation.reviewer_id.is_not(None), Operation.reviewer_id != Operation.requester_id,
     )
     if latest:
@@ -49,13 +56,40 @@ def _previous(profile: Profile, plan: HelmPlan, row: Revision, parent: Revision 
     )
 
 
+def _exclude_existing(session: Session, cluster_id: str, profiles: dict[str, Profile]) -> None:
+    entries = [(p, p.helm) for p in profiles.values()
+               if p.available and isinstance(getattr(p, "helm", None), HelmAdoptionPlan)]
+    if not entries:
+        return
+    known = set(session.scalars(select(Revision.release_uid).where(
+        Revision.cluster_id == cluster_id, Revision.release_uid.in_([h.release_uid for _, h in entries]),
+    ).distinct()))
+    for profile, plan in entries:
+        if plan.release_uid in known:
+            profiles[profile.id] = replace(profile, available=False, reason="该发布已有平台记录，请核对原工单")
+
+
+def _origins(session: Session, cluster_id: str, heads: dict[str, Revision]) -> dict[str, HelmOrigin]:
+    if not heads:
+        return {}
+    query = select(Adoption, Revision.repository_uid).join(
+        Revision, Revision.operation_id == Adoption.operation_id,
+    ).where(Adoption.cluster_id == cluster_id, Adoption.release_uid.in_([r.release_uid for r in heads.values()]))
+    return {a.release_uid: HelmOrigin(a.operation_id, a.release_uid, a.namespace_uid, uid,
+                                     a.repository_generation, a.repository_spec_digest, a.marker)
+            for a, uid in session.execute(query)}
+
+
 def bind_history(session: Session, cluster_id: str, profiles: dict[str, Profile]) -> None:
-    """At most two bounded reads per catalog, never a provider call under the cluster lock."""
-    changes = [p for p in profiles.values() if p.available and getattr(p, "helm", None) and p.helm.current]
+    """Batch catalog reads; no provider calls under the cluster lock."""
+    _exclude_existing(session, cluster_id, profiles)
+    changes = [p for p in profiles.values()
+               if p.available and isinstance(getattr(p, "helm", None), HelmPlan) and p.helm.current]
     if not changes:
         return
     heads = _verified(session, cluster_id, {p.helm.current.operation_id for p in changes}, latest=True)
     parents = _verified(session, cluster_id, {r.previous_id for r in heads.values() if r.previous_id}, latest=False)
+    origins = _origins(session, cluster_id, heads)
     for profile in changes:
         plan = profile.helm
         assert plan and plan.current
@@ -65,7 +99,7 @@ def bind_history(session: Session, cluster_id: str, profiles: dict[str, Profile]
         elif plan.mode == "rollback" and not _previous(profile, plan, row, parents.get(row.previous_id or "")):
             assigned = replace(profile, available=False, reason="回退仅允许直接上一条已核验的来源和版本")
         else:
-            assigned = replace(profile, verified_spec=row.spec_digest)
+            assigned = replace(profile, verified_spec=row.spec_digest, origin=origins.get(row.release_uid))
         profiles[profile.id] = assigned
 
 
@@ -73,12 +107,31 @@ def _new(row: Operation, profile: Profile, receipt: HelmReceipt) -> Revision:
     plan = profile.helm
     assert plan is not None
     return Revision(
-        operation_id=row.id, previous_id=plan.current.operation_id if plan.current else None,
+        operation_id=row.id, previous_id=plan.current.operation_id if isinstance(plan, HelmPlan) and plan.current else None,
         cluster_id=row.cluster_id, scope_digest=profile.trust_digest, namespace=plan.namespace, release=plan.release,
         release_uid=receipt.uid, generation=receipt.generation, revision=receipt.revision,
         repository=plan.repository, repository_uid=plan.repository_uid, chart_digest=plan.chart_digest,
         chart_version=plan.chart_version, spec_digest=receipt.spec_digest,
     )
+
+
+def register(session: Session, row: Operation, profile: Profile, outcome: Outcome, now: datetime) -> Outcome:
+    plan, receipt = profile.helm, outcome.receipt
+    if (outcome.status != "succeeded" or not receipt or not isinstance(plan, HelmAdoptionPlan)
+            or receipt.uid != plan.release_uid or receipt.generation != plan.generation
+            or receipt.revision != plan.revision or receipt.spec_digest != plan.spec_digest[7:]):
+        reason = outcome.result if outcome.status == "failed" else "核验未能确认发布，未纳管"
+        return Outcome("failed", reason)
+    baseline = _new(row, profile, receipt)
+    baseline.verified_at = now
+    session.add(baseline)
+    session.flush()
+    session.add(Adoption(
+        operation_id=row.id, cluster_id=row.cluster_id, release_uid=plan.release_uid,
+        namespace_uid=plan.namespace_uid, repository_generation=plan.repository_generation,
+        repository_spec_digest=plan.repository_spec_digest[7:], marker=plan.marker,
+    ))
+    return outcome
 
 
 def observe(session: Session, row: Operation, profile: Profile, outcome: Outcome,
