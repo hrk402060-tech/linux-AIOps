@@ -1,0 +1,172 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetResources } from '../hooks/resourceStore';
+import { KubernetesBackupRegistry } from './KubernetesBackupRegistry';
+import { KubernetesChangesPage } from './KubernetesChangesPage';
+
+const cluster = { id: 'lab', revision: 3, name: '业务集群', lifecycle: 'active' };
+const backup = {
+  id: 'order', cluster_id: cluster.id, cluster_revision: 3, name: 'order-archive', namespaces: ['orders'],
+  storage_key: 'archive/2026', status: 'registered', verified_at: null,
+};
+const report = {
+  bundle_id: 'cold-2026', cluster_revision: 3, node_count: 4, control_plane_count: 1, etcd_count: 1,
+  disk_count: 5, volume_count: 0, byte_size: 5368709120, archived_at: '2026-12-30T00:00:00Z',
+  restored_at: '2026-12-30T01:00:00Z', inventory_sha256: 'd'.repeat(64),
+};
+const coldUrl = '/api/v1/kubernetes/clusters/lab/backups/cold-recovery?expected_revision=3';
+const cold = vi.fn<() => Promise<Response>>();
+const list = vi.fn<() => Promise<Response>>();
+const targets = vi.fn<() => Promise<Response>>();
+const verify = vi.fn<() => Promise<Response>>();
+const http = vi.fn(async (url: string) => {
+  if (url.endsWith('/verify')) return verify();
+  if (url.includes('/cold-recovery?')) return cold();
+  if (url.includes('/backups?')) return list();
+  if (url.endsWith('/change-capabilities')) {
+    return Response.json({ actions: [], cluster_id: cluster.id, cluster_revision: 3 });
+  }
+  if (url.includes('/clusters?')) return targets();
+  throw new Error('意外请求');
+});
+const registry = (revision = 3) => <KubernetesBackupRegistry clusterId="lab" revision={revision} mode="backup" />;
+const panel = () => within(screen.getByRole('region', { name: '整集群冷备' }));
+const refresh = () => fireEvent.click(panel().getByRole('button', { name: '刷新整集群冷备' }));
+function openDraft() {
+  fireEvent.click(screen.getByRole('button', { name: '登记已有备份' }));
+  const input = screen.getByRole('textbox', { name: '备份名称' });
+  fireEvent.change(input, { target: { value: 'in-progress' } });
+  return input;
+}
+
+describe('整集群冷备与登记记录', { timeout: 25_000 }, () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubGlobal('fetch', http);
+    cold.mockImplementation(async () => Response.json({ status: 'restored', report, reason: '' }));
+    list.mockImplementation(async () => Response.json({ items: [backup], total: 1 }));
+    targets.mockImplementation(async () => Response.json({ items: [cluster], total: 1 }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('按集群和修订查询，仅确认隔离介质还原，不声称实际业务恢复', async () => {
+    render(registry());
+    expect(await panel().findByText('隔离还原校验通过')).toBeVisible();
+    expect(http).toHaveBeenCalledWith(coldUrl, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(panel().getByText(/集群启动.*业务.*待验收/)).toBeVisible();
+    expect(panel().getByText('cold-2026')).toBeVisible();
+    expect(panel().getByText('5 GiB')).toBeVisible();
+    expect(panel().getByText('0')).toBeVisible();
+    expect(panel().getByText(report.inventory_sha256)).toBeInTheDocument();
+  });
+
+  it('慢请求与未配置均不填入默认数字，不阻塞原有登记', async () => {
+    let finish!: (response: Response) => void;
+    cold.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    render(registry());
+    expect(await screen.findByText(backup.name)).toBeVisible();
+    const input = openDraft();
+    expect(panel().queryByText('0')).toBeNull();
+    await act(async () => finish(Response.json({ status: 'unconfigured', reason: '未登记离线清册', report: null })));
+    expect(panel().getByText('未登记离线清册')).toBeVisible();
+    expect(panel().queryByText('0')).toBeNull();
+    expect(input).toHaveValue('in-progress');
+  });
+
+  it('重进立即显示同修订结果，冷备超时仅局部重试，登记保持可用', async () => {
+    const { unmount } = render(registry());
+    await screen.findByText(backup.name);
+    await panel().findByText(report.bundle_id);
+    unmount();
+    render(registry());
+    expect(panel().getByText(report.bundle_id)).toBeVisible();
+    expect(screen.getByText(backup.name)).toBeVisible();
+    const input = openDraft();
+    cold.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'));
+    refresh();
+    expect(await panel().findByText(/上次成功读取/)).toBeVisible();
+    expect(panel().getByText(report.bundle_id)).toBeVisible();
+    cold.mockImplementationOnce(async () => Response.json({
+      status: 'archived', reason: '', report: { ...report, restored_at: null },
+    }));
+    fireEvent.click(panel().getByRole('button', { name: /重\s*试/ }));
+    expect(await panel().findByText('已归档')).toBeVisible();
+    expect(panel().queryByText('隔离还原校验通过')).toBeNull();
+    expect(input).toHaveValue('in-progress');
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('切换修订后不保留上次回执，迟到响应也不回填', async () => {
+    let finish!: (response: Response) => void;
+    cold.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const { rerender } = render(registry());
+    await screen.findByText(backup.name);
+    cold.mockImplementationOnce(async () => Response.json({ status: 'invalid', reason: '清册不匹配', report: null }));
+    rerender(registry(4));
+    expect(await panel().findByText('清册不匹配')).toBeVisible();
+    await act(async () => finish(Response.json({ status: 'restored', report, reason: '' })));
+    expect(panel().queryByText(report.bundle_id)).toBeNull();
+    expect(panel().queryByText('隔离还原校验通过')).toBeNull();
+  });
+
+  it('服务端明确修订冲突时不再展示旧回执', async () => {
+    render(registry());
+    await panel().findByText(report.bundle_id);
+    openDraft();
+    cold.mockImplementationOnce(async () => Response.json({}, { status: 409 }));
+    refresh();
+    await panel().findByText(/集群配置已变化/);
+    expect(panel().queryByText(report.bundle_id)).toBeNull();
+    expect(screen.queryByDisplayValue('in-progress')).toBeNull();
+    cold.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'));
+    refresh();
+    await panel().findByText(/读取超时/);
+    expect(panel().queryByText(report.bundle_id)).toBeNull();
+    expect(screen.queryByDisplayValue('in-progress')).toBeNull();
+  });
+
+  it('文件校验成功就更新原行，后台复核期间不清表也不重复提交', async () => {
+    render(registry());
+    await screen.findByText(backup.name);
+    let release!: (response: Response) => void;
+    list.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));
+    const verified = { ...backup, status: 'verified', verified_at: '2026-12-30T01:00:00Z' };
+    verify.mockImplementationOnce(async () => Response.json(verified));
+    const button = screen.getByText('校验文件');
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByText('文件校验通过')).toBeVisible();
+    expect(screen.getByText(backup.name)).toBeVisible();
+    expect(verify).toHaveBeenCalledTimes(1);
+    await act(async () => release(Response.json({ items: [verified], total: 1 })));
+    expect(screen.getByText('文件校验通过')).toBeVisible();
+  });
+
+  it('撤权后所有备份数据及编辑草稿同时清除', async () => {
+    render(registry());
+    await panel().findByText(report.bundle_id);
+    await screen.findByText(backup.name);
+    openDraft();
+    cold.mockImplementationOnce(async () => Response.json({}, { status: 403 }));
+    refresh();
+    await waitFor(() => expect(screen.queryByText(backup.name)).toBeNull());
+    expect(screen.queryByDisplayValue('in-progress')).toBeNull();
+    expect(screen.queryByText(report.bundle_id)).toBeNull();
+    expect(screen.queryByRole('button', { name: '登记已有备份' })).toBeNull();
+  });
+
+  it('刷新集群期间和临时失败后均保留原登记表单，失效身份不保留', async () => {
+    render(<KubernetesChangesPage initialCluster={cluster} initialAction="backup" />);
+    await screen.findByText(backup.name);
+    openDraft();
+    targets.mockImplementationOnce(async () => Response.json({}, { status: 503 }));
+    fireEvent.click(screen.getByRole('button', { name: '刷新集群' }));
+    expect(screen.getByDisplayValue('in-progress')).toBeVisible();
+    await screen.findByText(/目标集群刷新失败/);
+    expect(screen.getByDisplayValue('in-progress')).toBeVisible();
+    expect(screen.getByText(backup.name)).toBeVisible();
+    act(() => resetResources());
+    expect(screen.queryByDisplayValue('in-progress')).toBeNull();
+    expect(screen.queryByText(backup.name)).toBeNull();
+  });
+});

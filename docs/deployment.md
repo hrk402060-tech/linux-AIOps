@@ -528,17 +528,19 @@ Diagnostic API contract:
 
 Migration `20261007_30` adds only the encrypted grant and append-only audit tables after `20261004_29`, with asset history protected by RESTRICT foreign keys. PM authorized production publication on October 7, 2026; schema30 and authenticated read-only endpoints are live at `http://192.168.10.17:8088/`. The gateway was tested in isolated Docker, not installed on production targets; target administrators still need to install and authorize it. No diagnostic grants or DEMO evidence were imported into production. Browser visual acceptance remains unverified due to tooling security policy.
 
-### Helm 变更预览与审批
-
 ### Kubernetes 备份登记与恢复预检
 
-平台当前只登记由外部备份流程生成的 Kubernetes 备份，不负责生成备份或执行恢复。备份文件必须以只读方式挂载到后端容器的
+普通备份登记用于外部流程产生的单个文件（最大 2,147,483,647 字节）。备份文件必须以只读方式挂载到后端容器的
 `KUBERNETES_BACKUP_ROOT` 目录（默认使用平台持久化目录），并按 `<cluster_id>/<storage_key>` 存放。登记时提交文件相对路径、
 字节数和 SHA-256。后端使用 Linux 文件描述符逐级打开目录，拒绝符号链接、路径穿越、非普通文件以及校验期间发生变化的文件。
 
 管理员点击“校验文件”后，系统保存校验结果。恢复预检会重新读取当前文件并重新计算 SHA-256，历史校验通过不能替代当前完整性验证。
 文件被替换、删除、大小变化或摘要不匹配时，预检阻断。候选恢复目标只登记隔离目标标识和原因，仍显示“隔离和冲突待验证”，不会执行恢复。
-候选目标必须属于当前集群修订，集群配置变化后需重新登记。真实备份生成、跨集群恢复、冲突检查和恢复执行属于后续阶段。
+候选目标必须属于当前集群修订，集群配置变化后需重新登记。
+业务命名空间的备份、目标冲突检查和隔离恢复走[受信变更工单](cluster-operations.md)。
+节点磁盘与独立持久卷的离线副本走[冷备归档与隔离介质还原](cluster-cold-recovery.md)，无需将磁盘镜像交给管理程序。
+
+### Helm 变更预览与审批
 
 Helm 入口只接受管理员从服务端受信目录选择的 Chart。`KUBERNETES_HELM_TRUSTED_CHARTS`
 是 JSON 数组，每项至少包含 `id`、`name`、`version`、`digest` 和 `manifest`（或绝对路径

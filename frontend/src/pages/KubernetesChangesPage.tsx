@@ -199,8 +199,8 @@ export function KubernetesChangesPage({ initialCluster, initialAction, onOperati
     </Form>
     {error && <Alert type="error" showIcon message={error} />}
     {cluster && result && <PreflightResult result={result} />}
-    {cluster && !list.error && (action === 'backup' || action === 'restore') &&
-      <KubernetesBackupRegistry key={`${cluster.id}:${cluster.revision}:${action}:${reload}`}
+    {cluster && (action === 'backup' || action === 'restore') &&
+      <KubernetesBackupRegistry key={`${cluster.id}:${cluster.revision}:${action}`} reload={reload} unavailable={unavailable}
         clusterId={cluster.id} revision={cluster.revision} mode={action} onChanged={clearResult} />}
     {cluster && helmPreview && <section className="k8s-helm-resources" aria-label="Helm 资源预览">
       <h3>资源预览 · {helmPreview.chart.name} {helmPreview.chart.version}</h3>

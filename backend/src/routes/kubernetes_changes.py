@@ -20,6 +20,7 @@ from src.services.kubernetes_change_preflight import (
 from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy
 from src.services.kubernetes_helm import HelmPreviewError, preview, public_catalog
 from src.services import kubernetes_backups as backups
+from src.services import kubernetes_cold_recovery
 from src.services.kubernetes_overview_jobs import utc
 
 router = APIRouter(prefix="/kubernetes", tags=["kubernetes"], route_class=SafeKubernetesRoute)
@@ -46,6 +47,23 @@ def capabilities(
 def helm_charts(request: Request, principal: AuthPrincipal = Depends(require_real_admin)) -> dict[str, object]:
     del principal
     return public_catalog(request.app.state.runtime_settings.kubernetes_helm_trusted_charts)
+
+
+@router.get("/clusters/{cluster_id}/backups/cold-recovery")
+def cold_recovery(
+    cluster_id: str, request: Request, expected_revision: int = Query(ge=1),
+    session: Session = Depends(get_session), principal: AuthPrincipal = Depends(require_real_admin),
+) -> dict[str, object]:
+    cluster = _cluster(session, cluster_id)
+    if cluster.revision != expected_revision:
+        raise HTTPException(status_code=409, detail="集群配置已变化，请刷新后重试")
+    result = kubernetes_cold_recovery.status(
+        request.app.state.runtime_settings.kubernetes_backup_root, cluster.id, expected_revision,
+    )
+    kubernetes_clusters._audit(session, cluster.id, principal.username, "cold_recovery_viewed",
+                               "accepted", str(uuid4()))
+    kubernetes_clusters._commit(session)
+    return result
 
 
 @router.get("/clusters/{cluster_id}/backups")

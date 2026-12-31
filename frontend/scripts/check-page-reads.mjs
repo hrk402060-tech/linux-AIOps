@@ -21,7 +21,6 @@ const exceptions = {
   // Cluster snapshot and approval flows.
   'hooks/useKubernetesOverview.ts': { getKubernetesClusters: 1, getKubernetesOverview: 1 },
   'hooks/useKubernetesResources.ts': { getKubernetesResources: 1, getKubernetesResource: 1 },
-  'pages/KubernetesBackupRegistry.tsx': { listBackups: 1 },
   'pages/KubernetesClustersPage.tsx': { getKubernetesClusters: 1 },
   'pages/KubernetesHelmApprovals.tsx': { getHelmApprovals: 1 },
   'components/AccessGate.tsx': { getIdentityOptions: 1 },
