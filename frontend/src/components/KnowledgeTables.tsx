@@ -1,4 +1,4 @@
-import { platformDateTimeOptions } from '../utils/platformPreferences';
+import { formatPlatformDateTime, platformDateTimeOptions, usePlatformTimezone } from '../utils/platformPreferences';
 import { Button, Empty, Popconfirm, Progress, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ExternalLink, Pause, Play, RefreshCw, RotateCcw } from 'lucide-react';
@@ -7,7 +7,8 @@ import type { KnowledgeAdvisory, KnowledgeBackfill, KnowledgeCoverageSource, Kno
 
 const severityLabels: Record<string, string> = { critical: '严重', high: '高危', medium: '中危', low: '低危', unknown: '未知' };
 const severityColors: Record<string, string> = { critical: 'magenta', high: 'red', medium: 'orange', low: 'blue', unknown: 'default' };
-const formatDate = (value: string | null) => value ? new Intl.DateTimeFormat('zh-CN', platformDateTimeOptions({ dateStyle: 'medium', timeStyle: 'short' })).format(new Date(value)) : '暂无';
+const formatDate = (value: string | null) => value && Number.isFinite(Date.parse(value))
+  ? new Intl.DateTimeFormat('zh-CN', platformDateTimeOptions({ dateStyle: 'medium', timeStyle: 'short' })).format(new Date(value)) : '暂无';
 const formatSchedule = (value: string | null) => {
   if (!value) return '手动导入';
   const parts = value.split(' ');
@@ -92,14 +93,29 @@ export function ReleaseTable({ items, loading, onRollback }: { items: KnowledgeR
   return <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading} pagination={false} scroll={{ x: 1040 }} locale={{ emptyText: empty }} /></div>;
 }
 
+function runTime(value: string | null) {
+  return value && Number.isFinite(Date.parse(value)) ? formatPlatformDateTime(value) : '—';
+}
+
+function runStatus(value: KnowledgeSyncRun['status']) {
+  switch (value) {
+    case 'completed': return <Tag color="green">完成</Tag>;
+    case 'failed': return <Tag color="red">失败</Tag>;
+    case 'running': return <Tag color="blue">进行中</Tag>;
+    default: return <Tag>未知</Tag>;
+  }
+}
+
 export function SyncRunTable({ items, loading }: { items: KnowledgeSyncRun[]; loading: boolean }) {
+  usePlatformTimezone();
   const columns: ColumnsType<KnowledgeSyncRun> = [
     { title: '数据源', key: 'source', render: (_, item) => <div className="stacked-cell"><strong>{item.source_name}</strong><small>{item.filename ?? item.mode}</small></div> },
     { title: '方式', dataIndex: 'mode', width: 130, render: (value: string) => value === 'offline_package' ? '离线导入' : value === 'official_https_api' ? '官方接口' : '在线同步' },
-    { title: '状态', dataIndex: 'status', width: 100, render: (value: string) => <Tag color={value === 'completed' ? 'green' : value === 'failed' ? 'red' : 'blue'}>{value === 'completed' ? '完成' : value === 'failed' ? '失败' : '进行中'}</Tag> },
+    { title: '状态', dataIndex: 'status', width: 100, render: runStatus },
     { title: '公告数', dataIndex: 'advisory_count', width: 90 },
     { title: '结果', dataIndex: 'message' },
-    { title: '开始时间', dataIndex: 'started_at', width: 180, render: formatDate },
+    { title: '开始时间', dataIndex: 'started_at', width: 180, render: runTime },
+    { title: '完成时间', dataIndex: 'finished_at', width: 180, render: runTime },
   ];
-  return <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading} pagination={{ pageSize: 10, showSizeChanger: false }} scroll={{ x: 920 }} locale={{ emptyText: empty }} /></div>;
+  return <div className="table-frame"><Table rowKey="id" columns={columns} dataSource={items} loading={loading} pagination={{ pageSize: 10, showSizeChanger: false }} scroll={{ x: 1080 }} locale={{ emptyText: empty }} /></div>;
 }

@@ -24,7 +24,8 @@ export const getKnowledgeCoverage = () => request<KnowledgeCoverage>(`${endpoint
 export const getKnowledgeAdvisories = () => request<KnowledgeAdvisory[]>(`${endpoint}/advisories`);
 export const getKnowledgeSources = () => request<KnowledgeSource[]>(`${endpoint}/sources`);
 export const getKnowledgeReleases = () => request<KnowledgeRelease[]>(`${endpoint}/releases`);
-export const getKnowledgeSyncRuns = () => request<KnowledgeSyncRun[]>(`${endpoint}/sync-runs`);
+export const getKnowledgeSyncRuns = (signal?: AbortSignal) => request<KnowledgeSyncRun[]>(`${endpoint}/sync-runs`,
+  signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) } : undefined);
 
 export function importKnowledgePackage(payload: KnowledgeImportPayload): Promise<KnowledgeRelease> {
   return request<KnowledgeRelease>(`${endpoint}/imports`, { method: 'POST', body: JSON.stringify(payload) });

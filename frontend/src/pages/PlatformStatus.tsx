@@ -24,6 +24,15 @@ const isLoopStatus = (value: unknown): value is KnowledgeLoopStatus =>
   typeof value === 'string' && Object.prototype.hasOwnProperty.call(loopLabels, value);
 const count = (value: number | null | undefined) =>
   typeof value === 'number' && Number.isFinite(value) ? String(value) : '—';
+function platformHealth(health: SystemStatus['health']): ReactNode {
+  if (!health) return <Tag>未提供</Tag>;
+  switch (health.status) {
+    case 'healthy': return <Tag color="success">健康</Tag>;
+    case 'degraded': return <Tag color="warning">降级</Tag>;
+    case 'unavailable': return <Tag color="error">不可用</Tag>;
+    default: return <Tag>未知</Tag>;
+  }
+}
 function loopStatus(loop: SchedulerStatus | undefined, failure: string) {
   if (!loop) return '—';
   const failed = loop.status === 'stopped' || loop.status === 'error';
@@ -91,6 +100,7 @@ export function PlatformStatus({ status }: { status: SystemStatus }) {
   const knowledge = status.schedulers?.knowledge;
   const sections: Array<{ title: string; values: Array<[string, ReactNode]> }> = [
     { title: '平台版本与存储', values: [
+      ['平台健康', platformHealth(status.health)],
       ['数据库', <Tag color={status.database_status === 'ok' ? 'success' : 'error'}>{status.database_status === 'ok' ? '正常' : '不可用'}</Tag>],
       ['引擎', status.database_engine], ['结构版本', status.schema_revision ?? '未迁移'],
       ['检查时间', formatPlatformDateTime(status.checked_at)],

@@ -222,13 +222,21 @@ export function updateResource<T>(key: ResourceKey, updater: (data: T) => T): vo
   publish(entry, { ...entry.snapshot, data: next, fetching: !!entry.flight });
 }
 
+function invalidateEntry(entry: Entry): void {
+  cancel(entry);
+  entry.invalid = true;
+  const refresh = entry.observers.values().next().value;
+  if (refresh && !document.hidden && navigator.onLine) refresh();
+  else if (entry.snapshot.fetching) publish(entry, { ...entry.snapshot, fetching: false });
+}
+
+export function invalidateResource(key: ResourceKey): void {
+  const entry = entries.get(keyOf(key));
+  if (entry) invalidateEntry(entry);
+}
+
 export function invalidateResources(domains: readonly string[]): void {
   for (const entry of [...entries.values()]) {
-    if (!domains.includes(entry.domain)) continue;
-    cancel(entry);
-    entry.invalid = true;
-    const refresh = entry.observers.values().next().value;
-    if (refresh && !document.hidden && navigator.onLine) refresh();
-    else if (entry.snapshot.fetching) publish(entry, { ...entry.snapshot, fetching: false });
+    if (domains.includes(entry.domain)) invalidateEntry(entry);
   }
 }

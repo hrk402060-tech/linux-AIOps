@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { KnowledgeRoundStatus, KnowledgeSchedulerStatus, KnowledgeSyncRound, SystemStatus } from '../api/system';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
@@ -95,6 +95,31 @@ function scheduledRound(overrides: Partial<KnowledgeSyncRound> = {}): SystemStat
     }),
   });
 }
+
+it.each([
+  ['healthy', '健康'], ['degraded', '降级'], ['unavailable', '不可用'], ['unknown', '未知'],
+] as const)('shows independent platform health %s without changing round details', (status, label) => {
+  const payload = scheduledRound();
+  payload.health = { status, is_stale: false, stale_after_seconds: 300, last_observed_at: payload.checked_at };
+  render(<PlatformStatus status={payload} />);
+  expect(screen.getByText('平台健康').closest('tr')?.querySelector('.ant-tag')).toHaveTextContent(label);
+  expect(screen.getByText('数据库').closest('tr')).toHaveTextContent('正常');
+  expect(screen.getByText('部分成功')).toBeVisible();
+  expect(screen.getByText(formatPlatformDateTime('2026-12-18T01:00:01Z'))).toBeVisible();
+});
+
+it('does not assume healthy for a legacy response or an unrecognized health code', async () => {
+  const payload = platformStatus({ status: 'running', loop_status: 'running', last_success_at: null, last_error_at: null });
+  const request = vi.fn().mockResolvedValueOnce(Response.json(payload))
+    .mockResolvedValueOnce(Response.json({ ...payload, health: { status: 'future' } }));
+  vi.stubGlobal('fetch', request);
+  render(<SystemStatusPage />);
+  expect((await screen.findByText('平台健康')).closest('tr')).toHaveTextContent('未提供');
+  fireEvent.click(screen.getByRole('button', { name: '刷新平台状态' }));
+  await waitFor(() => expect(screen.getByText('平台健康').closest('tr')).toHaveTextContent('未知'));
+  expect(screen.getByText('同步结果暂不可用')).toBeVisible();
+  expect(screen.queryByText('健康')).toBeNull();
+});
 
 it('shows the last persisted round across the hour with actual counts, timestamps and independent loop state', () => {
   render(<PlatformStatus status={scheduledRound()} />);

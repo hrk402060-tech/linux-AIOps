@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Input, message, Select, Skeleton, Tabs, Tooltip } from 'antd';
 import { FileUp, Play, RefreshCw, Search } from 'lucide-react';
 
@@ -10,22 +10,45 @@ import {
 } from '../api/knowledge';
 import { KnowledgeImportDrawer } from '../components/KnowledgeImportDrawer';
 import { ApiError } from '../api/client';
-import { resourceGeneration } from '../hooks/resourceStore';
+import { invalidateResource, resourceGeneration } from '../hooks/resourceStore';
 import { LastSuccessfulRead } from '../components/ResourceFailure';
-import type { KnowledgeBackfill, KnowledgeImportPayload, KnowledgeRelease, KnowledgeSource } from '../types/knowledge';
+import type { KnowledgeBackfill, KnowledgeImportPayload, KnowledgeRelease, KnowledgeSource, KnowledgeSyncRun } from '../types/knowledge';
 import { usePageState, useResource } from '../hooks/useResource';
 import { AdvisoryTable, BackfillTable, CoverageTable, ReleaseTable, SourceTable, SyncRunTable } from '../components/KnowledgeTables';
 
+const statusPollMs = 30_000;
+
+function useRunUpdates(records: KnowledgeSyncRun[] | undefined) {
+  const previous = useRef<KnowledgeSyncRun[] | undefined>(undefined);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = records;
+    if (!before || !records || before === records) return;
+    const prior = new Map(before.map(item => [item.id, item]));
+    const changed = records.some(item => {
+      if (item.status !== 'completed' && item.status !== 'failed') return false;
+      const old = prior.get(item.id);
+      return old?.status !== item.status || old.finished_at !== item.finished_at;
+    });
+    // A previous summary request may predate the observed completion.
+    if (changed) {
+      for (const view of ['coverage', 'summary', 'sources']) invalidateResource(['knowledge', view]);
+    }
+  }, [records]);
+}
+
 function useKnowledgeData(tab: string) {
   const summary = useResource(['knowledge', 'summary'], getKnowledgeSummary);
-  const coverage = useResource(['knowledge', 'coverage'], getKnowledgeCoverage);
+  const coverage = useResource(['knowledge', 'coverage'], getKnowledgeCoverage,
+    { pollMs: data => tab === 'coverage' && data ? statusPollMs : 0 });
   const advisories = useResource(['knowledge', 'advisories'], getKnowledgeAdvisories,
     { enabled: tab === 'advisories', maxAgeMs: 60_000 });
   const sources = useResource(['knowledge', 'sources'], getKnowledgeSources, { enabled: tab === 'sources' });
   const releases = useResource(['knowledge', 'releases'], getKnowledgeReleases, { enabled: tab === 'releases' });
   const runs = useResource(['knowledge', 'sync-runs'], getKnowledgeSyncRuns,
     { enabled: tab === 'runs', volatile: true,
-      pollMs: data => data?.some(item => item.status === 'running') ? 5000 : 0 });
+      pollMs: data => !data ? 0 : data.some(item => item.status === 'running') ? 5000 : statusPollMs });
+  useRunUpdates(runs.data);
   const backfills = useResource(['knowledge', 'backfills'], getKnowledgeBackfills,
     { enabled: tab === 'backfills', volatile: true,
       pollMs: data => data?.some(item => ['queued', 'running'].includes(item.status)) ? 3000 : 0 });

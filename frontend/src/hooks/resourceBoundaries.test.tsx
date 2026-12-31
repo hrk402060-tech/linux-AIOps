@@ -3,13 +3,30 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { apiFetch, ApiError } from '../api/client';
 import { admin } from '../test/cmdbFixtures';
 import { warmPage } from './navigationData';
-import { prefetchResource, readResource, resetResources } from './resourceStore';
+import { invalidateResource, prefetchResource, readResource, resetResources } from './resourceStore';
 import { useResource } from './useResource';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('rejects a late result after targeted invalidation without rereading siblings', async () => {
+  let finish!: (value: string) => void;
+  const old = new Promise<string>(resolve => { finish = resolve; });
+  const load = vi.fn().mockReturnValueOnce(old).mockResolvedValue('current');
+  const sibling = vi.fn().mockResolvedValue('unchanged');
+  const key = ['knowledge', 'coverage'];
+  const { result } = renderHook(() => useResource(key, load));
+  renderHook(() => useResource(['knowledge', 'sync-runs'], sibling));
+  await act(async () => { invalidateResource(key); });
+  expect(load.mock.calls[0][0].aborted).toBe(true);
+  expect(result.current.data).toBe('current');
+  await act(async () => { finish('obsolete'); await old; });
+  expect(result.current.data).toBe('current');
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(sibling).toHaveBeenCalledOnce();
 });
 
 it('drops a view-only result after its last subscriber leaves', async () => {
