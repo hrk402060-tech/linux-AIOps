@@ -52,6 +52,60 @@ async function choose(name: string, option: string) {
   fireEvent.click((await screen.findAllByText(option)).at(-1)!);
 }
 
+describe('Helm 历史方案', () => {
+  const historical = { ...profile, action: 'helm', id: 'approved-3', label: '订单应用回退',
+    summary: `回退至指定已核验版本。目标来源 orders，sha256:${'a'.repeat(64)}。目标工单 order-3。目标修订 3，回退跨度 4 个修订。` };
+  const prior = { ...historical, id: 'approved-6', summary: '目标工单 order-6。目标修订 6，回退跨度 1 个修订。' };
+  beforeEach(() => { plans = [historical, prior]; });
+
+  it('同名方案按实际目标摘要区分，申请只引用选择的受信方案', async () => {
+    show();
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: '变更方案' }));
+    await waitFor(() => expect(screen.getByText(prior.summary)).toBeVisible());
+    fireEvent.click(screen.getByText(historical.summary));
+    const area = within(screen.getByRole('region', { name: '可用变更方案' }));
+    expect(area.getByText(historical.summary)).toBeVisible();
+    expect(area.getAllByRole('textbox')).toHaveLength(1);
+    fill('申请原因', '选择已核验的稳定版本');
+    fireEvent.click(button('提交申请'));
+    await screen.findByText(/申请已登记/);
+    expect(writes).toEqual([{ url: root, body: {
+      profile_id: historical.id, reason: '选择已核验的稳定版本', expected_revision: 5, request_id: expect.any(String),
+    } }]);
+  });
+
+  it('刷新后同编号的目标变化时清除选择，不能带旧原因申请新目标', async () => {
+    plans = [historical];
+    show();
+    await choose('变更方案', historical.label);
+    fill('申请原因', '仅允许回退到第三版');
+    plans = [{ ...historical, summary: prior.summary }];
+    fireEvent.click(button('刷新集群与方案'));
+    await waitFor(() => expect(screen.queryByLabelText('申请原因')).toBeNull());
+    expect(screen.queryByText('提交申请')).toBeNull();
+    expect(writes).toHaveLength(0);
+  });
+
+  it('历史不完整时仍可查看目标与原因，不能申请', async () => {
+    plans = [{ ...historical, available: false, reason: '历史修订链不完整' }];
+    show();
+    await choose('变更方案', historical.label);
+    expect(screen.getByText('历史修订链不完整')).toBeVisible();
+    expect(screen.queryByText('提交申请')).toBeNull();
+  });
+
+  it('工单和确认弹窗均展示审批时完整目标与摘要', async () => {
+    records = [{ ...approved, action: 'helm', label: historical.label, summary: historical.summary, profile_id: historical.id }];
+    show();
+    await open();
+    expect(screen.getByText(historical.summary)).toBeVisible();
+    fireEvent.click(button('执行变更'));
+    const modal = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(modal).getByText(/目标修订 3，回退跨度 4 个修订/)).toBeVisible());
+    expect(writes).toHaveLength(0);
+  });
+});
+
 describe('集群变更工单', () => {
   it('缺少现场配置时保留预检和记录，不展示提交按钮', async () => {
     plans = [];

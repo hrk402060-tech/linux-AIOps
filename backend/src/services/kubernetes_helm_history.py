@@ -46,14 +46,65 @@ def _matches(profile: Profile, plan: HelmPlan, row: Revision | None) -> bool:
     )
 
 
-def _previous(profile: Profile, plan: HelmPlan, row: Revision, parent: Revision | None) -> bool:
+History = list[tuple[Revision, Operation | None, Adoption | None]]
+
+
+def _chains(session: Session, cluster_id: str, uids: set[str]) -> dict[str, History]:
+    if not uids:
+        return {}
+    # Include broken links rather than filtering them out. A pending controller
+    # acknowledgement is not history until its operation completes verification.
+    query = select(Revision, Operation, Adoption).select_from(Revision).outerjoin(
+        Operation, Operation.id == Revision.operation_id,
+    ).outerjoin(Adoption, Adoption.operation_id == Revision.operation_id).where(
+        Revision.cluster_id == cluster_id, Revision.release_uid.in_(uids),
+        Revision.verified_at.is_not(None) | (Operation.status == "succeeded"),
+    ).order_by(Revision.release_uid, Revision.revision)
+    result: dict[str, History] = {}
+    for row, operation, adoption in session.execute(query):
+        result.setdefault(row.release_uid, []).append((row, operation, adoption))
+    return result
+
+
+def _continuous(row: Revision, op: Operation, adoption: Adoption | None, previous: Revision | None) -> bool:
+    if not previous:
+        if row.previous_id is not None:
+            return False
+        if op.action == "helm_adopt":
+            return bool(adoption and adoption.cluster_id == row.cluster_id and adoption.release_uid == row.release_uid)
+        return op.action == "helm" and not adoption and row.generation == row.revision == 1
     return bool(
-        parent and parent.scope_digest == profile.trust_digest and parent.release_uid == row.release_uid
-        and parent.namespace == row.namespace and parent.release == row.release
-        and parent.revision + 1 == row.revision and parent.generation + 1 == row.generation
-        and parent.repository == plan.repository and parent.repository_uid == plan.repository_uid
-        and parent.chart_digest == plan.chart_digest and parent.chart_version == plan.chart_version
+        op.action == "helm" and not adoption and row.previous_id == previous.operation_id
+        and row.revision == previous.revision + 1 and row.generation == previous.generation + 1
+        and row.repository != previous.repository and row.repository_uid != previous.repository_uid
+        and row.chart_digest != previous.chart_digest
     )
+
+
+def _rollback_target(plan: HelmPlan, head: Revision, chain: History) -> Revision | None:
+    if not chain or chain[-1][0].operation_id != head.operation_id:
+        return None
+    latest = chain[-1][1]
+    if latest is None:
+        return None
+    target_id = plan.rollback_operation_id or head.previous_id
+    previous = target = None
+    for row, op, adoption in chain:
+        if (not op or op.status != "succeeded" or op.cluster_id != head.cluster_id
+                or not op.reviewer_id or op.reviewer_id == op.requester_id or op.reviewer_revision is None
+                or op.cluster_revision != latest.cluster_revision or op.credential_revision != latest.credential_revision
+                or op.policy_digest != latest.policy_digest or row.verified_at is None or not row.spec_digest
+                or row.scope_digest != head.scope_digest or row.namespace != head.namespace or row.release != head.release
+                or not _continuous(row, op, adoption, previous)):
+            return None
+        if row.operation_id == target_id:
+            target = row
+        previous = row
+    if (not target or target.revision >= head.revision
+            or target.repository != plan.repository or target.repository_uid != plan.repository_uid
+            or target.chart_digest != plan.chart_digest or target.chart_version != plan.chart_version):
+        return None
+    return target
 
 
 def _exclude_existing(session: Session, cluster_id: str, profiles: dict[str, Profile]) -> None:
@@ -88,7 +139,9 @@ def bind_history(session: Session, cluster_id: str, profiles: dict[str, Profile]
     if not changes:
         return
     heads = _verified(session, cluster_id, {p.helm.current.operation_id for p in changes}, latest=True)
-    parents = _verified(session, cluster_id, {r.previous_id for r in heads.values() if r.previous_id}, latest=False)
+    chains = _chains(session, cluster_id, {
+        p.helm.current.release_uid for p in changes if p.helm.mode == "rollback"
+    })
     origins = _origins(session, cluster_id, heads)
     for profile in changes:
         plan = profile.helm
@@ -96,10 +149,17 @@ def bind_history(session: Session, cluster_id: str, profiles: dict[str, Profile]
         row = heads.get(plan.current.operation_id)
         if not row or not _matches(profile, plan, row):
             assigned = replace(profile, available=False, reason="原发布与本平台最近已核验修订不匹配，禁止接管")
-        elif plan.mode == "rollback" and not _previous(profile, plan, row, parents.get(row.previous_id or "")):
-            assigned = replace(profile, available=False, reason="回退仅允许直接上一条已核验的来源和版本")
         else:
             assigned = replace(profile, verified_spec=row.spec_digest, origin=origins.get(row.release_uid))
+            if plan.mode == "rollback":
+                target = _rollback_target(plan, row, chains.get(row.release_uid, []))
+                if not target:
+                    reason = ("目标工单未通过连续审批历史或来源核验" if plan.rollback_operation_id
+                              else "未指定历史工单，只能回退至连续核验的直接上一版本")
+                    assigned = replace(profile, available=False, reason=reason)
+                elif plan.rollback_operation_id:
+                    detail = f"目标修订 {target.revision}，回退跨度 {row.revision - target.revision} 个修订。"
+                    assigned = replace(assigned, summary=profile.summary + detail)
         profiles[profile.id] = assigned
 
 

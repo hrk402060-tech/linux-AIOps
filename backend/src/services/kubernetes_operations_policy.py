@@ -65,6 +65,9 @@ class Scope:
 
     def bound(self, row: Operation) -> bool:
         item = self.plans.get(row.profile_id)
+        if item and getattr(getattr(item, "helm", None), "rollback_operation_id", None):
+            if row.summary != item.summary or row.label != item.label:
+                return False
         return bool(
             self.digest and item and item.available and item.action == row.action
             and item.digest == row.profile_digest and row.policy_digest == self.digest

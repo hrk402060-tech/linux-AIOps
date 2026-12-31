@@ -39,9 +39,50 @@ export interface ColdReport {
   inventory_sha256: string;
 }
 
-type ColdRecovery =
+type EvidenceStatus = 'not_configured' | 'partial' | 'verified' | 'error';
+interface EvidenceStep {
+  key: string; label: string; status: 'verified' | 'pending'; detail: string; checked_at: string | null;
+}
+export interface RecoveryPath { status: EvidenceStatus; steps: EvidenceStep[]; reason?: string }
+export interface Continuity { status: EvidenceStatus; rebuild: RecoveryPath; migration: RecoveryPath; reason?: string }
+const stepKeys = ['target', 'backup', 'restore', 'volumes', 'workloads', 'read_write', 'handover'];
+const malformed = '回执信息不完整，请核对步骤与核验时间';
+
+function validPath(path: RecoveryPath): boolean {
+  if (!path || !Array.isArray(path.steps) || (path.reason != null && typeof path.reason !== 'string')) return false;
+  if (path.status === 'not_configured' || path.status === 'error') return !path.steps.length;
+  if (path.steps.length !== stepKeys.length) return false;
+  let pending = false;
+  let previous = -Infinity;
+  for (const [index, step] of path.steps.entries()) {
+    if (!step || step.key !== stepKeys[index] || typeof step.label !== 'string' || !step.label.trim()
+      || typeof step.detail !== 'string') return false;
+    if (step.status === 'pending' && step.checked_at === null) {
+      pending = true;
+      continue;
+    }
+    if (pending || step.status !== 'verified' || typeof step.checked_at !== 'string') return false;
+    const at = Date.parse(step.checked_at);
+    if (!Number.isFinite(at) || at < previous) return false;
+    previous = at;
+  }
+  return path.status === (pending ? 'partial' : 'verified');
+}
+
+function continuityOf(data?: Continuity): Continuity | undefined {
+  if (data === undefined) return undefined;
+  const checked = (path: RecoveryPath) => validPath(path) ? path : { status: 'error' as const, steps: [], reason: malformed };
+  const rebuild = checked(data?.rebuild);
+  const migration = checked(data?.migration);
+  const status = rebuild.status === 'error' || migration.status === 'error' ? 'error'
+    : rebuild.status === migration.status ? rebuild.status : 'partial';
+  if (status !== 'error' && data?.status !== status) return { status: 'error', reason: malformed, rebuild, migration };
+  return { rebuild, migration, status, reason: typeof data?.reason === 'string' ? data.reason : undefined };
+}
+
+type ColdRecovery = { continuity?: Continuity } & (
   | { status: 'unconfigured' | 'invalid'; reason: string; report: null; obsolete?: boolean }
-  | { status: 'archived' | 'restored'; reason: string; report: ColdReport };
+  | { status: 'archived' | 'restored'; reason: string; report: ColdReport });
 
 export async function getColdRecovery(cluster: string, revision: number, signal: AbortSignal): Promise<ColdRecovery> {
   const obsolete: ColdRecovery = { status: 'invalid', reason: '集群配置已变化，请刷新集群后重试', report: null, obsolete: true };
@@ -57,8 +98,9 @@ export async function getColdRecovery(cluster: string, revision: number, signal:
   }
   const invalid: ColdRecovery = { status: 'invalid', reason: '冷备报告信息不完整，请核对离线清册', report: null };
   if (!data || typeof data.reason !== 'string') return invalid;
+  const continuity = continuityOf(data.continuity);
   if (data.status === 'unconfigured' || data.status === 'invalid') {
-    return { status: data.status, reason: data.reason, report: null };
+    return { status: data.status, reason: data.reason, report: null, continuity };
   }
   const r = data.report;
   if (!r || !['archived', 'restored'].includes(data.status)) return invalid;
@@ -71,7 +113,7 @@ export async function getColdRecovery(cluster: string, revision: number, signal:
     || !Number.isFinite(Date.parse(r.archived_at))
     || (data.status === 'restored' ? !r.restored_at || !Number.isFinite(Date.parse(r.restored_at))
       : r.restored_at !== null)) return invalid;
-  return data;
+  return { ...data, continuity };
 }
 
 export function listBackups(cluster: string, offset: number, signal: AbortSignal) {

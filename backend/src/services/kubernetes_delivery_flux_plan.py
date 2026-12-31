@@ -70,12 +70,18 @@ class HelmPlan(HelmTarget):
     action: Literal["helm"]
     mode: Literal["install", "upgrade", "rollback"] = "install"
     current: CurrentRelease | None = None
+    rollback_operation_id: UID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_transition(self) -> Self:
         if (self.mode == "install") != (self.current is None):
             raise ValueError("仅升级和回退必须绑定已核验的当前发布")
         old = self.current
+        if "rollback_operation_id" in self.model_fields_set and (
+            self.mode != "rollback" or not old or not self.rollback_operation_id
+            or self.rollback_operation_id == old.operation_id
+        ):
+            raise ValueError("仅回退方案可指定不同于当前工单的历史工单编号")
         if not old:
             return self
         if (self.repository == old.repository or self.repository_uid == old.repository_uid
@@ -94,7 +100,11 @@ class HelmPlan(HelmTarget):
             return (f"安装 {self.namespace}/{self.release}，来源 {self.repository}，"
                     f"版本 {self.chart_version}，{self.chart_digest}；不替换已有发布。")
         verb = "升级" if self.mode == "upgrade" else "回退至上一已核验版本"
+        target = ""
+        if self.rollback_operation_id:
+            verb = "回退至指定已核验版本"
+            target = f"目标工单 {self.rollback_operation_id}。"
         return (f"{verb} {self.namespace}/{self.release}，UID {old.release_uid}，"
                 f"代次 {old.generation}，修订 {old.revision}，前序工单 {old.operation_id}。"
                 f"原来源 {old.repository} ({old.repository_uid})，{old.chart_version}，{old.chart_digest}；"
-                f"目标来源 {self.repository} ({self.repository_uid})，{self.chart_version}，{self.chart_digest}。")
+                f"目标来源 {self.repository} ({self.repository_uid})，{self.chart_version}，{self.chart_digest}。{target}")

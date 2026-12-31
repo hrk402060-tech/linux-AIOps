@@ -60,6 +60,7 @@ describe('预检与工单衔接', () => {
     tab('变更预检');
     await choose('目标集群', '乙集群');
     await choose('变更类型', 'Helm 预检');
+    expect(screen.getByText(/已核验的历史版本.*目标修订.*来源摘要/)).toBeVisible();
     reads.length = 0;
     fireEvent.click(button('前往变更工单'));
     await screen.findByText('暂无变更记录');

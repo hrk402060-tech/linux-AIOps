@@ -1,11 +1,17 @@
 """Read the operator-published, redacted result only; never mount images here."""
 from pathlib import Path
 
+from src.services import kubernetes_continuity
 from src.services.kubernetes_cold_inventory import Receipt
 from src.services.kubernetes_cold_media import read_small
 
 
 def status(root: str, cluster_id: str, revision: int) -> dict[str, object]:
+    return {**_media_status(root, cluster_id, revision),
+            "continuity": kubernetes_continuity.status(root, cluster_id, revision)}
+
+
+def _media_status(root: str, cluster_id: str, revision: int) -> dict[str, object]:
     directory = Path(root) / cluster_id / ".cold-recovery"
     try:
         if not Path(root).is_absolute():

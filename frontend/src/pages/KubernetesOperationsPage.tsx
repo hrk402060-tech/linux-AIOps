@@ -114,15 +114,35 @@ function useProfiles(cluster: KubernetesCluster) {
     signal => getOperationProfiles(cluster.id, signal), { staleMs: 0, maxAgeMs: 30_000, volatile: true });
 }
 
+function PlanPicker({ items, plan, busy, select }: {
+  items: OperationProfile[]; plan?: OperationProfile; busy: boolean; select: (plan: OperationProfile) => void;
+}) {
+  const helm = items.some(item => item.action === 'helm');
+  const [open, setOpen] = useState(false);
+  return <Select aria-label="变更方案" placeholder="选择变更方案" disabled={busy}
+    className={`k8s-operation-select${helm ? ' k8s-helm-select' : ''}`} value={plan?.id}
+    virtual={!helm} onOpenChange={setOpen} listHeight={helm ? 350 : 256} onChange={id => {
+      const next = items.find(item => item.id === id);
+      if (next) select(next);
+    }}
+    options={items.map(item => ({ value: item.id, label: item.label, profile: item }))}
+    optionRender={({ data: { profile } }) => <div className="k8s-plan-option">
+      <Tag>{actionName[profile.action]}</Tag><span>{profile.label}</span>
+      {!profile.available && <Tag color="warning">不可申请</Tag>}
+      {open && profile.action === 'helm' && <small>{profile.summary}</small>}
+    </div>} />;
+}
+
 function Profiles({ cluster, initialAction, onPreflight, query, write, disabled, busy, unavailable }: OrderContext & {
   query: ReturnType<typeof useProfiles>;
   write: WriteOperation; disabled: boolean; busy: boolean; unavailable: boolean;
 }) {
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<OperationProfile>();
   const [action, setAction] = useState<OperationAction | undefined>(initialAction);
   const items = query.data?.items.filter(item => !action || item.action === action
     || (action === 'helm' && item.action === 'helm_adopt'));
-  const plan = items?.find(item => item.id === selected);
+  const plan = items?.find(item => item.id === selected?.id && item.action === selected.action && item.summary === selected.summary);
+  useEffect(() => { if (selected && !plan) setSelected(undefined); }, [selected, plan]);
   return <section aria-label="可用变更方案">
     <Space wrap className="k8s-operation-filter">
       <Select<OperationAction> aria-label="方案类型" placeholder="全部变更类型" allowClear value={action}
@@ -137,10 +157,7 @@ function Profiles({ cluster, initialAction, onPreflight, query, write, disabled,
       description="缺少受信方案或可用执行环境，请联系平台管理员。" />}
     {action && !!query.data?.items.length && !items?.length && <Alert type="info" showIcon
       message={`${actionName[action]}没有匹配的变更方案`} />}
-    {!!items?.length && <Select aria-label="变更方案" placeholder="选择变更方案" disabled={busy}
-      className="k8s-operation-select" value={plan?.id} onChange={setSelected}
-      options={items.map(item => ({ value: item.id, label: item.label, action: item.action }))}
-      optionRender={option => <><Tag>{actionName[option.data.action]}</Tag>{option.label}</>} />}
+    {!!items?.length && <PlanPicker items={items} plan={plan} select={setSelected} busy={busy} />}
     {plan && <Application key={`${plan.action}:${plan.id}:${plan.summary}`} profile={plan} revision={cluster.revision}
       write={write} busy={busy} disabled={disabled || !!query.error || query.refreshing} />}
   </section>;

@@ -43,7 +43,24 @@
 .k8s-helm-approval-actions .ant-input { width: 140px; max-width: 100%; }
 .k8s-backup-registry { display: grid; gap: 10px; min-width: 0; padding-top: 12px; border-top: 1px solid #e5e9e7; }
 .k8s-backup-row { display: grid; gap: 6px; border-top: 1px solid #eef1ef; padding: 8px 0; overflow-wrap: anywhere; }
+.k8s-continuity {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  margin-top: 12px; gap: 16px 32px; overflow-wrap: anywhere;
+}
+.k8s-continuity ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.k8s-continuity li {
+  display: grid; grid-template-columns: minmax(70px, 1fr) auto minmax(134px, 1.5fr);
+  gap: 4px 12px; align-items: center; border-top: 1px solid #e5e9e7; padding: 8px 0;
+}
+.k8s-continuity .ant-tag { margin: 0; }
+.k8s-continuity time, .k8s-continuity small, .k8s-continuity p { color: #536577; font-size: 13px; }
+.k8s-continuity time { text-align: right; }
+.k8s-continuity small { grid-column: 1 / -1; }
 .k8s-operations .k8s-operation-select { width: 320px; max-width: 100%; }
+.k8s-operations .k8s-helm-select { width: min(100%, 670px); }
+.k8s-plan-option { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
+.k8s-plan-option small { display: block; margin: 5px 0; font-size: 13px; color: #536577; }
+.k8s-plan-option span + .ant-tag { margin-left: 8px; }
 .k8s-operation-filter { display: flex; margin-bottom: 10px; }
 .k8s-operation-filter .ant-select { width: 180px; }
 .k8s-operation-summary { overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.7; }

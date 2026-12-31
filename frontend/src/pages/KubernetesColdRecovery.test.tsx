@@ -39,6 +39,18 @@ function openDraft() {
   return input;
 }
 
+const keys = ['target', 'backup', 'restore', 'volumes', 'workloads', 'read_write', 'handover'];
+const evidence = (confirmed: number) => ({
+  status: confirmed === 7 ? 'verified' : 'partial',
+  steps: keys.map((key, index) => ({
+    key, label: `步骤 ${index + 1}`, detail: `核对说明 ${index + 1}`,
+    status: index < confirmed ? 'verified' : 'pending',
+    checked_at: index < confirmed ? '2026-12-31T02:30:00Z' : null,
+  })),
+});
+const withEvidence = (continuity: unknown) =>
+  Response.json({ status: 'restored', report, reason: '', continuity });
+
 describe('整集群冷备与登记记录', { timeout: 25_000 }, () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -48,6 +60,48 @@ describe('整集群冷备与登记记录', { timeout: 25_000 }, () => {
     targets.mockImplementation(async () => Response.json({ items: [cluster], total: 1 }));
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('重建与迁移证据各自计数，未核验的步骤不补时间', async () => {
+    cold.mockResolvedValueOnce(withEvidence({ status: 'partial', rebuild: evidence(7), migration: evidence(2) }));
+    render(registry());
+    const rebuild = within(await panel().findByRole('region', { name: '集群重建' }));
+    const migration = within(panel().getByRole('region', { name: '集群迁移' }));
+    expect(rebuild.getByText('7 / 7 项已核验')).toBeVisible();
+    expect(migration.getByText('2 / 7 项已核验')).toBeVisible();
+    expect(migration.getAllByText('待核验')).toHaveLength(5);
+    expect(migration.getByText('核对说明 7')).toBeVisible();
+    expect(migration.getAllByRole('time')).toHaveLength(2);
+    expect(cold).toHaveBeenCalledTimes(1);
+  });
+
+  it('未配置和回执错误相互独立，后续刷新不会继续展示旧证据', async () => {
+    cold.mockResolvedValueOnce(withEvidence({ status: 'verified', rebuild: evidence(7), migration: evidence(7) }));
+    render(registry());
+    await panel().findByText('重建与迁移回执均已核验');
+    expect(panel().queryByText(/业务.*待验收/)).toBeNull();
+    cold.mockResolvedValueOnce(Response.json({
+      status: 'unconfigured', reason: '未登记冷备清册', report: null,
+      continuity: { status: 'error', rebuild: { status: 'not_configured', steps: [] },
+        migration: { status: 'error', reason: '迁移回执与修订不符', steps: [] } },
+    }));
+    refresh();
+    expect(await panel().findByText('迁移回执与修订不符')).toBeVisible();
+    expect(within(panel().getByRole('region', { name: '集群重建' })).getByText('未配置')).toBeVisible();
+    expect(panel().queryByText('7 / 7 项已核验')).toBeNull();
+  });
+
+  it.each(['missing', 'duplicate', 'time', 'status'])('拒绝不完整或自相矛盾的通过回执：%s', async problem => {
+    const rebuild = evidence(7);
+    if (problem === 'missing') rebuild.steps.pop();
+    if (problem === 'duplicate') rebuild.steps[1].key = 'target';
+    if (problem === 'time') rebuild.steps[1].checked_at = 'invalid';
+    if (problem === 'status') rebuild.steps[1].status = 'pending';
+    cold.mockResolvedValueOnce(withEvidence({ status: 'verified', rebuild, migration: evidence(7) }));
+    render(registry());
+    expect(await panel().findByText(/回执信息不完整/)).toBeVisible();
+    expect(panel().queryByText('重建与迁移回执均已核验')).toBeNull();
+    expect(panel().getByText(report.bundle_id)).toBeVisible();
+  });
 
   it('按集群和修订查询，仅确认隔离介质还原，不声称实际业务恢复', async () => {
     render(registry());
