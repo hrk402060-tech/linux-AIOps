@@ -18,7 +18,7 @@ export function hasReadOnlyEvidence(analysis: ExternalAlert['latest_analysis'] |
     && evidencePolicies.has(analysis.policy_version ?? ''));
 }
 
-export function AlertWorkflow({ alert, recordCount }: { alert: ExternalAlert; recordCount: number }) {
+export function AlertWorkflow({ alert, recordCount }: { alert: ExternalAlert; recordCount?: number }) {
   const analysis = alert.latest_analysis;
   const authorizationBlocked = !analysis || analysis.error_code === 'diagnostic_authorization_required';
   const currentEvidence = hasReadOnlyEvidence(analysis);
@@ -44,7 +44,8 @@ export function AlertWorkflow({ alert, recordCount }: { alert: ExternalAlert; re
     { name: '管理员通知', icon: Bell, ...getNotificationStage(alert.notification_summary, analysis, Boolean(activeJob)) },
     { name: '人工处理', value: treatment, detail: '以人工处置记录为准', icon: UserRound, tone: alert.status === 'open' ? 'pending' : 'active' },
     { name: '恢复验证', value: alert.latest_recovery ? recoveryLabels[alert.latest_recovery.status] : '待验证', detail: alert.latest_recovery?.last_evaluation?.summary ?? '尚无监控或拨测恢复证据', icon: Activity, tone: alert.latest_recovery?.status === 'verified' ? 'complete' : ['failed', 'blocked'].includes(alert.latest_recovery?.status ?? '') ? 'blocked' : 'pending' },
-    { name: '处理记录', value: `${recordCount} 条记录`, detail: '操作人、时间及关联证据', icon: ClipboardList, tone: 'complete' },
+    { name: '处理记录', value: recordCount === undefined ? '—' : `${recordCount} 条记录`,
+      detail: '操作人、时间及关联证据', icon: ClipboardList, tone: recordCount === undefined ? 'pending' : 'complete' },
   ];
   return <section className="alert-workflow" aria-label="告警处置流程">
     <div className="alert-workflow-heading"><h3>处置流程</h3>{previewOnly ? <span className="alert-preview-label">演示告警 · 非生产证据</span> : null}</div>

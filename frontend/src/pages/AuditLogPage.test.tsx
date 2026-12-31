@@ -6,6 +6,53 @@ import { usePageState } from '../hooks/useResource';
 import { applyPlatformPreferences, defaultPlatformPreferences } from '../utils/platformPreferences';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('submits the operator and exact action together from either field and resets pagination', async () => {
+  const request = vi.fn(async (url: string) => {
+    const params = new URL(url, 'http://example.test').searchParams;
+    const target = `${params.get('operator')}:${params.get('action')}:${params.get('page')}`;
+    return Response.json({ total: 44, items: [{ id: target, target, source: 'report' }] });
+  });
+  vi.stubGlobal('fetch', request);
+  render(<AuditLogPage />);
+  fireEvent.click(await screen.findByTitle('2'));
+  await screen.findByText('null:null:2');
+  const operator = screen.getByLabelText('审计操作人');
+  const action = screen.getByLabelText('审计动作');
+  fireEvent.change(operator, { target: { value: ' alice ' } });
+  fireEvent.change(action, { target: { value: ' downloaded ' } });
+  expect(request).toHaveBeenCalledTimes(2);
+  fireEvent.keyDown(action, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  expect(new URL(request.mock.calls.at(-1)![0], 'http://example.test').searchParams.get('operator')).toBe('alice');
+  await screen.findByText('alice:downloaded:1');
+  fireEvent.change(operator, { target: { value: 'bob' } });
+  fireEvent.change(action, { target: { value: '' } });
+  fireEvent.keyDown(operator, { key: 'Enter', code: 'Enter', keyCode: 13 });
+  await screen.findByText('bob:null:1');
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
+it('keeps pending search terms separate from confirmed rows when returning and refreshing', async () => {
+  const request = vi.fn(async (url: string) => {
+    const target = new URL(url, 'http://example.test').searchParams.get('action') ?? 'original';
+    return Response.json({ total: 1, items: [{ id: target, target, source: 'report' }] });
+  });
+  vi.stubGlobal('fetch', request);
+  const first = render(<AuditLogPage />);
+  await screen.findByText('original');
+  fireEvent.change(screen.getByLabelText('审计动作'), { target: { value: 'changed' } });
+  first.unmount();
+  render(<AuditLogPage />);
+  expect(screen.getByLabelText('审计动作')).toHaveValue('changed');
+  expect(screen.getByText('original')).toBeVisible();
+  fireEvent.click(screen.getByLabelText('刷新审计日志'));
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect(request.mock.calls[1][0]).toEqual(request.mock.calls[0][0]);
+  fireEvent.click(screen.getByRole('button', { name: '查询审计日志' }));
+  expect(await screen.findByText('changed')).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(3);
+});
 it('marks an undated legacy entry without presenting a made-up local time', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ total: 1, items: [{
     id: 'old', source: 'report', action: 'created', occurred_at: '0001-01-01T00:00:00+00:00',

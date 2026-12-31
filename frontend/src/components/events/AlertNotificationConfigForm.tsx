@@ -1,7 +1,9 @@
 import { formatPlatformDateTime } from '../../utils/platformPreferences';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Button, Descriptions, Form, Input, InputNumber, Select, Switch, Tag, message } from 'antd';
 import { Save } from 'lucide-react';
+import { ApiError } from '../../api/client';
+import { denyResource, resourceGeneration } from '../../hooks/resourceStore';
 import {
   saveAlertNotificationConfig, type AlertNotificationConfig, type AlertNotificationConfigInput,
 } from '../../api/alertNotifications';
@@ -26,22 +28,28 @@ interface EditableConfigProps {
   onSaved: (next: AlertNotificationConfig) => void;
   onEdit?: () => void;
   disabled?: boolean;
+  saveBlocked?: boolean;
+  tools?: ReactNode;
 }
 
 export function AlertNotificationConfigForm({ writable, ...props }: EditableConfigProps & { writable: boolean }) {
-  return writable ? <EditableConfigForm {...props} /> : <ReadOnlyConfig config={props.config} />;
+  return writable ? <EditableConfigForm {...props} /> : <ReadOnlyConfig config={props.config} tools={props.tools} />;
 }
 
-function EditableConfigForm({ config, onSaved, onEdit, disabled }: EditableConfigProps) {
+function EditableConfigForm({ config, onSaved, onEdit, disabled, saveBlocked, tools }: EditableConfigProps) {
   const [form] = Form.useForm<ConfigValues>();
   const enabled = Form.useWatch('enabled', form) ?? config.enabled;
   const username = Form.useWatch('username', form) ?? config.username;
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const [messages, holder] = message.useMessage();
-  useEffect(() => { form.setFieldsValue({ ...config, recipients: config.recipients.join('\n'), password: '' }); }, [config, form]);
+  const session = useRef(resourceGeneration());
+  const live = useRef(true);
+  useLayoutEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useLayoutEffect(() => { form.setFieldsValue({ ...config, recipients: config.recipients.join('\n'), password: '' }); }, [config, form]);
+  const current = () => live.current && resourceGeneration() === session.current;
   const save = async (values: ConfigValues) => {
-    if (inFlight.current || disabled) return;
+    if (!current() || inFlight.current || disabled || saveBlocked) return;
     inFlight.current = true; setSaving(true);
     const payload: AlertNotificationConfigInput = {
       enabled: values.enabled, port: values.port, security: values.security,
@@ -53,14 +61,19 @@ function EditableConfigForm({ config, onSaved, onEdit, disabled }: EditableConfi
     };
     try {
       const next = await saveAlertNotificationConfig(payload);
+      if (!current()) return;
       form.setFieldValue('password', ''); onSaved(next);
       messages.success(next.enabled ? '通知配置已保存' : '通知通道已停用，历史记录保留');
-    } catch (error) { messages.error(error instanceof Error ? error.message : '通知配置保存失败'); }
-    finally { inFlight.current = false; setSaving(false); }
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiError && [401, 403].includes(error.status)) {
+        denyResource('alert-notification-config', error);
+      } else messages.error(error instanceof Error ? error.message : '通知配置保存失败');
+    } finally { inFlight.current = false; if (current()) setSaving(false); }
   };
   return <section className="notification-config-section">{holder}
-    <h3>管理员通知通道 <ChannelState config={config} /></h3>
-    <Form form={form} layout="vertical" onValuesChange={onEdit} onFinish={(values) => void save(values)}
+    <h3>管理员通知通道 <ChannelState config={config} />{tools}</h3>
+    <Form form={form} layout="vertical" autoComplete="off" clearOnDestroy onValuesChange={onEdit} onFinish={(values) => void save(values)}
       disabled={saving || disabled} className="notification-config-form">
       <Form.Item name="enabled" label="通知通道" valuePropName="checked"><Switch aria-label="通知通道启用状态" checkedChildren="启用" unCheckedChildren="停用" /></Form.Item>
       <div className="notification-config-grid">
@@ -79,7 +92,7 @@ function EditableConfigForm({ config, onSaved, onEdit, disabled }: EditableConfi
         if (items.length > 20) return Promise.reject(new Error('最多配置 20 个收件人'));
         return items.every((item) => validAddress(item) && headerSafe(item)) ? Promise.resolve() : Promise.reject(new Error('收件人邮箱格式不正确'));
       } }]}><Input.TextArea aria-label="收件人" rows={3} maxLength={5200} /></Form.Item>
-      <div className="notification-config-actions"><span>{config.password_configured ? '已保存密码；留空保留原密码' : 'SMTP 密码未配置'}</span><Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={saving}>保存通知配置</Button></div>
+      <div className="notification-config-actions"><span>{config.password_configured ? '已保存密码；留空保留原密码' : 'SMTP 密码未配置'}</span><Button type="primary" htmlType="submit" icon={<Save size={16} />} disabled={disabled || saveBlocked || saving} loading={saving}>保存通知配置</Button></div>
     </Form>
     {!config.enabled && config.configured ? <Alert type="warning" showIcon message="通知通道已停用，待发送记录保留" /> : null}
   </section>;
@@ -88,9 +101,9 @@ function ChannelState({ config }: { config: AlertNotificationConfig }) {
   return <Tag color={config.configured && config.enabled ? 'green' : 'gold'}>{!config.configured ? '未配置' : config.enabled ? '已启用' : '已停用'}</Tag>;
 }
 
-function ReadOnlyConfig({ config }: { config: AlertNotificationConfig }) {
+function ReadOnlyConfig({ config, tools }: Pick<EditableConfigProps, 'config' | 'tools'>) {
   return <section className="notification-config-section">
-    <h3>管理员通知通道 <ChannelState config={config} /></h3>
+    <h3>管理员通知通道 <ChannelState config={config} />{tools}</h3>
     <Descriptions size="small" column={{ xs: 1, sm: 2 }} items={[
       { key: 'host', label: 'SMTP 服务器', children: config.host || '未配置' },
       { key: 'port', label: '端口 / TLS', children: `${config.port} / ${config.security === 'ssl' ? 'SSL/TLS' : 'STARTTLS'}` },

@@ -21,7 +21,6 @@ const exceptions = {
   // Identity checks and permission-specific settings.
   'components/AccessGate.tsx': { getIdentityOptions: 1 },
   'components/IdentityMfaGate.tsx': { getIdentityMfaStatus: 1 },
-  'components/events/AlertNotificationsTab.tsx': { getAlertNotificationConfig: 1 },
   'components/events/DiagnosticGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/DiagnosticGrantsTab.tsx': { getDiagnosticGrants: 1, getAssets: 1, getDiagnosticGrantAudit: 1 },
   'components/events/DockerGrantForm.tsx': { getDiagnosticGrants: 1 },
@@ -29,7 +28,6 @@ const exceptions = {
   'components/events/MySQLGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/RabbitMQGrantForm.tsx': { getDiagnosticGrants: 1 },
   'components/events/RedisGrantForm.tsx': { getDiagnosticGrants: 1 },
-  'components/events/useExternalAlertData.ts': { getExternalAlert: 1, getAlertTimeline: 1, getAlertAnalyses: 1 },
   'components/settings/StorageSettingsPanel.tsx': { getCleanupPreview: 1 },
 };
 

@@ -80,8 +80,8 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
   const [messages, holder] = message.useMessage();
   const readOnly = !canAccessPage(currentUser, 'alerts', 'write');
   const {
-    data, detail, loading: cold, refreshing, error, updatedAt, authoritative, detailLoading, detailAuthoritative,
-    load, refresh, refreshDetail, showDetail, closeDetail, page, requestedPage, setPage,
+    data, detail, detailOpen, sections, loading: cold, refreshing, error, updatedAt, authoritative, detailLoading, detailAuthoritative,
+    load, refresh, showDetail, closeDetail, page, requestedPage, setPage,
   }
     = useExternalAlertData(serverFilters, scoped ? null : 'alerts:page', (text) => messages.error(text));
   const loading = cold || operationLoading;
@@ -113,7 +113,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     try {
       await updateExternalAlertStatus(advanceTarget.id, targetStatus, note.trim());
       messages.success(`告警已推进至${statusLabels[targetStatus]}`);
-      setAdvanceTarget(null); setNote(''); await refreshDetail();
+      setAdvanceTarget(null); setNote('');
     } catch (error) { messages.error(error instanceof Error ? error.message : '状态推进失败'); }
     finally { operationPending.current = false; setOperationLoading(false); }
   };
@@ -123,7 +123,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
     try {
       await createIncidentFromAlert(incidentTarget.id, note.trim());
       messages.success('已人工转为故障并保留关联证据');
-      setIncidentTarget(null); setNote(''); await refreshDetail();
+      setIncidentTarget(null); setNote('');
     } catch (error) { messages.error(error instanceof Error ? error.message : '转故障失败'); }
     finally { operationPending.current = false; setOperationLoading(false); }
   };
@@ -159,7 +159,7 @@ export function ExternalAlertsTab({ currentUser, initialAssetId, initialAlertId,
       { title: '接收时间', dataIndex: 'received_at', width: 150, render: (value: string) => formatPlatformDateTime(value) },
       { title: '操作', fixed: 'right', width: readOnly ? 70 : 190, render: (_, item) => <Space size={4}><Button aria-label={`查看 ${item.title}`} icon={<Eye size={16} />} onClick={() => void showDetail(item)} />{!readOnly ? <><Button aria-label={`研判 ${item.title}`} disabled={loading || !authoritative || isActiveDiagnosticJob(item.latest_job)} icon={<Brain size={16} />} onClick={() => setDiagnosticTarget({ kind: 'enqueue', alert: item })} /><Button aria-label={`推进 ${item.title}`} disabled={!nextStatus[item.status]} icon={<StepForward size={16} />} onClick={() => { setAdvanceTarget(item); setNote(''); }} /><Button aria-label={`转为故障 ${item.title}`} disabled={Boolean(item.incident_id)} icon={<TicketCheck size={16} />} onClick={() => { setIncidentTarget(item); setNote(''); }} /></> : null}</Space> },
     ]} /></div>
-    <AlertDetailDrawer detail={detail} currentUser={currentUser} onClose={closeDetail}
+    <AlertDetailDrawer detail={detail} open={detailOpen} sections={sections} currentUser={currentUser} onClose={closeDetail}
       onOpenConfiguration={onOpenConfiguration}
       onOpenIncidents={onOpenIncidents}
       actionsDisabled={loading || refreshing || !authoritative || detailLoading || !detailAuthoritative}
@@ -186,7 +186,8 @@ function formatEvidence(value: unknown) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
-function AlertDetailDrawer({ detail, currentUser, onClose, onUpdated, onCancelJob, onAnalysisPage, onAdvance, onIncident, actionsDisabled, onOpenTerminal, onOpenIncidents, onOpenConfiguration, terminalAssetEnabled }: {
+function AlertDetailDrawer({ detail, open, sections, currentUser, onClose, onUpdated, onCancelJob, onAnalysisPage, onAdvance, onIncident, actionsDisabled, onOpenTerminal, onOpenIncidents, onOpenConfiguration, terminalAssetEnabled }: {
+  open: boolean; sections: ReturnType<typeof useExternalAlertData>['sections'];
   detail: AlertDetail | null; currentUser: Pick<AuthUser, 'role' | 'permissions'>; onClose: () => void; onUpdated: () => void;
   onAdvance: (alert: ExternalAlert) => void; onIncident: (alert: ExternalAlert) => void;
   actionsDisabled: boolean;
@@ -204,9 +205,11 @@ function AlertDetailDrawer({ detail, currentUser, onClose, onUpdated, onCancelJo
     : hasReadOnlyEvidence(analysis) ? '固定只读动作形成采集证据，不能独立证明根因或已恢复；处理仍需人工确认。'
     : '专用只读授权和服务连接器尚未配置；历史研判结果不代表已获得授权。';
   const evidence = Object.entries(analysis?.evidence ?? {});
-  return <Drawer title={alert ? `${alert.title} · 研判详情` : '告警研判详情'} open={detail !== null} onClose={onClose} width="min(680px, 100vw)">
+  return <Drawer title={alert ? `${alert.title} · 研判详情` : '告警研判详情'} open={open} onClose={onClose} width="min(680px, 100vw)">
+    {open && <ResourceFailure title="告警详情" {...sections.main} retained={!!alert} />}
+    {open && sections.main.loading && <Skeleton active title={false} paragraph={{ rows: 5 }} />}
     {alert ? <div className="alert-detail">
-      <AlertWorkflow alert={alert} recordCount={detail.timeline.length} />
+      <AlertWorkflow alert={alert} recordCount={detail.timeline?.length} />
       <Space wrap style={{ margin: '12px 0' }}>
         {currentUser.role === 'admin' && onOpenConfiguration ? <>
           <Button icon={<KeyRound size={15} />} disabled={actionsDisabled || !terminalAssetEnabled}
@@ -234,9 +237,31 @@ function AlertDetailDrawer({ detail, currentUser, onClose, onUpdated, onCancelJo
       <section><Typography.Title level={5}>局限</Typography.Title><Alert type="warning" showIcon message={limitation} /></section>
       <AlertNotificationHistory key={alert.id} currentUser={currentUser} alertId={alert.id} onUpdated={onUpdated} />
       <section><Typography.Title level={5}>证据</Typography.Title><List size="small" locale={{ emptyText: '暂无证据' }} dataSource={evidence} renderItem={([label, value]) => <List.Item><strong>{label}</strong><code>{formatEvidence(value)}</code></List.Item>} /></section>
-      <section><Typography.Title level={5}>诊断历史</Typography.Title><List size="small" locale={{ emptyText: '暂无诊断历史' }} dataSource={detail.analyses} renderItem={(item) => <List.Item><List.Item.Meta title={<Space><AnalysisTag status={item.status} errorCode={item.error_code} /><span>{item.summary}</span></Space>} description={`${item.trigger_type} · ${item.operator} · ${formatPlatformDateTime(item.started_at)}`} /></List.Item>} /><Space><Button disabled={detail.analysisPage <= 1} onClick={() => onAnalysisPage(detail.analysisPage - 1)}>上一页诊断</Button><span>第 {detail.analysisPage} 页</span><Button disabled={detail.analyses.length < 20} onClick={() => onAnalysisPage(detail.analysisPage + 1)}>下一页诊断</Button></Space></section>
+      <section aria-label="诊断历史">
+        <Typography.Title level={5}>诊断历史</Typography.Title>
+        <ResourceFailure title="诊断历史" {...sections.history} retained={!!detail.analyses} />
+        {sections.history.loading && <Skeleton active title={false} paragraph={{ rows: 2 }} />}
+        {detail.analyses && <List size="small" locale={{ emptyText: '暂无诊断历史' }} dataSource={detail.analyses}
+          renderItem={(item) => <List.Item><List.Item.Meta title={<Space><AnalysisTag status={item.status}
+            errorCode={item.error_code} /><span>{item.summary}</span></Space>}
+            description={`${item.trigger_type} · ${item.operator} · ${formatPlatformDateTime(item.started_at)}`} /></List.Item>} />}
+        {(detail.analyses || detail.analysisPage > 1) && <Space>
+          <Button disabled={detail.analysisPage <= 1} onClick={() => onAnalysisPage(detail.analysisPage - 1)}>上一页诊断</Button>
+          <span>第 {detail.analysisPage} 页</span>
+          <Button disabled={!detail.analyses || detail.analyses.length < 20 || sections.history.refreshing}
+            onClick={() => onAnalysisPage(detail.analysisPage + 1)}>下一页诊断</Button>
+        </Space>}
+      </section>
       <section><Typography.Title level={5}>脱敏载荷</Typography.Title><pre className="redacted-payload">{JSON.stringify(alert.payload, null, 2)}</pre></section>
-      <section><Typography.Title level={5}>不可变时间线</Typography.Title><Timeline items={detail.timeline.map((entry) => ({ children: <div className="timeline-entry"><strong>{timelineEventLabels[entry.event_type] ?? '其他事件'} · {timelineStatusLabels[entry.status] ?? '已记录'}</strong><span>{entry.note}</span><small>{entry.operator} · {formatPlatformDateTime(entry.created_at)}</small></div> }))} /></section>
+      <section aria-label="不可变时间线">
+        <Typography.Title level={5}>不可变时间线</Typography.Title>
+        <ResourceFailure title="时间线" {...sections.timeline} retained={!!detail.timeline} />
+        {sections.timeline.loading && <Skeleton active title={false} paragraph={{ rows: 2 }} />}
+        {detail.timeline && <Timeline items={detail.timeline.map((entry) => ({ children: <div className="timeline-entry">
+          <strong>{timelineEventLabels[entry.event_type] ?? '其他事件'} · {timelineStatusLabels[entry.status] ?? '已记录'}</strong>
+          <span>{entry.note}</span><small>{entry.operator} · {formatPlatformDateTime(entry.created_at)}</small>
+        </div> }))} />}
+      </section>
     </div> : null}
   </Drawer>;
 }

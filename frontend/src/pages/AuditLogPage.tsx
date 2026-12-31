@@ -1,7 +1,7 @@
 import { formatPlatformDateTime, usePlatformTimezone } from '../utils/platformPreferences';
 import { platformDateFilters } from '../utils/platformDateFilters';
 import { Button, Input, Select, Skeleton, Space, Table, Tag } from 'antd';
-import { RefreshCw, Search } from 'lucide-react';
+import { RefreshCw, Search, UserRound } from 'lucide-react';
 
 import { getAuditLog, type AuditLogEntry } from '../api/audit-log';
 import { PlatformDateRange } from '../components/PlatformDateRange';
@@ -19,6 +19,29 @@ const sources: Record<string, string> = {
 };
 const sourceOptions = Object.entries(sources).map(([value, label]) => ({ value, label }));
 
+function AuditSearch({ filters, apply }: {
+  filters: Record<string, string>;
+  apply: (changes: Record<string, string | undefined>) => void;
+}) {
+  const [operator, setOperator] = usePageState('audit-log:operator', filters.operator ?? '');
+  const [action, setAction] = usePageState('audit-log:action', filters.action ?? '');
+  const pending = operator.trim() !== (filters.operator ?? '') || action.trim() !== (filters.action ?? '');
+  const search = () => {
+    setOperator(operator.trim());
+    setAction(action.trim());
+    apply({ operator: operator.trim(), action: action.trim() });
+  };
+  return <Space>
+    <Input allowClear aria-label="审计操作人" value={operator} prefix={<UserRound size={16} />} placeholder="搜索操作人"
+      style={{ width: 166 }} onChange={event => setOperator(event.target.value)} onPressEnter={search}
+      onClear={() => apply({ operator: undefined })} />
+    <Input allowClear aria-label="审计动作" value={action} placeholder="精确动作标识" style={{ width: 160 }}
+      onChange={event => setAction(event.target.value)} onPressEnter={search} onClear={() => apply({ action: undefined })} />
+    <Button aria-label="查询审计日志" type={pending ? 'primary' : 'default'} icon={<Search size={16} />}
+      onClick={search}>查询</Button>
+  </Space>;
+}
+
 export function AuditLogPage() {
   const [filters, setFilters] = usePageState<Record<string, string>>('audit-log:filters', {});
   const query = platformDateFilters(filters, usePlatformTimezone());
@@ -26,20 +49,26 @@ export function AuditLogPage() {
     (next, signal) => getAuditLog(new URLSearchParams({ ...query, page: String(next), page_size: '20' }), signal),
     { staleMs: 5_000, maxAgeMs: 30_000, pollMs: 20_000, volatile: false, pageStateKey: 'audit-log:page' });
   const { data, loading, refreshing, refresh, page, setPage } = list;
-  const filter = (key: string, value?: string) => {
-    setPage(1); setFilters((current) => { const next = { ...current }; if (value) next[key] = value; else delete next[key]; return next; });
+  const filter = (changes: Record<string, string | undefined>) => {
+    setPage(1);
+    setFilters(current => {
+      const next = { ...current };
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) next[key] = value; else delete next[key];
+      }
+      return next;
+    });
   };
   return <section>
     <div className="page-heading"><div><h1>统一审计日志</h1><p className="page-subtitle">集中检索登录、管理、诊断与报告等操作记录。</p></div><Button aria-label="刷新审计日志" icon={<RefreshCw size={17} />}
       loading={loading || refreshing} onClick={() => void refresh()} /></div>
     <Space wrap style={{ marginBottom: 16 }}>
-      <Select allowClear aria-label="审计来源" value={filters.source} placeholder="全部来源" style={{ width: 180 }} options={sourceOptions} onChange={(value) => filter('source', value)} />
-      <Input allowClear aria-label="审计操作人" defaultValue={filters.operator} prefix={<Search size={16} />} placeholder="搜索操作人" style={{ width: 200 }} onPressEnter={(event) => filter('operator', event.currentTarget.value.trim())} onClear={() => filter('operator')} />
-      <Input allowClear aria-label="审计动作" defaultValue={filters.action} placeholder="精确动作标识" style={{ width: 180 }} onPressEnter={(event) => filter('action', event.currentTarget.value.trim())} onClear={() => filter('action')} />
+      <Select allowClear aria-label="审计来源" value={filters.source} placeholder="全部来源" style={{ width: 160 }} options={sourceOptions} onChange={source => filter({ source })} />
+      <AuditSearch filters={filters} apply={filter} />
       <PlatformDateRange filters={filters} setFilters={setFilters} onResetPage={() => setPage(1)} />
     </Space>
     <ResourceFailure title="审计日志" {...list} retained={!!data} />
-    <div className="table-frame"><Table<AuditLogEntry> rowKey="id" dataSource={data?.items} scroll={{ x: 1050 }}
+    <div className="table-frame"><Table<AuditLogEntry> rowKey="id" dataSource={data?.items} scroll={{ x: 940 }}
       locale={data ? undefined : { emptyText: loading ? <Skeleton active /> : null }}
       pagination={data ? { current: page, pageSize: 20, total: data.total, showSizeChanger: false, onChange: setPage } : false} columns={[
       { title: '来源', dataIndex: 'source', width: 140, render: (value: string) => <Tag>{sources[value] ?? value}</Tag> },
