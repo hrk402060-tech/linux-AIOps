@@ -11,6 +11,7 @@ export const workspaceDocs: UserDocEntry[] = [
   },
   {
     id: 'server-monitoring', group: 'workspace', title: '服务器监控', page: 'server-monitoring',
+    related: ['first-host', 'install-network'],
     purpose: '查看服务器在线状态、CPU、内存、磁盘、负载和最近一次只读采集结果。',
     requirements: ['服务器已添加并通过 SSH 连通性检查；目标主机允许平台执行只读采集。'],
     steps: ['按名称、IP、分组或状态缩小范围。手机上点「筛选」可展开条件。', '点顶部指标筛选服务器和趋势，再点一次取消。告警按条、漏洞按项统计，同一台服务器只列一次。', '在卡片或紧凑列表中展开主机，核对采集时间、资源、网卡和分区。'],
@@ -38,6 +39,7 @@ export const workspaceDocs: UserDocEntry[] = [
   },
   {
     id: 'kubernetes', group: 'workspace', title: 'Kubernetes 管理', page: 'kubernetes-clusters',
+    related: ['cluster-read', 'native-metrics', 'prometheus-nodes'],
     purpose: '查看集群是否接入、资源快照的采集时间和最近的异常。',
     requirements: ['管理员账号。接入前由集群负责人提供受信地址、证书及已批准的只读身份。'],
     steps: ['进入“工作台 → Kubernetes 管理 → 集群接入”。已有集群先按名称筛选，新集群点“接入集群”。',

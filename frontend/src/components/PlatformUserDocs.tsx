@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Empty, Input } from 'antd';
 import type { InputRef } from 'antd';
-import { ArrowRight, BookOpen, Search } from 'lucide-react';
+import { ArrowRight, BookOpen, ExternalLink, Search } from 'lucide-react';
 import type { PageKey } from '../App';
 import { ReadOnlyDiagnosticsHelp } from './ReadOnlyDiagnosticsHelp';
 import { docGroups, matchesDoc, userDocs } from './user-docs';
@@ -25,27 +25,42 @@ function DocIntro() {
   </section>;
 }
 
-function DocArticle({ entry, onNavigate }: {
+function DocArticle({ entry, onNavigate, onRead }: {
   entry: UserDocEntry; onNavigate: (page: PageKey) => void;
+  onRead: (entry: UserDocEntry) => void;
 }) {
+  const related = entry.related?.map(id => userDocs.find(doc => doc.id === id)).filter(doc => doc !== undefined);
   return <article className="user-doc-article" aria-label={entry.title}>
     <div className="user-doc-breadcrumb">{groupLabel(entry.group)} / 使用文档</div>
     <h1>{entry.title}</h1>
     <p className="user-doc-lead">{entry.purpose}</p>
-    {entry.id === 'dashboard' && <DocIntro />}
-    <section id="doc-purpose">
+    {entry.id === 'dashboard' && <>
+      <Button icon={<BookOpen size={15} />} onClick={() => onRead(userDocs.find(doc => doc.id === 'start-here')!)}>
+        新环境接入指南
+      </Button>
+      <DocIntro />
+    </>}
+    {entry.group !== 'onboarding' && <section id="doc-purpose">
       <h2>作用</h2>
       <p>{entry.purpose}</p>
-    </section>
+    </section>}
     <section id="doc-requirements">
       <h2>需要准备</h2>
       <ul>{entry.requirements.map((text) => <li key={text}>{text}</li>)}</ul>
     </section>
+    {entry.links?.length ? <section id="doc-links">
+      <h2>官方资料</h2>
+      <ul>{entry.links.map(link => <li key={link.href}>
+        <a className="user-doc-link" href={link.href} target="_blank" rel="noopener noreferrer">
+          {link.label} <ExternalLink size={13} aria-hidden />
+        </a>
+      </li>)}</ul>
+    </section> : null}
     <section id="doc-steps">
       <h2>使用步骤</h2>
       <ol>{entry.steps.map((text) => <li key={text}>{text}</li>)}</ol>
     </section>
-    <section id="doc-commands">
+    {(entry.commands || entry.group !== 'onboarding') && <section id="doc-commands">
       <h2>执行命令</h2>
       {entry.commands?.map((command) =>
         <CommandBlock key={command.title} title={command.title} text={command.text} />) ?? <p>
@@ -55,11 +70,22 @@ function DocArticle({ entry, onNavigate }: {
         </p>}
       {entry.id === 'diagnostics' && <ReadOnlyDiagnosticsHelp embedded
         onOpenAlerts={() => onNavigate('alerts')} />}
-    </section>
+    </section>}
+    {entry.checks?.length ? <section id="doc-checks">
+      <h2>验证与排查</h2>
+      <ul>{entry.checks.map(text => <li key={text}>{text}</li>)}</ul>
+    </section> : null}
     <section id="doc-notes">
       <h2>注意事项</h2>
       <ul>{entry.notes.map((text) => <li key={text}>{text}</li>)}</ul>
     </section>
+    {related?.length ? <section id="doc-related">
+      <h2>相关指南</h2>
+      <div className="user-doc-related">{related.map(doc =>
+        <Button key={doc.id} type="link" icon={<BookOpen size={14} />} onClick={() => onRead(doc)}>
+          {doc.title}
+        </Button>)}</div>
+    </section> : null}
     <Button icon={<ArrowRight size={15} />} onClick={() => onNavigate(entry.page)}>
       打开相关功能
     </Button>
@@ -107,11 +133,14 @@ function DocSidebar({ activeGroup, selectedId, searching, entries, onSelect, onG
 function DocToc({ entry }: { entry: UserDocEntry }) {
   const sections = [
     ...(entry.id === 'dashboard' ? [{ id: 'doc-overview', label: '系统介绍' }] : []),
-    { id: 'doc-purpose', label: '作用' },
+    ...(entry.group === 'onboarding' ? [] : [{ id: 'doc-purpose', label: '作用' }]),
     { id: 'doc-requirements', label: '需要准备' },
+    ...(entry.links?.length ? [{ id: 'doc-links', label: '官方资料' }] : []),
     { id: 'doc-steps', label: '使用步骤' },
-    { id: 'doc-commands', label: '执行命令' },
+    ...(entry.commands || entry.group !== 'onboarding' ? [{ id: 'doc-commands', label: '执行命令' }] : []),
+    ...(entry.checks?.length ? [{ id: 'doc-checks', label: '验证与排查' }] : []),
     { id: 'doc-notes', label: '注意事项' },
+    ...(entry.related?.length ? [{ id: 'doc-related', label: '相关指南' }] : []),
   ];
   return <aside className="user-docs-toc" aria-label="本文目录">
     <p>本页目录</p>
@@ -127,6 +156,7 @@ function DocTopNav({ activeGroup, selectedId, onGroup, onIntro }: {
   const intro = activeGroup === 'workspace' && selectedId === 'dashboard';
   const sections = [
     { label: '快速开始', active: intro, select: onIntro },
+    { label: '新环境接入', active: activeGroup === 'onboarding', select: () => onGroup('onboarding') },
     { label: '功能指南', active: activeGroup === 'workspace' && !intro,
       select: () => onGroup('workspace') },
     { label: '运维流程', active: activeGroup === 'monitoring', select: () => onGroup('monitoring') },
@@ -141,9 +171,14 @@ function DocTopNav({ activeGroup, selectedId, onGroup, onIntro }: {
 }
 
 export function PlatformUserDocs({ onNavigate }: { onNavigate: (page: PageKey) => void }) {
-  const [group, setGroup] = useState<UserDocGroup>('workspace');
+  const [initial] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('view') === 'docs' ? params.get('guide') : null;
+    return userDocs.find(entry => entry.id === id) ?? userDocs[0];
+  });
+  const [group, setGroup] = useState<UserDocGroup>(initial.group);
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState('dashboard');
+  const [selectedId, setSelectedId] = useState(initial.id);
   const [navigation, setNavigation] = useState(0);
   const searchRef = useRef<InputRef>(null);
   const articleRef = useRef<HTMLDivElement>(null);
@@ -155,6 +190,13 @@ export function PlatformUserDocs({ onNavigate }: { onNavigate: (page: PageKey) =
   useEffect(() => {
     if (selectedEntry && selectedEntry.id !== selectedId) setSelectedId(selectedEntry.id);
   }, [selectedEntry, selectedId]);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('view') !== 'docs') return;
+    if (selectedId === 'dashboard') url.searchParams.delete('guide');
+    else url.searchParams.set('guide', selectedId);
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  }, [selectedId]);
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
@@ -208,7 +250,8 @@ export function PlatformUserDocs({ onNavigate }: { onNavigate: (page: PageKey) =
       <DocSidebar activeGroup={group} selectedId={selectedEntry?.id ?? ''} searching={searching}
         entries={entries} onSelect={selectEntry} onGroup={selectGroup} />
       <div className="user-docs-article-shell" ref={articleRef}>
-        {selectedEntry ? <DocArticle key={selectedEntry.id} entry={selectedEntry} onNavigate={onNavigate} /> :
+        {selectedEntry ? <DocArticle key={selectedEntry.id} entry={selectedEntry} onNavigate={onNavigate}
+          onRead={entry => { setQuery(''); selectEntry(entry); }} /> :
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="未找到相关文档" />}
       </div>
       {selectedEntry && <DocToc entry={selectedEntry} />}

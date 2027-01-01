@@ -1,6 +1,6 @@
 import type { PageKey } from '../../App';
 
-export type UserDocGroup = 'workspace' | 'monitoring' | 'security' | 'system';
+export type UserDocGroup = 'workspace' | 'monitoring' | 'security' | 'system' | 'onboarding';
 export interface UserDocCommand {
   title: string;
   text: string;
@@ -15,4 +15,7 @@ export interface UserDocEntry {
   steps: string[];
   notes: string[];
   commands?: UserDocCommand[];
+  links?: { label: string; href: `https://${string}` }[];
+  related?: string[];
+  checks?: string[];
 }

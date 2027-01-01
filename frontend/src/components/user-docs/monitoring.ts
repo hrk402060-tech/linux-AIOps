@@ -39,6 +39,7 @@ export const monitoringDocs: UserDocEntry[] = [
   },
   {
     id: 'alert-connectors', group: 'monitoring', title: '告警接入连接器', page: 'alerts',
+    related: ['alertmanager-setup', 'webhook-setup'],
     purpose: '为外部监控平台配置告警接入身份，提供页面支持的签名、预检和映射说明。',
     requirements: ['平台管理员准备连接器名称及告警来源；外部发送端支持相应接入格式和鉴权。'],
     steps: ['切换“接入连接器”并新建，安全保存一次性接入密钥。',

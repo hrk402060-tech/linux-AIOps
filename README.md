@@ -1,6 +1,6 @@
 # Linux 智能综合运维平台
 
-[中文使用手册](docs/user-guide.md) · [源码安装与维护](docs/platform-maintenance.md) · [数据库备份与恢复](docs/platform-snapshot.md)
+[新环境接入指南](docs/new-environment.md) · [中文使用手册](docs/user-guide.md) · [源码安装与维护](docs/platform-maintenance.md) · [数据库备份与恢复](docs/platform-snapshot.md)
 
 [网络与旧站兼容](docs/source-lifecycle.md) · [综合站主备部署](docs/platform-ha.md) · [流程编排](docs/automation-workflows.md) · [补丁更新与回退](docs/patch-maintenance.md)
 

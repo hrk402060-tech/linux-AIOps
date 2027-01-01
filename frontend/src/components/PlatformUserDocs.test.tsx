@@ -1,11 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ConfigProvider } from 'antd';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlatformUserDocs } from './PlatformUserDocs';
 import { userDocs } from './user-docs';
 import type { PageKey } from '../App';
 import { platformPageHref, requestedPlatformPage } from '../utils/userDocsNavigation';
+
+const initialUrl = window.location.href;
+afterEach(() => window.history.replaceState({}, '', initialUrl));
 
 function renderDocs() {
   const navigate = vi.fn();
@@ -16,6 +19,58 @@ function renderDocs() {
 }
 
 describe('使用文档', () => {
+  it('按文档链接直接进入指定章节，所有相关文章都可定位', () => {
+    const previous = window.location.href;
+    try {
+      window.history.replaceState({}, '', '/?view=docs&guide=start-here');
+      renderDocs();
+      expect(screen.getByRole('article', { name: '新环境从这里开始' })).toBeVisible();
+      const start = screen.getByRole('article');
+      fireEvent.click(within(start).getByRole('button', { name: '第一台服务器与告警' }));
+      expect(new URLSearchParams(window.location.search).get('guide')).toBe('first-host');
+      const ids = new Set(userDocs.map(doc => doc.id));
+      for (const doc of userDocs) {
+        for (const id of doc.related ?? []) expect(ids.has(id), `${doc.id} → ${id}`).toBe(true);
+        for (const link of doc.links ?? []) expect(new URL(link.href).protocol).toBe('https:');
+      }
+    } finally { window.history.replaceState({}, '', previous); }
+  });
+
+  it('首次接入可直接选用内置监控，按需前往官方安装说明和平台配置', () => {
+    const navigate = renderDocs();
+    const nav = screen.getByRole('navigation', { name: '文档导航' });
+    fireEvent.click(within(nav).getByRole('button', { name: '新环境接入' }));
+    const start = screen.getByRole('article', { name: '新环境从这里开始' });
+    expect(start).toHaveTextContent('无需安装 Prometheus');
+    fireEvent.click(within(start).getByRole('button', { name: 'Kubernetes 原生指标' }));
+    const article = screen.getByRole('article', { name: 'Kubernetes 原生指标' });
+    const link = within(article).getByRole('link', { name: /Metrics Server/ });
+    expect(link).toHaveAttribute('href', 'https://github.com/kubernetes-sigs/metrics-server');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(article).toHaveTextContent('kubectl top nodes');
+    expect(screen.getByRole('link', { name: '官方资料' })).toHaveAttribute('href', '#doc-links');
+    fireEvent.click(within(article).getByRole('button', { name: '打开相关功能' }));
+    expect(navigate).toHaveBeenCalledWith('kubernetes-clusters');
+  });
+
+  it('支持搜索工具名、官方域名和配置字段，切换接入说明时退出上一次搜索', () => {
+    renderDocs();
+    const search = screen.getByRole('textbox', { name: '搜索使用文档' });
+    const directory = screen.getByRole('complementary', { name: '文档目录' });
+    for (const term of ['node exporter', 'prometheus.io', 'KUBERNETES_PROMETHEUS_SOURCES']) {
+      fireEvent.change(search, { target: { value: term } });
+      fireEvent.click(within(directory).getByRole('button', { name: 'Prometheus 节点指标' }));
+      expect(screen.getByRole('article')).toHaveTextContent('InternalIP');
+    }
+    fireEvent.click(within(screen.getByRole('article')).getByRole('button', { name: 'Alertmanager 告警接入' }));
+    expect(search).toHaveValue('');
+    const target = screen.getByRole('article', { name: 'Alertmanager 告警接入' });
+    expect(target).toHaveTextContent('签名中继');
+    expect(target).toHaveTextContent('接收记录');
+    expect(target).toHaveTextContent('send_resolved: true');
+  });
+
   it('覆盖全部现有入口及安全检查子功能，不新增移除的凭据入口', () => {
     const pages: PageKey[] = ['dashboard', 'server-monitoring', 'assets', 'cmdb', 'automation', 'terminal',
       'ops-assistant', 'patches', 'observability', 'probes', 'alerts', 'incidents',

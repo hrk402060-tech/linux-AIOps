@@ -101,6 +101,7 @@ export const systemDocs: UserDocEntry[] = [
   },
   {
     id: 'source-install', group: 'system', title: '源码安装与升级回退', page: 'system',
+    related: ['start-here', 'install-network', 'backend-config'],
     purpose: '确认源码站的安装方式、版本和维护结果。相关功能链接打开平台状态。',
     requirements: ['Linux 应用主机管理员、完整可信源码和独立安装目录。命令在仓库根目录运行。'],
     steps: ['新装使用 sh install.sh，选单机或多机。多机需要预先准备外置 PostgreSQL 16 空库及证书。',

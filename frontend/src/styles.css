@@ -142,6 +142,10 @@ button, input, textarea { letter-spacing: 0; }
 .docs-site { width: 100%; }
 .user-docs-top-nav { display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 4px; overflow-x: auto; border-bottom: 1px solid #e4e9f0; scrollbar-width: none; }
 .user-docs-top-nav::-webkit-scrollbar { display: none; }
+@media (max-width: 590px) {
+  .platform-help .user-docs-top-nav { flex-wrap: wrap; gap: 0; padding-inline: 0; }
+  .platform-help .user-docs-top-nav button { min-height: 40px; padding-inline: 7px; }
+}
 .user-docs-top-nav button { position: relative; flex: 0 0 auto; min-height: 48px; padding: 0 15px; color: #667085; font: inherit; font-size: 13px; background: transparent; border: 0; cursor: pointer; }
 .user-docs-top-nav button::after { position: absolute; right: 12px; bottom: -1px; left: 12px; height: 2px; content: ''; background: transparent; }
 .user-docs-top-nav button:hover { color: #0958d9; }
@@ -174,6 +178,10 @@ button, input, textarea { letter-spacing: 0; }
 .user-doc-article > section:first-of-type { margin-top: 0; }
 .user-doc-article ul, .user-doc-article ol { margin: 8px 0 0; padding-left: 22px; }
 .user-doc-article li + li { margin-top: 7px; }
+.user-doc-article .user-doc-link { color: #175cd3; text-decoration: underline; text-underline-offset: 3px; }
+.user-doc-article .user-doc-link svg { vertical-align: -1px; }
+.user-doc-related { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 20px; }
+.user-doc-related .ant-btn { padding-inline: 0; white-space: normal; height: auto; text-align: left; }
 .user-doc-overview { padding: 0; margin: 0 0 22px; }
 .user-doc-overview h2 { margin-top: 0; color: #1d4ed8; font-size: 16px; }
 .user-doc-overview h2:not(:first-child) { margin-top: 18px; }
