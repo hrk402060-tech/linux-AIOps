@@ -1,5 +1,15 @@
 # Docker Deployment
 
+## 新装与迁移
+
+| 任务 | 入口 | 范围 |
+| --- | --- | --- |
+| 新装综合站 | [安装向导](../deploy/platform/setup.html) · [操作手册](platform-setup.md) | 单机自带 PostgreSQL 16，或多机连接独立数据库 |
+| 新装独立管理站 | [安装向导](../deploy/management/setup.html) · [操作手册](management-setup.md) | 单机管理服务，或生成多节点部署清单 |
+| 跨集群迁移普通文件 | [离线单卷迁移](continuity-volume.md) | 来源停写，目标为空，核对卷身份及实际内容 |
+
+使用对应 Linux 离线安装包，解包后打开根目录 `setup.html`。已有站点更新遵循增量包指定的版本和回退要求。
+
 **现有管理站的交接入口**：[管理站值守手册](management-handover.md)。下方按阶段记录的迁移号、候选说明和历史发布记录仅适用于对应版本。当前站点按交付清单及数据库版本 `20261231_61` 核对。
 
 ## 系统设置中心升级（候选）

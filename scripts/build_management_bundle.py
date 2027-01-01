@@ -26,6 +26,7 @@ EXCLUDE = {"__pycache__", "testing", "tests", "test", "pytest_plugin.py", "mypy"
 COMMANDS = {"python3": "api", "nginx": "web", "postgres": "db"}
 STATIC = [f"scripts/management_{name}.py" for name in ("install", "runtime", "recovery", "backup")]
 STATIC += ["docs/management-install.md", "docs/management-backup.md"]
+STATIC += ["scripts/management_setup.py", "docs/management-setup.md"]
 STATIC += ["scripts/management_exchange.py", "scripts/management_media.py", "scripts/management_transfer.py",
            "docs/management-transfer.md"]
 STATIC += ["scripts/continuity.py", "scripts/continuity_contract.py",
@@ -189,6 +190,7 @@ def collect(sdk: Path, web: Path, images: Path, schema: Path) -> FileMap:
         if dump.read(5) != b"PGDMP":
             raise ValueError("invalid PostgreSQL schema archive")
     files: FileMap = {"images.tar": images, "empty.dump": schema, "images.json": encode(image_ids(images)),
+                      "setup.html": regular(ROOT, "deploy/management/setup.html"),
                       "gateway-pair.template": regular(ROOT, "deploy/management/gateway-pair.template"),
                       "gateway.template": regular(ROOT, "deploy/management/gateway.template")}
     names = regular(ROOT, "backend/management-files.txt").read_text(encoding="utf8").splitlines()

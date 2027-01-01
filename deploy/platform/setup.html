@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>综合运维平台安装向导 · Linux 智能综合运维平台</title>
+<style>
+* { box-sizing: border-box; }
+:root { --blue: #235ed8; --line: #dce4ef; --muted: #566b85; }
+body { margin: 0; font: 14px/1.65 Inter, "PingFang SC", "Microsoft YaHei", sans-serif; color: #263952; }
+header, .heading, .bar, .brand, .modes, .modes label, a, button { display: flex; align-items: center; gap: 9px; }
+header, .heading, .bar { justify-content: space-between; flex-wrap: wrap; }
+header { border-bottom: 1px solid var(--line); padding: 14px 28px; }
+.brand { font-size: 16px; font-weight: 600; color: #17365a; }
+svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.brand svg { width: 34px; height: 34px; padding: 6px; color: white; background: var(--blue); border-radius: 7px; }
+main { max-width: 1256px; margin: auto; padding: 30px 44px; }
+h1, h2, h3, p, pre { margin: 0; }
+h1 { font-size: 23px; }
+h2 { font-size: 17px; }
+h3 { font-size: 15px; }
+h1, h2, h3 { color: #16263b; font-weight: 600; }
+a { width: fit-content; color: var(--blue); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.heading { padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+.modes { gap: 0; border: 1px solid #c9d6e9; border-radius: 6px; }
+.modes label { position: relative; justify-content: center; padding: 8px 22px; cursor: pointer; border-radius: 5px; }
+.modes input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.modes label:has(:checked) { background: var(--blue); color: white; box-shadow: 0 0 0 1px var(--blue); }
+.modes label:has(:focus-visible), button:focus-visible, a:focus-visible { outline: 2px solid #6596ff; outline-offset: 3px; }
+.workspace { display: grid; grid-template-columns: 43% 57%; margin-top: 28px; }
+.workspace > section { min-width: 0; }
+#settings { padding-right: 34px; }
+#commands { border-left: 1px solid var(--line); padding-left: 34px; }
+.sub { color: var(--muted); margin: 6px 0 18px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 16px; }
+.field { display: block; margin-bottom: 15px; }
+.field input, select { display: block; width: 100%; border: 1px solid #cbd6e5; border-radius: 6px; margin: 5px 0 0;
+  background: white; color: #1c3656; font: inherit; height: 38px; padding: 0 11px; }
+.field input:focus, select:focus { outline: 2px solid #deeaff; border-color: var(--blue); }
+.field [aria-invalid=true] { border-color: #c73831; }
+.error { display: block; color: #b42f27; margin-top: 3px; font-size: 13px; }
+.requirements { border-top: 1px solid var(--line); padding-top: 17px; margin-top: 23px; }
+ul { padding-left: 20px; margin: 10px 0 14px; color: var(--muted); }
+li { margin-bottom: 5px; }
+li::marker { color: #8299b9; }
+button { border: 1px solid #bfd0ee; color: var(--blue); font: inherit; font-size: 13px; background: white;
+  border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+button:hover { background: #edf4ff; border-color: #85aaf2; }
+button:disabled { color: #8996a9; border-color: var(--line); background: #f8f9fb; cursor: default; }
+.bar { margin: 15px 0 8px; }
+pre { background: #f3f6fa; border: 1px solid #e1e8f1; border-radius: 6px; padding: 11px 15px; min-height: 56px;
+  white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.75 Consolas, "Liberation Mono", monospace; color: #133d73; }
+pre span { display: inline-block; max-width: 100%; vertical-align: top; }
+pre:empty::before { content: "请先修正参数"; font: 14px/1.7 "Microsoft YaHei", sans-serif; color: var(--muted); }
+.hint { color: var(--muted); margin-top: 8px; font-size: 13px; }
+#notice { color: #12715b; margin-top: 14px; min-height: 24px; }
+@media (max-width: 920px) {
+  main { padding: 22px; }
+  .workspace { display: block; margin-top: 20px; }
+  #settings { padding: 0; }
+  #commands { border: 0; border-top: 1px solid var(--line); margin-top: 22px; padding: 20px 0 0; }
+}
+@media (max-width: 510px) {
+  main, header { padding: 16px; }
+  .modes { width: 100%; }
+  .modes label { flex: 1; padding: 8px 5px; }
+  .pair { grid-template-columns: minmax(0, 1fr) 90px; }
+}
+</style>
+</head>
+<body>
+<!-- Lucide icons, ISC License. Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2023
+as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2025.
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee
+is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE
+INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE
+FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING
+OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+The MIT License (MIT) (for portions derived from Feather). Copyright (c) 2013-2023 Cole Bemis.
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software,
+and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all copies or substantial portions
+of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE
+OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
+<svg aria-hidden="true" style="display:none">
+  <symbol id="copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+</svg>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1zM9 12l2 2 4-4"/></svg>
+    Linux 智能综合运维平台
+  </div>
+  <a id="guide" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#book"/></svg>安装手册</a>
+</header>
+<main>
+  <div class="heading">
+    <h1>综合运维平台安装向导</h1>
+    <div class="modes" role="radiogroup" aria-label="部署方式">
+      <label><input type="radio" name="mode" value="single" autocomplete="off" checked>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><path d="M6 6h.01M6 18h.01"/></svg>单机安装</label>
+      <label><input type="radio" name="mode" value="multi" autocomplete="off">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg>多机部署</label>
+    </div>
+  </div>
+  <div class="workspace">
+    <section id="settings">
+      <h2 id="mode-title"></h2>
+      <p class="sub" id="mode-detail"></p>
+  <label class="field">安装目录<input id="home" autocomplete="off" spellcheck="false" value="/opt/ops-new"></label>
+  <div class="pair">
+    <label class="field">监听地址（IPv4）<input id="bind" autocomplete="off" value="127.0.0.1"></label>
+    <label class="field">端口<input id="port" inputmode="numeric" autocomplete="off" value="18163"></label>
+  </div>
+      <div id="database"></div>
+      <div class="requirements">
+        <h3>安装前准备</h3>
+        <ul>
+          <li>准备 Linux x86_64、Python 3.11+、Docker 及 Compose。端口须空闲，监听地址仅限回环或本机私网 IPv4。</li>
+          <li>使用安装包和旧站以外的新目录，父目录须已存在，路径中无符号链接。</li>
+          <li id="db-note"></li>
+        </ul>
+      </div>
+    </section>
+    <section id="commands">
+      <h2>Linux 终端命令</h2>
+      <p class="sub">核对归档摘要后解包，在安装包根目录依次执行。</p>
+      <div class="bar"><h3>1. 预检</h3>
+        <button id="copy-check" disabled><svg aria-hidden="true"><use href="#copy"/></svg>复制预检命令</button></div>
+      <pre id="check"></pre>
+      <p class="hint">仅执行离线检查，不安装服务，也不验证外部数据库连接。</p>
+      <div class="bar"><h3>2. 安装平台</h3>
+        <button id="copy-run" disabled><svg aria-hidden="true"><use href="#copy"/></svg>复制安装命令</button></div>
+      <pre id="run"></pre>
+      <p class="hint">预检通过后，以 root 在应用主机执行。</p>
+      <div class="bar"><h3>3. 核对安装状态</h3>
+        <button id="copy-status" disabled><svg aria-hidden="true"><use href="#copy"/></svg>复制状态命令</button></div>
+      <pre id="status"></pre>
+      <p id="notice" role="status"></p>
+    </section>
+  </div>
+</main>
+<template id="external">
+  <label class="field">数据库配置文件路径<input id="config" autocomplete="off" spellcheck="false" value="/etc/ops/database.json"></label>
+  <label class="field">数据库 CA 证书路径<input id="ca" autocomplete="off" spellcheck="false" value="/etc/ops/postgres-ca.pem"></label>
+</template>
+<script>
+'use strict';
+/** @param {string} id */
+const byId = id => document.getElementById(id);
+const docs = location.pathname.endsWith('/deploy/platform/setup.html') ? '../../docs' : 'docs';
+const settings = byId('settings');
+const modes = document.querySelector('.modes');
+byId('guide').setAttribute('href', `${docs}/platform-setup.md`);
+let version = 0;
+
+/** @returns {void} */
+function switchMode() {
+  const single = modes.querySelector(':checked').value === 'single';
+  byId('database').replaceChildren();
+  if (!single) byId('database').append(byId('external').content.cloneNode(true));
+  byId('mode-title').textContent = single ? '单机安装参数' : '多机部署参数';
+  byId('mode-detail').textContent = single ? '应用与 PostgreSQL 16 安装在同一台主机。'
+    : '应用主机连接外部 PostgreSQL 16。数据库选主和故障切换由外部系统负责。';
+  byId('db-note').textContent = single ? '为本地数据库、应用数据和备份预留持久磁盘空间。'
+    : '建立全新专用空库，核对数据库 OID。连接强制使用 verify-full 校验主机名和证书链，配置与 CA 文件须放在安装目录外。';
+  for (const field of settings.querySelectorAll('input')) {
+    if (byId(field.id + '-error')) continue;
+    const error = document.createElement('span');
+    error.className = 'error';
+    error.id = `${field.id}-error`;
+    error.setAttribute('aria-live', 'polite');
+    field.setAttribute('aria-describedby', error.id);
+    field.after(error);
+  }
+  update();
+}
+
+/** @param {string} key @param {string} value @returns {string} */
+function validate(key, value) {
+  if (!value) return '请填写此项';
+  if (key === 'port') return /^[1-9]\d{3,4}$/.test(value) && +value >= 1024 && +value <= 65535 ? '' : '范围 1024–65535';
+  if (key === 'bind') {
+    const parts = value.split('.');
+    const [first, second] = parts.map(Number);
+    const local = first === 127 || first === 10 || (first === 172 && second >= 16 && second <= 31)
+      || (first === 192 && second === 168);
+    return local && parts.length === 4 && parts.every(p => /^(0|[1-9]\d{0,2})$/.test(p) && +p <= 255)
+      ? '' : '请输入回环地址或 RFC 1918 私网 IPv4 地址';
+  }
+  if (!value.startsWith('/') || value.length > 4095 || !value.slice(1).split('/').every(part =>
+    /^[\w.-]{1,255}$/.test(part) && part !== '.' && part !== '..')) {
+    return '请输入绝对路径，目录名限英文、数字、点、短横线和下划线';
+  }
+  const overlaps = other => other && ((other + '/').startsWith(value + '/') || value.startsWith(other + '/'));
+  if (overlaps('/opt/linux-ops-platform')) return '路径不能与旧站目录重叠';
+  if (['home', 'config', 'ca'].some(id => key !== id && overlaps(byId(id)?.value))) {
+    return '安装目录、配置文件和 CA 路径不得相同或嵌套';
+  }
+  return '';
+}
+
+/** @param {string} id @param {string} command */
+function showCommand(id, command) {
+  const source = byId(id);
+  source.replaceChildren();
+  if (!command) return;
+  for (const group of command.split(/ (?=--)/)) {
+    const span = document.createElement('span');
+    span.textContent = group;
+    if (source.firstChild) source.append(' ');
+    source.append(span);
+  }
+}
+
+/** @returns {void} */
+function update() {
+  version++;
+  byId('notice').textContent = '';
+  let valid = true;
+  for (const field of settings.querySelectorAll('input, select')) {
+    const message = validate(field.id, field.value);
+    field.setAttribute('aria-invalid', String(Boolean(message)));
+    byId(`${field.id}-error`).textContent = message;
+    if (message) valid = false;
+  }
+  const tool = 'python3 -B scripts/platform_setup.py';
+  const home = ' --home ' + byId('home').value;
+  const mode = modes.querySelector(':checked').value;
+  const args = home + ' --bind ' + byId('bind').value + ' --port ' + byId('port').value;
+  const db = mode === 'multi' ? ' --db-config ' + byId('config').value + ' --db-ca ' + byId('ca').value : '';
+  const command = tool + ' ' + mode + args + db;
+  showCommand('run', valid ? command : '');
+  showCommand('check', valid ? command + ' --check' : '');
+  showCommand('status', valid ? tool + ' status' + home : '');
+  for (const button of document.querySelectorAll('#commands button')) button.disabled = !valid;
+}
+
+/** @param {string} id @returns {Promise<void>} */
+async function copyCommand(id) {
+  const current = ++version;
+  const source = byId(id);
+  if (!source.textContent) return;
+  try {
+    await navigator.clipboard.writeText(source.textContent);
+    if (current === version) byId('notice').textContent = '已复制' + ({ check: '预检', run: '安装', status: '状态' })[id] + '命令';
+  } catch {
+    if (current !== version) return;
+    window.getSelection().selectAllChildren(source);
+    byId('notice').textContent = '浏览器未允许自动复制，已选中命令，请手动复制。';
+  }
+}
+
+modes.addEventListener('change', switchMode);
+settings.addEventListener('input', update);
+for (const id of ['check', 'run', 'status']) byId(`copy-${id}`).addEventListener('click', () => copyCommand(id));
+switchMode();
+</script>
+<noscript>请在启用 JavaScript 的本地浏览器中打开向导。</noscript>
+</body>
+</html>

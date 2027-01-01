@@ -42,6 +42,30 @@ def test_read_actual_config_and_reject_tags(tmp_path: Path) -> None:
         builder.image_ids(images)
 
 
+def test_setup_guide_and_commands_are_covered_by_the_archive_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    images = tmp_path / "images.tar"
+    fake_images(images)
+    schema = tmp_path / "empty.dump"
+    schema.write_bytes(b"PGDMP" + bytes(10))
+    (tmp_path / "management.html").write_text("<main>management</main>", encoding="utf8")
+    monkeypatch.setattr(builder, "SDK", [])
+    package = tmp_path / "management.tar.gz"
+    builder.write_bundle(builder.collect(tmp_path, tmp_path, images, schema), package)
+    expected = {"setup.html": "deploy/management/setup.html",
+                "scripts/management_setup.py": "scripts/management_setup.py",
+                "docs/management-setup.md": "docs/management-setup.md"}
+    with tarfile.open(package) as archive:
+        files = json.load(archive.extractfile("files.json"))
+        assert set(expected) <= set(files)
+        assert "deploy/management/setup.html" not in files and "web/setup.html" not in files
+        for name, source in expected.items():
+            data = (builder.ROOT / source).read_bytes()
+            assert archive.extractfile(name).read() == data
+            assert files[name] == hashlib.sha256(data).hexdigest()
+
+
 def test_web_only_reachable_local_assets(tmp_path: Path) -> None:
     (tmp_path / "assets").mkdir()
     (tmp_path / "management.html").write_text('<script src="/assets/app.js"></script>')
