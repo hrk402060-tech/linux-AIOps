@@ -64,7 +64,9 @@ config/     Non-secret configuration templates
 
 在完整仓库根目录运行 `sh install.sh`，选择单机（默认）或外置 PostgreSQL 16。需要 Linux amd64、Python 3.11+、本机 Docker Engine 与 Compose v2，首次构建需联网获取依赖。脚本使用独立的新目录和卷，不需离线包。安装完成后，使用 `admin` 及安装目录的 `initial-login.txt` 中的临时口令首次登录并改密。
 
-仅预检：`sh install.sh single --home /opt/ops-new --check`。查询状态：`sh install.sh status --home /opt/ops-new`。外置数据库的准备要求见[安装手册](docs/unified-setup.md)。带内置镜像的离线安装文件独立保管。
+仅预检：`sh install.sh single --home /opt/ops-new --check`。查询状态：`sh install.sh status --home /opt/ops-new`。外置数据库的准备要求见[多机准备](docs/unified-setup.md#多机准备)。带内置镜像的离线安装文件独立保管。
+
+源码站维护仍用同一个脚本。运行 `sh install.sh versions --home /opt/ops-new` 比对当前站点与本地源码。升级、应用回退、保留数据卸载重装，以及单机 PostgreSQL 原生备份、候选库核验和切换见[源码站维护手册](docs/platform-maintenance.md)。
 
 The current stage runs as a three-service Compose stack named `linux-aiops-platform`: React/Nginx, FastAPI, and PostgreSQL. See [docs/deployment.md](docs/deployment.md) for Docker Compose startup, backup, and Linux deployment instructions.
 

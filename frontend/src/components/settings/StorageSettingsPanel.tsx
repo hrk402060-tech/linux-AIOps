@@ -7,6 +7,7 @@ import { useViewVisible } from '../../hooks/useResource';
 import { usePagedResource } from '../../hooks/usePagedResource';
 import { denyResource, resourceGeneration, updateResource } from '../../hooks/resourceStore';
 import { ResourceFailure } from '../ResourceFailure';
+import { NativeRecovery } from './NativeRecovery';
 
 const statuses = { queued: '排队中', running: '执行中', completed: '已完成', failed: '失败' };
 const kinds = { cleanup: '历史清理', backup: '创建备份', verify_backup: '恢复验证' };
@@ -42,7 +43,10 @@ function useDataJobs(tab: Category) {
 }
 
 export function StorageSettingsPanel({ tab }: { tab: Category }) {
-  return <DataJobsPanel key={tab} tab={tab} />;
+  return <>
+    <DataJobsPanel key={tab} tab={tab} />
+    {tab === 'backup' && <NativeRecovery />}
+  </>;
 }
 
 function DataJobsPanel({ tab }: { tab: Category }) {

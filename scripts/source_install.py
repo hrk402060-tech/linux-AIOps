@@ -73,6 +73,12 @@ def install(argv: list[str]) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    import platform_maintenance as maintenance
+
+    if argv and argv[0] in maintenance.OPS:
+        return maintenance.main(argv)
+    if argv in (["--help"], ["-h"]):
+        print("维护命令：", " ".join(maintenance.OPS), "\n使用 sh install.sh 命令 --help 查看参数。")
     try:
         result = install(argv)
     except (EOFError, KeyboardInterrupt):

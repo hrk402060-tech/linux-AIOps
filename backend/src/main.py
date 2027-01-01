@@ -47,6 +47,7 @@ from src.routes.identity_sources import router as identity_sources_router
 from src.routes.identity_login import router as identity_login_router
 from src.routes.identity_mfa import router as identity_mfa_router
 from src.routes.platform_data import router as platform_data_router
+from src.routes.platform_maintenance import router as platform_maintenance_router
 from src.routes.notification_channels import router as notification_channels_router
 from src.models.platform_data import PlatformDataJob  # noqa: F401
 from src.models.ops_assistant import OpsConversation, OpsMessage  # noqa: F401
@@ -172,7 +173,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router, prefix="/api/v1")
     application.include_router(access_policy_router, prefix="/api/v1")
     for settings_router in (identity_sources_router, identity_login_router, identity_mfa_router,
-                            platform_data_router, notification_channels_router):
+                            platform_data_router, platform_maintenance_router, notification_channels_router):
         application.include_router(settings_router, prefix="/api/v1")
     application.state.session_factory = session_factory
     application.state.scheduler_health = SchedulerHealth()

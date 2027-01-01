@@ -127,6 +127,12 @@ def assign_images(site: Site, pack: Data) -> None:
 
 def prepare(home: Path, site: Site, ca: bytes, revision: str = REVISION) -> None:
     home.mkdir(mode=0o700)
+    if revision == "source":
+        import platform_requests
+        import platform_rollout
+
+        site.summary["release"] = platform_rollout.version(ROOT)
+        platform_requests.mount(home, site.summary, site.compose)
     write(home / "backend.env", site.backend_env.encode())
     write(home / "initial-login.txt", (site.login + "\n").encode())
     if ca:
@@ -209,6 +215,10 @@ def start(home: Path, site: Site, db: Data | None, ca: bytes, revision: str) -> 
         persist(home, {**site.summary, "phase": "failed", "stage": stage})
         raise RuntimeError(f"{stage} failed, review private installation state") from exc
     persist(home, {**site.summary, "phase": "ready"})
+    if revision == "source":
+        import platform_requests
+
+        platform_requests.project(home, {**site.summary, "phase": "ready"})
     return result
 
 
