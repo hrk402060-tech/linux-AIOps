@@ -14,6 +14,7 @@ import { Backups, Audit } from './History';
 import { Users } from './Users';
 import { Catalog } from './Catalog';
 import { Grants } from './Grants';
+import { Availability } from './Availability';
 
 const sections = [
   ['system:read', '平台状态', Activity], ['cmdb:read', '业务目录', Layers],
@@ -67,6 +68,7 @@ function Workspace({ user, change, settings, platform = 'Linux 智能综合运�
     </nav>
     <main key={page}>
       {page === 'system:read' && <Status />}
+      {page === 'system:read' && admin && <Availability />}
       {page === 'cmdb:read' && <Catalog admin={admin} writable={admin || !!user.permissions?.includes('cmdb:write')} />}
       {page === 'audit-log:read' && <Audit />}
       {settings && page === 'settings' && <Settings query={settings} />}

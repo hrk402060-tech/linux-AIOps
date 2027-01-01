@@ -30,6 +30,9 @@ STATIC += ["scripts/management_exchange.py", "scripts/management_media.py", "scr
            "docs/management-transfer.md"]
 STATIC += ["scripts/continuity.py", "scripts/continuity_contract.py",
            "docs/continuity.md", "docs/cluster-cold-recovery.md"]
+STATIC += ["scripts/continuity_observe.py", "scripts/continuity_observe_objects.py",
+           "docs/continuity-observe.md", "scripts/management_pg_drill.py",
+           "scripts/management_pg_lab.py", "docs/management-pg-drill.md"]
 STATIC += ["scripts/management_ha.py", "scripts/management_ha_bootstrap.py",
            "scripts/management_ha_images.py", "docs/management-ha.md"]
 STATIC += ["deploy/management/ha/" + n for n in ("Dockerfile.api", "Dockerfile.web", "Dockerfile.init", "nginx.conf")]
