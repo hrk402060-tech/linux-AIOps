@@ -125,7 +125,7 @@ def assign_images(site: Site, pack: Data) -> None:
         service["image"] = image
 
 
-def prepare(home: Path, site: Site, ca: bytes) -> None:
+def prepare(home: Path, site: Site, ca: bytes, revision: str = REVISION) -> None:
     home.mkdir(mode=0o700)
     write(home / "backend.env", site.backend_env.encode())
     write(home / "initial-login.txt", (site.login + "\n").encode())
@@ -134,7 +134,7 @@ def prepare(home: Path, site: Site, ca: bytes) -> None:
     else:
         write(home / "database.env", site.database_env.encode())
     write(home / "compose.json", json.dumps(site.compose, indent=2).encode())
-    site.summary.update(revision=REVISION, compose_sha256=digest(home / "compose.json"))
+    site.summary.update(revision=revision, compose_sha256=digest(home / "compose.json"))
     persist(home, site.summary)
 
 
@@ -153,12 +153,12 @@ def probe_database(home: Path, db: Data, image: str) -> None:
     require(result == "checked", "external database refused")
 
 
-def status(home: Path) -> Data:
+def status(home: Path, revision: str = REVISION) -> Data:
     require(home.is_absolute() and home.resolve() == home and home.is_dir()
             and home.stat().st_uid == 0 and not home.stat().st_mode & 0o077, "invalid installation root")
     state = json.loads((home / "state.json").read_bytes(), object_pairs_hook=unique)
     project = state["project"]
-    require(re.fullmatch("ops[a-f0-9]{20}", project) and state["revision"] == REVISION
+    require(re.fullmatch("ops[a-f0-9]{20}", project) and state["revision"] == revision
             and digest(home / "compose.json") == state["compose_sha256"], "invalid installation")
     expected = json.loads((home / "compose.json").read_bytes())
     require(expected["name"] == project and state["mode"] in {"single", "multi"}, "wrong installation")
@@ -175,7 +175,7 @@ def status(home: Path) -> Data:
     require(re.fullmatch(r"http://[0-9.]+:[0-9]+", origin), "invalid origin")
     with build_opener(ProxyHandler({})).open(origin + "/api/health", timeout=6) as response:
         require(response.status == 200 and json.load(response)["status"] == "ok", "HTTP health failed")
-    return {"project": project, "mode": state["mode"], "origin": origin, "revision": REVISION,
+    return {"project": project, "mode": state["mode"], "origin": origin, "revision": revision,
             "phase": "ready", "services": observed, "lab": state.get("lab", False)}
 
 
@@ -191,20 +191,24 @@ def install(args: argparse.Namespace) -> Data:
         sock.bind((args.bind, args.port))
     site = build(args, db)
     assign_images(site, pack)
-    prepare(args.home, site, ca)
+    return start(args.home, site, db, ca, REVISION)
+
+
+def start(home: Path, site: Site, db: Data | None, ca: bytes, revision: str) -> Data:
+    prepare(home, site, ca, revision)
     stage = "database"
     try:
         if db is not None:
-            probe_database(args.home, db, pack["images"]["backend"])
+            probe_database(home, db, site.compose["services"]["backend"]["image"])
         stage = "startup"
-        docker("compose", "--env-file", "/dev/null", "-p", site.name, "-f", str(args.home / "compose.json"),
+        docker("compose", "--env-file", "/dev/null", "-p", site.name, "-f", str(home / "compose.json"),
                "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "180", timeout=220)
         stage = "health"
-        result = status(args.home)
+        result = status(home, revision)
     except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired) as exc:
-        persist(args.home, {**site.summary, "phase": "failed", "stage": stage})
+        persist(home, {**site.summary, "phase": "failed", "stage": stage})
         raise RuntimeError(f"{stage} failed, review private installation state") from exc
-    persist(args.home, {**site.summary, "phase": "ready"})
+    persist(home, {**site.summary, "phase": "ready"})
     return result
 
 
