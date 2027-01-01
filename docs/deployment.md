@@ -254,24 +254,31 @@ Only the frontend port is published. PostgreSQL and FastAPI remain on the intern
 
 ## First Start
 
-Create the local environment file and replace every secret placeholder:
+Use this section only for a new installation directly from `compose.yaml`. For `sh install.sh`, follow the [source installation guide](new-environment.md#1-安装平台和检查网络) instead. On existing sites retain the original project name, environment file and complete list of Compose files. For a new checkout always specify `-f compose.yaml`: the development override mounts `frontend/dist` over the web files built into the image, and a fresh checkout has no such build output.
+
+Check `docker volume ls` first. This Compose file uses the fixed database volume `linux-vuln-sentinel_postgres_data`, even with a different project name. If it already exists, use `sh install.sh` for a separate new site.
+
+Create the local environment file and replace every secret placeholder. These examples use OpenSSL:
 
 ```bash
 cp deploy/.env.example deploy/.env
+chmod 600 deploy/.env
 openssl rand -hex 32
 openssl rand -base64 32
 openssl rand -hex 32
 ```
 
-Use the first value as `POSTGRES_PASSWORD`, the base64 value as `CREDENTIAL_MASTER_KEY`, and the final value as `API_ADMIN_TOKEN`. Then start the stack:
+Use the first value as `POSTGRES_PASSWORD`, the base64 value as `CREDENTIAL_MASTER_KEY`, and the final value as `API_ADMIN_TOKEN`. Set a separate strong temporary `AUTH_BOOTSTRAP_PASSWORD` for `AUTH_BOOTSTRAP_USERNAME=admin`. Then start the stack:
 
 ```bash
-docker compose --env-file deploy/.env up -d --build
-docker compose --env-file deploy/.env ps
+docker compose --env-file deploy/.env -f compose.yaml up -d --build --wait
+docker compose --env-file deploy/.env -f compose.yaml ps
+docker compose --env-file deploy/.env -f compose.yaml port frontend 80
 ```
 
-Open `http://localhost:8080` unless `APP_PORT` was changed.
-Run the repeatable Docker Compose deployment verification after the containers become healthy:
+Check all three services are healthy. Use the published port printed above, for example `8088` for `0.0.0.0:8088`. On a controlled private network, open `http://SERVER_IP:8088/api/health` and verify `status: ok`, then visit `http://SERVER_IP:8088/` and change the temporary password.
+
+The following optional integration script creates test records. Run it only in a separate disposable test environment with a trusted, shell-compatible test `deploy/.env`:
 
 ```bash
 bash scripts/verify_deployment.sh
@@ -490,10 +497,10 @@ unchanged. Publishing the validated files and restarting services requires the
 PM's deployment instruction; no database migration is needed for this correction.
 
 ```bash
-docker compose --env-file deploy/.env logs -f --tail=200
-docker compose --env-file deploy/.env pull
-docker compose --env-file deploy/.env up -d --build
-docker compose --env-file deploy/.env down
+docker compose --env-file deploy/.env -f compose.yaml logs -f --tail=200
+docker compose --env-file deploy/.env -f compose.yaml pull
+docker compose --env-file deploy/.env -f compose.yaml up -d --build
+docker compose --env-file deploy/.env -f compose.yaml down
 ```
 
 `docker compose down` preserves PostgreSQL data. Never add `--volumes` unless permanent data deletion is explicitly intended and a verified backup exists.
@@ -503,10 +510,10 @@ docker compose --env-file deploy/.env down
 Copy the repository and the uncommitted `deploy/.env` to the destination using a protected channel. Export and restore PostgreSQL rather than copying live volume files:
 
 ```bash
-docker compose --env-file deploy/.env exec -T postgres \
+docker compose --env-file deploy/.env -f compose.yaml exec -T postgres \
   pg_dump -U sentinel -d sentinel -Fc > sentinel.backup
 
-cat sentinel.backup | docker compose --env-file deploy/.env exec -T postgres \
+cat sentinel.backup | docker compose --env-file deploy/.env -f compose.yaml exec -T postgres \
   pg_restore -U sentinel -d sentinel --clean --if-exists
 ```
 

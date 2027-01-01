@@ -19,6 +19,49 @@ function renderDocs() {
 }
 
 describe('使用文档', () => {
+  it('远程首次登录使用和安装来源一致的 SSH 转发地址及端口', () => {
+    window.history.replaceState({}, '', '/?view=docs&guide=install-network');
+    renderDocs();
+    const article = screen.getByRole('article', { name: '安装与网络准备' });
+    const tunnel = article.textContent?.match(/-L (127\.0\.0\.1):(\d+):127\.0\.0\.1:(\d+)/);
+    expect(tunnel).toBeTruthy();
+    expect(tunnel?.[2]).toBe(tunnel?.[3]);
+    expect(article).toHaveTextContent(`http://${tunnel?.[1]}:${tunnel?.[2]}`);
+    expect(article).toHaveTextContent(/single --home \S+ --backend-network egress --check/);
+  });
+
+  it('告警示例中的本机监听地址、令牌和规则文件在各服务之间一致', () => {
+    const guide = userDocs.find(doc => doc.id === 'alertmanager-setup');
+    const commands = guide?.commands ?? [];
+    const text = commands.map(command => command.text).join('\n');
+    const relay = text.match(/ALERT_RELAY_LISTEN_HOST=(127\.0\.0\.1)\s+.*ALERT_RELAY_LISTEN_PORT=(\d+)/);
+    const token = text.match(/ALERT_RELAY_INBOUND_TOKEN_FILE=([\w./-]+)/);
+    const manager = text.match(/\.\/alertmanager .*--web.listen-address=(127\.0\.0\.1:\d+)/);
+    expect(relay && token && manager).toBeTruthy();
+    expect(text).toContain(`url: http://${relay?.[1]}:${relay?.[2]}/alertmanager`);
+    expect(text).toContain(`credentials_file: ${token?.[1]}`);
+    expect(text).toContain(`targets: ['${manager?.[1]}']`);
+    expect(text).toContain('./promtool check rules ops-delivery.rules.yml');
+    const summary = text.match(/summary: "([^"]+)"/)?.[1];
+    expect(summary).toBeTruthy();
+    expect(guide?.steps.join(' ')).toContain(`搜索“${summary}”`);
+    expect(text).toMatch(/rule_files:\s+- ops-delivery\.rules\.yml/);
+    expect(text).toContain('./prometheus --config.file=prometheus.yml --web.listen-address=127.0.0.1:');
+    expect(text).not.toMatch(/\b(?:alert-relay:8080|alertmanager:9093)\b/);
+  });
+
+  it('告警恢复在原演练实例上重载规则，先校验配置和进程身份', () => {
+    const guide = userDocs.find(doc => doc.id === 'alertmanager-setup');
+    const steps = guide?.steps.join(' ');
+    expect(steps).toContain('expr: vector(1) == 0');
+    expect(steps).not.toContain('停止演练 Prometheus');
+    const reload = guide?.commands?.find(command => command.text.includes('kill -HUP'))?.text ?? '';
+    expect(reload).toMatch(/promtool check rules ops-delivery\.rules\.yml[\s\S]+promtool check config prometheus\.yml[\s\S]+kill -HUP "\$pid"/);
+    expect(reload).toContain('/proc/$pid/exe');
+    expect(reload).toContain('/proc/$pid/cwd');
+    expect(reload).not.toMatch(/\b(?:killall|pkill)\b/);
+  });
+
   it('按文档链接直接进入指定章节，所有相关文章都可定位', () => {
     const previous = window.location.href;
     try {

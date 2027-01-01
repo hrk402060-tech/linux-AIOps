@@ -66,7 +66,7 @@ config/     Non-secret configuration templates
 
 ### GitHub 源码安装
 
-在完整仓库根目录运行 `sh install.sh`，选择单机（默认）或外置 PostgreSQL 16。需要 Linux amd64、Python 3.11+、本机 Docker Engine 与 Compose v2，首次构建需联网获取依赖。脚本使用独立的新目录和卷，不需离线包。安装完成后，使用 `admin` 及安装目录的 `initial-login.txt` 中的临时口令首次登录并改密。
+首次安装建议按[新环境接入指南](docs/new-environment.md#1-安装平台和检查网络)操作。在完整仓库根目录以 root 运行 `sh install.sh`，选择单机（默认）或外置 PostgreSQL 16。需要 Linux amd64、Python 3.11+、本机 Docker Engine 与 Compose v2，首次构建需联网获取依赖。安装目录应尚不存在。默认 `127.0.0.1:18163` 仅服务器本机可访问；远程使用 SSH 转发或安装时选服务器的私网 IPv4。要监控其他主机，单机后端网络选 `egress`。使用 `admin` 及安装目录 `initial-login.txt` 中的临时口令首次登录并改密。
 
 仅预检：`sh install.sh single --home /opt/ops-new --check`。查询状态：`sh install.sh status --home /opt/ops-new`。外置数据库的准备要求见[多机准备](docs/unified-setup.md#多机准备)。带内置镜像的离线安装文件独立保管。
 
@@ -76,12 +76,15 @@ The current stage runs as a three-service Compose stack named `linux-aiops-platf
 
 ### Docker Compose 快速部署
 
-运行环境只需要 Linux、Docker Engine 和 Docker Compose v2，不需要 WSL 或本地开发环境。
+以下是另一种新装方式，与 `install.sh` 二选一。运行环境为 Linux、Docker Engine 和 Docker Compose v2。下面的获取源码和随机值示例另用 Git、OpenSSL；已有完整源码可跳过前两行。新装显式使用 `-f compose.yaml`，避免自动加载 `compose.override.yaml`，把空的 `frontend/dist` 挂到镜像首页上。
+
+此方式使用固定数据库卷 `linux-vuln-sentinel_postgres_data`。先用 `docker volume ls` 核对；已有同名卷时不要在这台机器上用此方式新装，改用 `sh install.sh` 创建独立站点。仅修改 Compose 项目名不会隔离这个卷。
 
 ```bash
 git clone https://github.com/hrk402060-tech/linux-AIOps.git
 cd linux-AIOps
 cp deploy/.env.example deploy/.env
+chmod 600 deploy/.env
 ```
 
 编辑 `deploy/.env`，至少替换以下配置：
@@ -106,12 +109,12 @@ openssl rand -base64 32
 启动服务并检查状态：
 
 ```bash
-docker compose --env-file deploy/.env up -d --build
-docker compose --env-file deploy/.env ps
-curl http://127.0.0.1:${APP_PORT:-8080}/api/health
+docker compose --env-file deploy/.env -f compose.yaml up -d --build --wait
+docker compose --env-file deploy/.env -f compose.yaml ps
+docker compose --env-file deploy/.env -f compose.yaml port frontend 80
 ```
 
-浏览器访问 `http://服务器IP:${APP_PORT:-8080}/`。AI 服务地址、模型和 API 密钥由管理员登录后在右上角齿轮“系统设置 → AI 设置 → 模型连接”中维护，不需要写入 `.env`。`deploy/.env` 只保留在服务器，不能提交到 GitHub。
+取最后一条命令返回的宿主机端口。例如输出 `0.0.0.0:8088` 时，在受控内网用浏览器访问 `http://服务器IP:8088/api/health`，确认 `status` 为 `ok`，再打开 `http://服务器IP:8088/`，使用 `deploy/.env` 中的初始管理员登录并改密。AI 服务地址、模型和 API 密钥由管理员登录后在右上角齿轮“系统设置 → AI 设置 → 模型连接”中维护。`deploy/.env` 只保留在服务器，不能提交到 GitHub。
 
 ### 服务器监控开发验收
 

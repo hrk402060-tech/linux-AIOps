@@ -17,17 +17,44 @@
 
 ## 1. 安装平台和检查网络
 
-在 Linux amd64 应用主机上使用 root，准备 [Python 3.11 或以上](https://www.python.org/downloads/source/)、[Docker Engine](https://docs.docker.com/engine/install/) 和 [Docker Compose 插件](https://docs.docker.com/compose/install/linux/)。从已取得的完整源码根目录执行，首次构建需要获取依赖：
+在 Linux amd64 应用主机上使用 root，准备 [Python 3.11 或以上](https://www.python.org/downloads/source/)、[Docker Engine](https://docs.docker.com/engine/install/) 和 [Docker Compose 插件](https://docs.docker.com/compose/install/linux/)（支持 `up --wait`）。使用本机默认 Docker 套接字。首次构建需要联网获取镜像和依赖。已有站点不要重装。
+
+**取得源码。** 已有完整源码就进入包含 `install.sh` 和 `scripts/` 的仓库根目录。只有单独的源码版 `install.sh` 无法安装。有 Git 和仓库访问权限时也可以执行：
+
+```sh
+git clone https://github.com/hrk402060-tech/linux-AIOps.git
+cd linux-AIOps
+```
+
+**检查环境。** 确认架构为 `x86_64`、Python 版本符合要求、Docker 有服务端响应、Compose 插件可用。最后一行只检查单机安装参数和部分源码文件，不构建、不检查 Docker 服务或端口占用。
 
 ```sh
 uname -m
 python3 --version
 docker version
 docker compose version
-sh install.sh
+sh install.sh single --home /opt/ops-new --backend-network egress --check
 ```
 
-单机使用内置数据库容器。多机模式需专属外置 [PostgreSQL 16](https://www.postgresql.org/download/linux/)，先按[多机准备](unified-setup.md#多机准备)准备空库、属主、数据库 OID 和 CA。按安装输出访问站点，使用 `admin` 和安装目录 `initial-login.txt` 中的临时口令，首次登录改密。已有站点不要重装。
+**在服务器终端运行 `sh install.sh`。** 预检参数不会传入向导。首台主机监控按下表填写，核对后输入 `yes`。多机选 2，需专属外置 [PostgreSQL 16](https://www.postgresql.org/download/linux/)，先按[多机准备](unified-setup.md#多机准备)准备空库、属主、数据库 OID 和 CA。
+
+| 提示 | 建议填写 |
+| --- | --- |
+| 部署方式 | 1，单机自带数据库 |
+| 安装目录 | `/opt/ops-new`，父目录已存在，目标目录尚不存在，位于源码目录之外 |
+| 监听地址 | 默认 `127.0.0.1` 仅服务器本机可用。受控局域网直连时填服务器本机实际私网 IPv4，勿填 `0.0.0.0` |
+| 端口 | 默认 `18163`；需空闲，范围 1024–65535 |
+| 后端网络 | 监控其他主机输入 `egress`；直接回车为 `isolated`，无法经默认路由访问其他主机 |
+
+**在个人电脑打开网页。** 等输出 `phase: ready`。私网直连时只允许管理电脑访问所选端口，浏览器使用输出的 `origin`。默认回环监听时，在有 SSH 客户端且获准转发的个人电脑上另开终端，替换用户名和服务器地址执行：
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18163:127.0.0.1:18163 opsuser@192.0.2.30
+```
+
+保持转发窗口打开，浏览器访问 `http://127.0.0.1:18163/`。若改过端口，同步替换两处端口和浏览器端口。请保持协议、地址和端口与 `origin` 一致，改成 `localhost` 或其他域名可能导致登录返回 403。
+
+**首次登录。** 仅在目标服务器上由 root 读取安装目录的 `initial-login.txt`（默认 `/opt/ops-new/initial-login.txt`）。使用 `admin` 和文件中的临时口令登录并改密，再退出重登验证。不要把口令贴到聊天或工单。
 
 **检查出站。** 源码单机默认 `isolated`，即使浏览器能打开平台，后端也可能无法连接其他主机。新装时也可在 `single` 子命令上指定 `--backend-network egress`。已安装的单机按以下步骤检查：
 
@@ -54,8 +81,8 @@ sh install.sh network --home "$SITE"
 | 管理后端 | Kubernetes API Server | 登记的 HTTPS 地址，例如 6443 |
 | Prometheus | Node Exporter | 节点内部地址 `:9100/metrics` |
 | 管理后端 | Prometheus | 监控机 `:9090/api/v1/query` |
-| Prometheus | Alertmanager | 例如 `:9093` |
-| Alertmanager | 签名中继 | 私网 `:8080/alertmanager` 或受信 HTTPS 入口 |
+| Prometheus | Alertmanager | 第 5 节同机演练 `127.0.0.1:19093` |
+| Alertmanager | 签名中继 | 同机 `127.0.0.1:18080/alertmanager`，跨机用受信 HTTPS 入口 |
 | 签名中继 | 平台 | `https://ops.example.org/api/v1/alert-ingest/连接器ID` |
 | 管理后端 | 邮件、身份、模型或通知接收端 | 服务提供方给定的端口及协议 |
 
@@ -178,36 +205,42 @@ sh install.sh status --home "$SITE"
 
 ### 5.2 启动项目中继
 
-以下为同一 Docker 主机示例。假定已有专用网络 `ops-monitoring`，Alertmanager 和中继接入该网络并能按服务名互访，且中继能通过受信 HTTPS 访问平台。不要把中继端口暴露到公网。跨主机部署见[中继说明](../deploy/alert-relay/README.md)。
+**单机演练。** 在同一台 Linux 监控机上用同一专用普通账号，开四个 Bash 终端。前三个运行服务，只监听回环地址；第四个用于校验和重载。需 Python 3.11+、可读的项目源码、可访问的受信平台 HTTPS 地址。若平台还只监听默认回环地址，可在平台服务器本机演练，目标使用 `http://127.0.0.1:18163` 加接收路径。跨机或容器部署另见[中继说明](../deploy/alert-relay/README.md)。
 
-从仓库根目录构建；在受控目录准备一份仅供中继使用的 `relay.env`，以及一份单独生成的随机入站令牌。后者为 32 至 256 个字母、数字、下划线或连字符，例如用 `openssl rand -hex 32` 生成，**不要复用平台连接器密钥**。向两个服务分别只读挂载相同令牌内容，确保各自的容器运行账号有读取权限，尤其注意中继使用非 root 账号 `alertrelay`。
-
-```sh
-docker build -t linux-ops-alert-relay:local deploy/alert-relay
-```
-
-`/etc/ops-relay/relay.env` 示例，文件只允许部署管理员读写。用实际连接器 ID、站点地址和一次性签名密钥替换示例：
-
-```dotenv
-ALERT_RELAY_TARGET_URL=https://ops.example.org/api/v1/alert-ingest/CONNECTOR_ID
-ALERT_RELAY_SECRET=REPLACE_WITH_CONNECTOR_SECRET
-ALERT_RELAY_INBOUND_TOKEN_FILE=/run/secrets/alertmanager-relay-token
-ALERT_RELAY_LISTEN_HOST=0.0.0.0
-ALERT_RELAY_LISTEN_PORT=8080
-```
+终端 1 从源码根目录执行一次。新建私有演练目录，生成独立的入站令牌。若目录已存在，先核对用途，不覆盖原文件。
 
 ```sh
-docker run -d --name alert-relay --network ops-monitoring --restart unless-stopped \
-  --env-file /etc/ops-relay/relay.env \
-  --mount type=bind,src=/etc/ops-relay/inbound-token,dst=/run/secrets/alertmanager-relay-token,readonly \
-  linux-ops-alert-relay:local
+umask 077
+mkdir -m 700 "$HOME/ops-delivery-lab" &&
+cp deploy/alert-relay/alert_relay.py "$HOME/ops-delivery-lab/" &&
+cd "$HOME/ops-delivery-lab" &&
+python3 -I -B -c 'import secrets; print(secrets.token_hex(32))' > inbound-token
 ```
 
-在同一网络的验证端检查 `http://alert-relay:8080/healthz`。返回成功只说明中继进程存活。
+先把示例地址替换为**完整接收地址**。终端 1 执行以下整段，在隐藏提示中输入创建连接器时得到的签名密钥；它必须与 `inbound-token` 不同。保持进程运行。
+
+```bash
+(
+  cd "$HOME/ops-delivery-lab" || exit 1
+  export ALERT_RELAY_TARGET_URL=https://ops.example.org/api/v1/alert-ingest/CONNECTOR_ID
+  export ALERT_RELAY_INBOUND_TOKEN_FILE=./inbound-token
+  export ALERT_RELAY_LISTEN_HOST=127.0.0.1
+  export ALERT_RELAY_LISTEN_PORT=18080
+  read -rs -p '连接器签名密钥：' ALERT_RELAY_SECRET || exit 1
+  export ALERT_RELAY_SECRET
+  exec python3 -I -B alert_relay.py
+)
+```
+
+在终端 2 检查中继，返回 `{"status": "ok"}` 只说明进程存活。
+
+```sh
+python3 -I -B -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:18080/healthz", timeout=3).read().decode())'
+```
 
 ### 5.3 配置和验证端到端链路
 
-从 [Prometheus 下载页](https://prometheus.io/download/)取得 Alertmanager 和 amtool。下例假设 Alertmanager 可由 Prometheus 通过 `alertmanager:9093` 访问，且令牌已在 Alertmanager 内挂到相同路径；若用主机服务，请替换服务名、端口和令牌文件路径，跨机中继入口使用 HTTPS。
+从 [Prometheus 下载页](https://prometheus.io/download/)取得匹配架构的 Alertmanager 和 Prometheus 发布包，核验摘要后解压。将 `alertmanager`、`amtool`、`prometheus`、`promtool` 四个可执行文件放在 `$HOME/ops-delivery-lab`。下面三个 YAML 文件也保存在这个目录。两处 `192.0.2.11` 必须同步替换成同一台平台已启用的测试资产 IP。
 
 **仅新建测试环境**使用下面的独立 `alertmanager.yml`，它会忽略非测试告警。已有环境只合并测试子路由和 `linux-ops` 接收器，保留现有默认接收器和路由顺序。参考[官方配置](https://prometheus.io/docs/alerting/latest/configuration/)。
 
@@ -215,6 +248,8 @@ docker run -d --name alert-relay --network ops-monitoring --restart unless-stopp
 route:
   receiver: 'test-only'
   group_by: ['alertname', 'instance']
+  group_wait: 5s
+  group_interval: 15s
   routes:
     - receiver: linux-ops
       matchers:
@@ -224,52 +259,82 @@ receivers:
   - name: 'test-only'
   - name: linux-ops
     webhook_configs:
-      - url: http://alert-relay:8080/alertmanager
+      - url: http://127.0.0.1:18080/alertmanager
         send_resolved: true
         http_config:
           follow_redirects: false
           authorization:
             type: Bearer
-            credentials_file: /run/secrets/alertmanager-relay-token
+            credentials_file: ./inbound-token
 ```
 
-将下面两个顶层字段**合并**到 Prometheus 的 `prometheus.yml`，保留已有抓取任务：
+演练目录新建 `prometheus.yml`。本例不需要抓取目标，也不需要第 4 节的 Node Exporter。已有环境仅合并目标与规则文件，保留既有配置。
 
 ```yaml
+global:
+  evaluation_interval: 15s
 alerting:
   alertmanagers:
     - static_configs:
-        - targets: ['alertmanager:9093']
+        - targets: ['127.0.0.1:19093']
 rule_files:
   - ops-delivery.rules.yml
 ```
 
-在同目录建立测试用 [告警规则](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)。只有已批准的测试节点在线才触发；该条会进入真实告警处理流程，请先确认通知路由和接收人，使用测试资产。下列地址必须同时与抓取目标、子路由、平台资产匹配。
+同目录新建 [告警规则](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) `ops-delivery.rules.yml`。`vector(1)` 固定生成一条测试样本，不读取目标主机。**启动后会产生真实平台告警**，先核对获准的测试资产、通知接收人和自动诊断策略。
 
 ```yaml
 groups:
   - name: ops-delivery
     rules:
       - alert: OpsDeliveryTest
-        expr: up{job="node-exporter",instance="192.0.2.11:9100"} == 1
+        expr: vector(1) == 1
         for: 1m
         labels:
+          instance: '192.0.2.11:9100'
           severity: low
         annotations:
           summary: "平台告警链路验收"
 ```
 
-分别在对应服务环境执行检查，全部通过后用原服务管理方式加载；新装首次可用 `./alertmanager --config.file=alertmanager.yml` 前台验证。检查 Alertmanager 到中继、Prometheus 到 Alertmanager 的网络。
+终端 2 进入演练目录并检查全部配置。全部通过才启动单实例 Alertmanager，禁用集群监听。
 
 ```sh
-amtool check-config alertmanager.yml
-promtool check rules ops-delivery.rules.yml
-promtool check config prometheus.yml
+cd "$HOME/ops-delivery-lab" &&
+./amtool check-config alertmanager.yml &&
+./promtool check rules ops-delivery.rules.yml &&
+./promtool check config prometheus.yml &&
+./alertmanager --config.file=alertmanager.yml --web.listen-address=127.0.0.1:19093 --cluster.listen-address=
 ```
 
-1. 在 Prometheus Alerts 中等候 `firing`，再到 Alertmanager 核对该条规则。平台连接器“接收记录”应有新记录；到“外部告警研判”核对资产、标题、时间。
-2. **仅测试规则**把比较条件换成 `== 0`，在测试节点持续在线时校验并重载。等待发送恢复，再核对平台原告警的恢复时间线。恢复信号不会自动关闭告警。
-3. 移除测试规则及其引用和临时子路由，校验并重载。验证无误后按业务需要配置正式规则，保留原有路由。
+终端 3 用 Bash 启动独立 Prometheus，记录本次演练的进程号：
+
+```bash
+(
+  cd -P "$HOME/ops-delivery-lab" || exit 1
+  echo "$BASHPID" > prometheus-test.pid || exit 1
+  exec ./prometheus --config.file=prometheus.yml --web.listen-address=127.0.0.1:19090
+)
+```
+
+**确认发生。** 等约两分钟。在平台连接器“接收记录”核对投递时间和结果，再到“外部告警研判”搜索“平台告警链路验收”，核对资产与时间。`OpsDeliveryTest` 是监控端的规则名。排错时可在监控机本机查看 `http://127.0.0.1:19090/alerts` 和 `http://127.0.0.1:19093/`。
+
+**验证恢复。** 保持前三个终端运行。在终端 4 编辑 `$HOME/ops-delivery-lab/ops-delivery.rules.yml`，仅将表达式改成 `expr: vector(1) == 0`，保留规则名和标签。用 Bash 执行以下整段。校验通过且进程路径、工作目录均匹配时，才向原演练实例发送 [SIGHUP 热加载信号](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)。先停进程再启动可能收不到恢复通知。
+
+```bash
+(
+  cd -P "$HOME/ops-delivery-lab" || exit 1
+  ./promtool check rules ops-delivery.rules.yml || exit 1
+  ./promtool check config prometheus.yml || exit 1
+  read -r pid < prometheus-test.pid || exit 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
+  [[ "$(readlink -f "/proc/$pid/exe")" == "$PWD/prometheus" ]] || exit 1
+  [[ "$(readlink -f "/proc/$pid/cwd")" == "$PWD" ]] || exit 1
+  kill -HUP "$pid"
+)
+```
+
+在终端 3 确认重载成功。等待平台**原告警**的时间线出现源恢复信号，再人工核验并关闭告警。最后按终端 3、2、1 顺序用 `Ctrl+C` 结束演练。正式运行由服务管理器托管，使用真实规则与独立凭据。已有环境按原方式移除测试规则、文件引用和临时子路由，校验后重载。
 
 ## 6. Zabbix 与通用 Webhook
 

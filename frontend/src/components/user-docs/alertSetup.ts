@@ -4,49 +4,103 @@ export const alertSetupDocs: UserDocEntry[] = [
   {
     id: 'alertmanager-setup', group: 'onboarding', title: 'Alertmanager 告警接入', page: 'alerts',
     purpose: '把 Prometheus 告警送入平台。Alertmanager 的普通 Webhook 不生成平台要求的动态签名，需要部署项目提供的签名中继。',
-    requirements: ['已有匹配的启用资产、管理员账号。没有告警系统可先使用“第一台服务器与告警”。需要独立规则时再按官方文档部署 Prometheus 和 Alertmanager。'],
+    requirements: ['需要平台管理员和获准的已启用测试资产。演练会产生真实平台告警，请先核对通知接收人和自动诊断策略。只看主机告警可用“第一台服务器与告警”。',
+      '在同一台 Linux 监控机以同一专用普通账号打开四个 Bash 终端。需要完整源码、Python 3.11+、可达的受信平台地址。演练只监听回环，不需要额外的 Docker 网络或 Node Exporter。'],
     links: [
       { label: 'Prometheus 与 Alertmanager 下载', href: 'https://prometheus.io/download/' },
       { label: '告警规则', href: 'https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/' },
+      { label: 'Prometheus 配置与热加载', href: 'https://prometheus.io/docs/prometheus/latest/configuration/configuration/' },
       { label: 'Alertmanager 路由与 Webhook 配置', href: 'https://prometheus.io/docs/alerting/latest/configuration/' },
     ],
     steps: ['进入“监控告警 → 活动告警 → 接入连接器”。新建连接器，命名并选 Prometheus，创建后立即将一次性密钥交给中继管理员。在“接入说明”复制接收路径，补齐实际平台协议、域名和端口。',
       '点“接入预检”，把样例里的资产地址改为已登记的 host，运行预检。单独确认来源、资产匹配、只读授权与邮件条件。生成测试请求只展示样例。',
-      '从完整源码的 deploy/alert-relay 目录构建中继。按下方配置注入服务端变量。另生成一份随机入站令牌文件，只读挂载到 Alertmanager 和中继，并确保各自运行账号可读。它和平台签名密钥必须不同。',
-      '在 Alertmanager 的 receivers 合并下方配置，将测试子路由指向 linux-ops。已有路由先备份，保留原默认接收人。确认两个服务在同一私有网络，跨机改用受信 HTTPS 地址。',
-      '在 Prometheus 的 alerting.alertmanagers 中登记 Alertmanager；在 rule_files 中加入经批准的测试规则。用 promtool 和 amtool 校验文件，按部署方式启动或重载服务。',
-      '选一个已登记节点发送测试告警，保留 alertname、instance 和稳定 fingerprint。到连接器“接收记录”及“外部告警研判”核对同一条记录，再核对源恢复信号。'],
+      '终端 1 从源码根目录新建私有演练目录和独立入站令牌，已有目录请勿覆盖。替换中继的完整接收地址；若在默认回环平台本机演练，可用 http://127.0.0.1:18163 加接收路径。启动时在隐藏提示中输入签名密钥，不能复用入站令牌。',
+      '按官方链接下载相应架构的 Prometheus 和 Alertmanager，核验摘要、解压。将 prometheus、promtool、alertmanager、amtool 四个可执行文件放入 $HOME/ops-delivery-lab。将下方三个 YAML 文件也放在这里，两处 192.0.2.11 同步换成平台测试资产的 IP。',
+      '终端 2 检查中继和配置并启动 Alertmanager。终端 3 启动演练 Prometheus，约两分钟后看“接收记录”的时间和结果，到“外部告警研判”搜索“平台告警链路验收”。OpsDeliveryTest 是监控端的规则名。',
+      '保持前三个终端运行。在终端 4 编辑演练目录的 ops-delivery.rules.yml，仅将表达式改为 expr: vector(1) == 0，保留规则名和标签。执行下方校验与热加载命令，核对终端 3 的重载结果。',
+      '等原告警出现源恢复信号，再人工验证并关闭告警。最后依次在终端 3、2、1 用 Ctrl+C 结束演练。'],
     commands: [
-      { title: '在完整仓库根目录构建中继', text: 'docker build -t linux-ops-alert-relay:local deploy/alert-relay' },
-      { title: '中继服务配置示例：在受控配置中替换占位符', text: `ALERT_RELAY_TARGET_URL=https://ops.example.org/api/v1/alert-ingest/CONNECTOR_ID
-ALERT_RELAY_SECRET=REPLACE_WITH_CONNECTOR_SECRET
-ALERT_RELAY_INBOUND_TOKEN_FILE=/run/secrets/alertmanager-relay-token
-ALERT_RELAY_LISTEN_HOST=0.0.0.0
-ALERT_RELAY_LISTEN_PORT=8080` },
-      { title: '在已有监控私网中启动中继，按部署调整网络和文件路径', text: `docker run -d --name alert-relay --network ops-monitoring --restart unless-stopped \\
-  --env-file /etc/ops-relay/relay.env \\
-  --mount type=bind,src=/etc/ops-relay/inbound-token,dst=/run/secrets/alertmanager-relay-token,readonly \\
-  linux-ops-alert-relay:local` },
-      { title: 'Prometheus：将 Alertmanager 地址合并到 prometheus.yml，替换为可达服务', text: `alerting:
-  alertmanagers:
-    - static_configs:
-        - targets: ['alertmanager:9093']` },
-      { title: 'Alertmanager：与中继共用私有网络时的接收器', text: `receivers:
+      { title: '终端 1：从源码根目录准备独立演练目录，仅执行一次', text: `umask 077
+mkdir -m 700 "$HOME/ops-delivery-lab" &&
+cp deploy/alert-relay/alert_relay.py "$HOME/ops-delivery-lab/" &&
+cd "$HOME/ops-delivery-lab" &&
+python3 -I -B -c 'import secrets; print(secrets.token_hex(32))' > inbound-token` },
+      { title: '终端 1：先替换完整接收地址，再用 Bash 启动中继', text: `(
+  cd "$HOME/ops-delivery-lab" || exit 1
+  export ALERT_RELAY_TARGET_URL=https://ops.example.org/api/v1/alert-ingest/CONNECTOR_ID
+  export ALERT_RELAY_INBOUND_TOKEN_FILE=./inbound-token
+  export ALERT_RELAY_LISTEN_HOST=127.0.0.1
+  export ALERT_RELAY_LISTEN_PORT=18080
+  read -rs -p '连接器签名密钥：' ALERT_RELAY_SECRET || exit 1
+  export ALERT_RELAY_SECRET
+  exec python3 -I -B alert_relay.py
+)` },
+      { title: '终端 2：检查中继进程，确认返回 ok', text: `python3 -I -B -c 'import urllib.request as u; print(u.urlopen("http://127.0.0.1:18080/healthz", timeout=3).read().decode())'` },
+      { title: '仅演练：alertmanager.yml，替换测试资产地址', text: `route:
+  receiver: 'test-only'
+  group_by: ['alertname', 'instance']
+  group_wait: 5s
+  group_interval: 15s
+  routes:
+    - receiver: linux-ops
+      matchers:
+        - 'alertname="OpsDeliveryTest"'
+        - 'instance="192.0.2.11:9100"'
+receivers:
+  - name: 'test-only'
   - name: linux-ops
     webhook_configs:
-      - url: http://alert-relay:8080/alertmanager
+      - url: http://127.0.0.1:18080/alertmanager
         send_resolved: true
         http_config:
           follow_redirects: false
           authorization:
             type: Bearer
-            credentials_file: /run/secrets/alertmanager-relay-token` },
-      { title: '在各服务目录校验相应配置', text: 'promtool check config prometheus.yml\namtool check-config alertmanager.yml' },
+            credentials_file: ./inbound-token` },
+      { title: '仅演练：prometheus.yml', text: `global:
+  evaluation_interval: 15s
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:19093']
+rule_files:
+  - ops-delivery.rules.yml` },
+      { title: '仅演练：ops-delivery.rules.yml，替换同一测试资产地址', text: `groups:
+  - name: ops-delivery
+    rules:
+      - alert: OpsDeliveryTest
+        expr: vector(1) == 1
+        for: 1m
+        labels:
+          instance: '192.0.2.11:9100'
+          severity: low
+        annotations:
+          summary: "平台告警链路验收"` },
+      { title: '终端 2：检查三份配置后启动 Alertmanager', text: `cd "$HOME/ops-delivery-lab" &&
+./amtool check-config alertmanager.yml &&
+./promtool check rules ops-delivery.rules.yml &&
+./promtool check config prometheus.yml &&
+./alertmanager --config.file=alertmanager.yml --web.listen-address=127.0.0.1:19093 --cluster.listen-address=` },
+      { title: '终端 3：用 Bash 启动演练 Prometheus，会生成一条真实测试告警', text: `(
+  cd -P "$HOME/ops-delivery-lab" || exit 1
+  echo "$BASHPID" > prometheus-test.pid || exit 1
+  exec ./prometheus --config.file=prometheus.yml --web.listen-address=127.0.0.1:19090
+)` },
+      { title: '终端 4：修改恢复条件后，用 Bash 校验并仅重载演练实例', text: `(
+  cd -P "$HOME/ops-delivery-lab" || exit 1
+  ./promtool check rules ops-delivery.rules.yml || exit 1
+  ./promtool check config prometheus.yml || exit 1
+  read -r pid < prometheus-test.pid || exit 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
+  [[ "$(readlink -f "/proc/$pid/exe")" == "$PWD/prometheus" ]] || exit 1
+  [[ "$(readlink -f "/proc/$pid/cwd")" == "$PWD" ]] || exit 1
+  kill -HUP "$pid"
+)` },
     ],
     checks: ['中继 /healthz 只确认进程存活。中继返回 202 后，再核对平台记录中的来源、资产、时间和恢复事件。',
       '中继 401 检查入站令牌。平台 401 核对签名密钥和时钟，404 核对路径和资产，409 核对连接器状态和重复请求，422 核对字段。'],
     notes: ['中继从 Alertmanager 批次中拆出单条消息再签名。平台收到 resolved 只记录源恢复，仍要按流程验证和关闭。',
-      '示例要求先准备 ops-monitoring 私有网络、受限的 relay.env 及独立的入站令牌文件。令牌可用 openssl rand -hex 32 生成，须由中继和 Alertmanager 各自的运行用户读取。完整测试路由见仓库 docs/new-environment.md。'],
+      '演练配置忽略非测试告警，不能覆盖已有服务配置。已有环境仅合并目标、规则、子路由与接收器，保留原有默认路由。跨机中继须用受信 HTTPS 入口。'],
     related: ['prometheus-nodes', 'webhook-setup', 'notifications', 'diagnostics'],
   },
   {
