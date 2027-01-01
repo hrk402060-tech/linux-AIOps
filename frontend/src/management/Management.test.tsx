@@ -4,6 +4,10 @@ import { Management } from './Management';
 
 const admin = { id: 'user', username: 'owner', role: 'admin', must_change_password: false, enabled: true };
 const healthy = { status: 'healthy', database: 'ok', schema_revision: 'schema-test', checked_at: '2026-01-01T00:00:00Z' };
+const relocation = {
+  backed_up_at: '2025-12-31T19:00:00Z', restored_at: '2025-12-31T22:14:05.123456+00:00',
+  source_suffix: '0a10bcde', tables: 84, rows: 1250, artifacts: 0,
+};
 const reply = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 function mount(routes: Record<string, (request: RequestInit) => Response | Promise<Response>> = {}) {
   const handlers = {
@@ -37,6 +41,7 @@ it('requires a password change before loading resources and clears data on logou
   input('当前密码', temporary); input('新密码', `${temporary}a`); input('确认新密码', `${temporary}a`);
   await click('修改密码并进入');
   await screen.findByText('schema-test');
+  expect(screen.queryByText(/迁入记录/)).toBeNull();
   await click('退出登录');
   expect(await screen.findByLabelText('用户名')).toHaveValue('');
   expect(screen.queryByText('schema-test')).toBeNull();
@@ -52,12 +57,50 @@ it('never reads admin data for accounts with no grants', async () => {
 
 it('loses access immediately after a permission change', async () => {
   let permissions = ['system:read'];
-  mount({ 'GET auth/me': () => reply({ ...admin, role: 'auditor', permissions }) });
-  await screen.findByText('schema-test');
+  mount({ 'GET auth/me': () => reply({ ...admin, role: 'auditor', permissions }),
+    'GET system/status': () => reply({ ...healthy, relocation }) });
+  await screen.findByText(relocation.source_suffix);
   permissions = [];
   act(() => window.dispatchEvent(new Event('focus')));
   await screen.findByText('暂无管理权限');
   expect(screen.queryByText('schema-test')).toBeNull();
+  expect(screen.queryByText(relocation.source_suffix)).toBeNull();
+});
+
+it('shows the verified relocation fields in platform time and removes them on a fresh ordinary status', async () => {
+  let restored = true;
+  const calls = mount({
+    'GET system/status': () => reply({ ...healthy, relocation: restored ? relocation : null }),
+    'GET system/settings': () => reply({ basic: { platform_name: '管理中心', timezone: 'Asia/Shanghai',
+      display_density: 'comfortable' }, revisions: { basic: 'r1' } }),
+  });
+  await screen.findByText('schema-test');
+  expect(screen.getByText('迁入记录')).toBeInTheDocument();
+  expect(screen.getByText('来源安装号后 8 位')).toBeInTheDocument();
+  expect(screen.getByText(relocation.source_suffix)).toBeInTheDocument();
+  expect(screen.getByText('2026/1/1 03:00:00')).toBeInTheDocument();
+  expect(screen.getByText('2026/1/1 06:14:05')).toBeInTheDocument();
+  expect(screen.getByText('84 张表，1,250 行数据，0 个可复验备份文件')).toBeInTheDocument();
+  expect(calls.filter(key => key === 'GET system/status')).toHaveLength(1);
+  restored = false;
+  await click('刷新平台状态');
+  await waitFor(() => expect(screen.queryByText('迁入记录')).toBeNull());
+  expect(screen.queryByText(relocation.source_suffix)).toBeNull();
+  expect(screen.queryByText(/无法核实/)).toBeNull();
+  expect(screen.getAllByRole('row')).toHaveLength(4);
+});
+
+it.each([
+  { source_suffix: '0123456789abcdef' }, { source_suffix: '0A10BCDE' }, { artifacts: undefined },
+  { rows: -1 }, { tables: 0 }, { artifacts: 0.1 }, { rows: '123' },
+  { backed_up_at: '2025-02-30T20:00:00Z' }, { restored_at: '2025-12-31T15:00:00Z' },
+  { restored_at: 'invalid' }, { status: 'invalid' },
+])('rejects an inconsistent relocation record without showing any of its fields: %j', async patch => {
+  mount({ 'GET system/status': () => reply({ ...healthy, relocation: { ...relocation, ...patch } }) });
+  await screen.findByText('schema-test');
+  expect(screen.getByText(/无法核实迁入记录/)).toBeInTheDocument();
+  expect(screen.queryByText('迁入记录')).toBeNull();
+  expect(screen.queryByText(/0a10bcde|0123456789abcdef|0A10BCDE|Invalid Date|84 张表/)).toBeNull();
 });
 
 it('keeps a draft and sends the actual version only once after a settings conflict', async () => {

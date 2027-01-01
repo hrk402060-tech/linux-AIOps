@@ -225,8 +225,12 @@ def read_manifest(site: str, directory: Path, expected: str) -> dict[str, object
     return data
 
 
-def restore(container: str, site: str, directory: Path, expected: str) -> dict[str, object]:
-    data = read_manifest(site, directory, expected)
+def restore(container: str, site: str, directory: Path, expected: str, *,
+            approved_origin: str | None = None) -> dict[str, object]:
+    if approved_origin is not None:
+        require(approved_origin != site and bool(re.fullmatch("[a-f0-9]{32}", approved_origin)),
+                "distinct approved origin required")
+    data = read_manifest(approved_origin if approved_origin is not None else site, directory, expected)
     archive = directory / "management.dump"
     with tempfile.TemporaryFile() as stream:
         with archive.open("rb") as source:

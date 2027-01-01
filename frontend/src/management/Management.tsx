@@ -5,6 +5,7 @@ import type { AuthUser } from '../api/auth';
 import { BrandMark } from '../components/BrandMark';
 import { useResource } from '../hooks/useResource';
 import { resourceGeneration } from '../hooks/resourceStore';
+import { usePlatformTimezone } from '../utils/platformPreferences';
 import { Gate, Logout, type SetUser, useSession } from './Session';
 import { read } from './request';
 import { Panel, date } from './Panel';
@@ -77,9 +78,45 @@ function Workspace({ user, change, settings, platform = 'Linux 智能综合运�
   </div>;
 }
 
-interface StatusData { status: 'healthy' | 'degraded'; database: string; schema_revision: string | null; checked_at: string }
+interface Relocation {
+  restored_at: string; backed_up_at: string; source_suffix: string;
+  tables: number; rows: number; artifacts: number;
+}
+interface StatusData {
+  status: 'healthy' | 'degraded'; database: string; schema_revision: string | null; checked_at: string;
+  relocation?: Relocation | { status: 'invalid' } | null;
+}
+
+function timestamp(value: string): number {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) {
+    return NaN;
+  }
+  // Date.parse silently rolls dates like February 30 into the next month.
+  const day = value.slice(0, 10);
+  const midnight = Date.parse(day);
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().startsWith(day) ? Date.parse(value) : NaN;
+}
+
+function RelocationRecord({ record, timezone }: { record: NonNullable<StatusData['relocation']>; timezone: string }) {
+  if (typeof record !== 'object' || 'status' in record || typeof record.source_suffix !== 'string'
+      || !/^[0-9a-f]{8}$/.test(record.source_suffix) || !(timestamp(record.backed_up_at) <= timestamp(record.restored_at))
+      || record.tables < 1 || ![record.tables, record.rows, record.artifacts].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    return <Alert showIcon type="warning" message="无法核实迁入记录，请刷新后重试。" style={{ marginTop: 24 }} />;
+  }
+  const count = (n: number): string => n.toLocaleString('zh-CN');
+  return <Descriptions title="迁入记录" extra={`时区：${timezone}`} column={1} bordered style={{ marginTop: 24 }}>
+    <Descriptions.Item label="来源安装号后 8 位">{record.source_suffix}</Descriptions.Item>
+    <Descriptions.Item label="备份时间">{date(record.backed_up_at)}</Descriptions.Item>
+    <Descriptions.Item label="迁入时间">{date(record.restored_at)}</Descriptions.Item>
+    <Descriptions.Item label="迁入数据">
+      {count(record.tables)} 张表，{count(record.rows)} 行数据，{count(record.artifacts)} 个可复验备份文件
+    </Descriptions.Item>
+  </Descriptions>;
+}
+
 function Status() {
   const query = useResource(['system', 'status'], read<StatusData>('system/status'), { pollMs: 30_000, maxAgeMs: 60_000 });
+  const timezone = usePlatformTimezone();
   const data = query.data;
   return <Panel title="平台状态" query={query}>
     {data && <Descriptions column={1} bordered>
@@ -89,5 +126,6 @@ function Status() {
       <Descriptions.Item label="数据库版本">{data.schema_revision ?? '未知'}</Descriptions.Item>
       <Descriptions.Item label="检查时间">{date(data.checked_at)}</Descriptions.Item>
     </Descriptions>}
+    {data?.relocation != null && <RelocationRecord record={data.relocation} timezone={timezone} />}
   </Panel>;
 }

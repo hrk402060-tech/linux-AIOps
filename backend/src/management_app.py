@@ -7,7 +7,7 @@ import logging
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -20,6 +20,7 @@ from src.auth import AuthPrincipal, require_admin
 from src.config import Settings
 from src.database import Base, create_session_factory, get_session
 from src.models.auth import User
+from src.models.platform_setting import PlatformSetting
 from src.schemas.auth import UserCreate
 from src.services import auth, auth_policy
 from src.services.cmdb_common import CmdbConflictError, CmdbReferenceError
@@ -110,13 +111,36 @@ def health(session: Session = Depends(get_session)) -> dict[str, str]:
     return {"status": "ok"}
 
 
+class Relocation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_suffix: str = Field(pattern=r"^[0-9a-f]{8}$")
+    backed_up_at: AwareDatetime
+    restored_at: AwareDatetime
+    tables: int = Field(ge=84, le=84)
+    rows: int = Field(ge=1, le=2**53 - 1)
+    artifacts: int = Field(ge=0, le=2048)
+
+
+def _relocation(session: Session) -> dict[str, object]:
+    row = session.get(PlatformSetting, "management.relocation")
+    if row is None:
+        return {}
+    try:
+        result = Relocation.model_validate_json(row.value)
+        if result.backed_up_at <= result.restored_at <= datetime.now(timezone.utc) and result.artifacts <= result.rows:
+            return {"relocation": result.model_dump()}
+    except (ValidationError, OverflowError):
+        logger.warning("Invalid management relocation receipt")
+    return {"relocation": {"status": "invalid"}}
+
+
 def status(
     _principal: AuthPrincipal = Depends(require_admin), session: Session = Depends(get_session),
 ) -> dict[str, object]:
     revision = _revision(session)
     valid = revision in {None, REVISION} and _writable(session)
     return {"status": "healthy" if valid else "degraded", "database": "ok" if valid else "error",
-            "schema_revision": revision, "checked_at": datetime.now(timezone.utc)}
+            "schema_revision": revision, "checked_at": datetime.now(timezone.utc), **_relocation(session)}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

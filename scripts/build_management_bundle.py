@@ -26,6 +26,8 @@ EXCLUDE = {"__pycache__", "testing", "tests", "test", "pytest_plugin.py", "mypy"
 COMMANDS = {"python3": "api", "nginx": "web", "postgres": "db"}
 STATIC = [f"scripts/management_{name}.py" for name in ("install", "runtime", "recovery", "backup")]
 STATIC += ["docs/management-install.md", "docs/management-backup.md"]
+STATIC += ["scripts/management_exchange.py", "scripts/management_media.py", "scripts/management_transfer.py",
+           "docs/management-transfer.md"]
 STATIC += ["scripts/continuity.py", "scripts/continuity_contract.py",
            "docs/continuity.md", "docs/cluster-cold-recovery.md"]
 STATIC += ["scripts/management_ha.py", "scripts/management_ha_bootstrap.py",
