@@ -114,4 +114,28 @@ def test_fallback_keeps_original_preflight_collection_gate(monkeypatch: pytest.M
     projection, state = collector.collect_overview(None, None, PROMETHEUS)
     assert projection["metrics"]["state"] == "complete"
     assert projection["metrics"]["source"] == "prometheus"
+    assert projection["metrics"]["native_error_code"] == "api_unavailable"
+    assert projection["metrics"]["error_code"] is None
+    assert "Missing Metrics API" not in str(projection)
     assert projection["counts"]["nodes"] == 1 and state == "partial"
+
+
+@pytest.mark.parametrize(("code", "safe_code"), [
+    ("upstream_forbidden", "upstream_forbidden"), ("private-response", "collection_failed"),
+])
+def test_fallback_records_two_independent_sanitized_failures(
+    monkeypatch: pytest.MonkeyPatch, code: str, safe_code: str,
+) -> None:
+    monkeypatch.setattr(collector, "read_kind", lambda _parsed, kind, _budget:
+                        collector.KindResult("complete", [node()] if kind == "nodes" else [], None))
+
+    def missing(*_args: object) -> dict[str, object]:
+        raise KubernetesConnectionError(code, "private-response")
+
+    monkeypatch.setattr(collector, "request_node_metrics", missing)
+    monkeypatch.setattr(prometheus, "collect", lambda _url, nodes, _budget: prometheus.summarize(nodes, [], NOW))
+    projection, state = collector.collect_overview(None, None, PROMETHEUS)
+    assert state == "partial"
+    assert projection["metrics"]["native_error_code"] == safe_code
+    assert projection["metrics"]["error_code"] == "prometheus_no_valid_samples"
+    assert "private-response" not in str(projection)

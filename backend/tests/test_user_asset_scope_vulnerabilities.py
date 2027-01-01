@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
+from test_user_asset_access import grant_features
 
 
 ADMIN = {"Authorization": "Bearer test-admin-token-with-at-least-32-characters"}
@@ -107,12 +108,16 @@ def test_scoped_user_cannot_read_or_approve_hidden_vulnerability(
     _grant_asset(client, user, allowed_asset)
     _sign_in(client, user)
 
+    assert client.get("/api/v1/vulnerabilities").status_code == 403
+    assert client.get("/api/v1/patches").status_code == 403
+    grant_features(client, user, ["findings:write", "patches:write"])
     listing = client.get("/api/v1/vulnerabilities")
     assert listing.status_code == 200
     body = listing.json()
     assert body["total"] == 1
     assert [item["id"] for item in body["items"]] == [allowed_finding]
     assert body["summary"]["high"] == 1
+    assert client.get(f"/api/v1/vulnerabilities/{allowed_finding}").status_code == 200
 
     filtered = client.get(
         f"/api/v1/vulnerabilities?asset_id={hidden_asset}"
@@ -140,3 +145,11 @@ def test_scoped_user_cannot_read_or_approve_hidden_vulnerability(
         },
     )
     assert approval.status_code == 403
+    allowed = client.post(f"/api/v1/patches/{allowed_finding}/approve", json={
+        "reason": "授权范围内审批", "confirmation": f"APPROVE {allowed_finding}",
+    })
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["status"] == "pending_verification"
+    assert allowed.json()["execution_enabled"] is False
+    database_session.expire_all()
+    assert database_session.get(VulnerabilityCase, "case-1002").status == "open"

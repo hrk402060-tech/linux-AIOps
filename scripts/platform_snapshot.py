@@ -82,7 +82,16 @@ def revoke_sessions(cid: str) -> int:
 
 def inventory(cid: str) -> dict:
     instructions = native.INVENTORY.replace("'manager'::regrole", "'platform'::regrole")
-    entries = [json.loads(line) for line in sql(cid, instructions).splitlines()]
+    report = inventory_report(sql(cid, instructions))
+    with tempfile.TemporaryFile() as output:
+        docker("exec", "-i", cid, *PSQL, query=CONTENT, dest=output, timeout=1800)
+        output.seek(0)
+        report["content_sha256"] = file_digest(output, "sha256").hexdigest()
+    return report
+
+
+def inventory_report(raw: str) -> dict:
+    entries = [json.loads(line) for line in raw.splitlines()]
     require(entries and entries[-1] == ["invalid", 0], "invalid database objects or ownership")
     for entry in entries:
         if entry == ["index", _ACTIVE, _RESTORED]:
@@ -95,10 +104,6 @@ def inventory(cid: str) -> dict:
         report[kind + "_count"] = len(values)
         report[kind + "_sha256"] = sha256(json.dumps(values).encode()).hexdigest()
     native.validate(report)
-    with tempfile.TemporaryFile() as output:
-        docker("exec", "-i", cid, *PSQL, query=CONTENT, dest=output, timeout=1800)
-        output.seek(0)
-        report["content_sha256"] = file_digest(output, "sha256").hexdigest()
     return report
 
 
@@ -145,7 +150,7 @@ def backup(home: Path, state: dict, cid: str, directory: Path) -> dict:
     return {"status": "backed_up", "system_id": original, **summary(sha256(raw).hexdigest(), before)}
 
 
-def read_archive(directory: Path, expected: str, state: dict, staging: BinaryIO) -> dict:
+def read_archive(directory: Path, expected: str, state: dict, staging: BinaryIO, *, archive_format: str = FORMAT) -> dict:
     require(re.fullmatch("[0-9a-f]{64}", expected), "invalid manifest digest")
     manifest = directory / "manifest.json"
     dump = directory / "platform.dump"
@@ -159,7 +164,7 @@ def read_archive(directory: Path, expected: str, state: dict, staging: BinaryIO)
     raw = manifest.read_bytes()
     require(sha256(raw).hexdigest() == expected, "manifest digest mismatch")
     data = json.loads(raw, object_pairs_hook=unique)
-    require(isinstance(data, dict) and data.get("format") == FORMAT and data.get("project") == state["project"],
+    require(isinstance(data, dict) and data.get("format") == archive_format and data.get("project") == state["project"],
             "incorrect archive installation")
     native.validate(data.get("inventory"))
     with dump.open("rb") as source:

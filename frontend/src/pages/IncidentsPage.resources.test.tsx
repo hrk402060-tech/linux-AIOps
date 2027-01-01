@@ -224,7 +224,10 @@ it('does not restore stale history while retrying a removed incident', async () 
   }));
   render(<IncidentDetailDrawer incident={first} currentUser={admin} onClose={vi.fn()} />);
   await screen.findByText('记录 1');
+  await screen.findByText('原始描述');
   fireEvent.click(screen.getByLabelText('刷新故障详情'));
+  await screen.findByText(/该故障已不存在或不可访问/);
+  expect(screen.queryByText(/^记录 /)).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: /重\s*试/ }));
   expect(screen.queryByText(/^记录 /)).not.toBeInTheDocument();
   await slow.send(first);

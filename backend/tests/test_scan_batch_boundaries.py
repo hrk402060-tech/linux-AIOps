@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from src.services.auth import create_user
+from test_user_asset_access import grant_features
 
 
 def task(client: TestClient) -> dict[str, object]:
@@ -20,8 +21,10 @@ def task(client: TestClient) -> dict[str, object]:
 
 
 def login(client: TestClient, session: Session, role: str) -> None:
-    create_user(session, 'scan-' + role, 'Test-only-Password1!', role, 'DEMO', False)
+    user = create_user(session, 'scan-' + role, 'Test-only-Password1!', role, 'DEMO', False)
     session.commit()
+    if role != 'admin':
+        grant_features(client, {'id': user.id}, ['scans:write' if role == 'operator' else 'scans:read'])
     client.headers.pop('Authorization', None)
     response = client.post('/api/v1/auth/login', json={
         'username': 'scan-' + role, 'password': 'Test-only-Password1!',
@@ -59,11 +62,17 @@ def test_auditor_cannot_mutate_any_scan_batch_action(client: TestClient, databas
     original = task(client)
     login(client, database_session, 'auditor')
     url = f"/api/v1/scan-tasks/{original['id']}"
-    assert client.get(url).status_code == 200
+    before = client.get(url)
+    assert before.status_code == 200
     for action in ('start', 'cancel', 'rerun'):
         assert client.post(url + '/' + action).status_code == 403
     assert client.patch(url + '/archive', json={'archived': True}).status_code == 403
-    assert client.get(url).json()['status'] == 'queued'
+    assert client.delete(url).status_code == 403
+    retained = client.get(url).json()
+    assert retained['status'] == 'queued' and not retained['archived']
+    for key in ('execution_log', 'findings', 'knowledge_version', 'asset_snapshot'):
+        assert retained[key] == before.json()[key]
+    assert client.get('/api/v1/scan-tasks?archive_view=archived').json() == []
 
 
 def test_archive_conflict_does_not_change_active_scan(client: TestClient) -> None:

@@ -1,0 +1,12 @@
+{
+  "backend": [
+    "backend/src/services/cmdb_context.py",
+    "backend/src/services/alerts.py"
+  ],
+  "tests": [
+    "backend/tests/test_cmdb_context.py",
+    "backend/tests/test_cmdb_context_ingest.py",
+    "backend/tests/test_cmdb_release_manifest.py",
+    "backend/tests/test_alerts_api.py"
+  ]
+}

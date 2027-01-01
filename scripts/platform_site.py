@@ -8,7 +8,7 @@ import re
 import secrets
 import stat
 
-from platform_layout import require, unique
+from platform_layout import backend_networks, require, unique
 import platform_setup as platform
 
 VIEW = "./maintenance/view:/run/ops-maintenance/view:ro"
@@ -75,8 +75,14 @@ def validate_layout(state: dict, config: dict) -> None:
     require(services["frontend"]["ports"] == [state["origin"].removeprefix("http://") + ":80"],
             "unexpected public binding")
     if "postgres" in roles:
-        require(services["postgres"]["volumes"] == ["database:/var/lib/postgresql/data"]
-                and config["networks"]["private"] == {"internal": True}, "unexpected database network")
+        pg = services["postgres"]
+        require(pg["volumes"] == ["database:/var/lib/postgresql/data"] and pg["env_file"] == ["./database.env"]
+                and config["networks"] == {"private": {"internal": True}, "web": {}}
+                and pg["networks"] == ["private"] and not pg.get("ports") and not api.get("ports")
+                and api["networks"] == backend_networks(state.get("backend_network", "isolated"))
+                and services["frontend"]["networks"] == ["private", "web"]
+                and all(not (set(v) & {"privileged", "network_mode", "cap_add", "external_links"})
+                        for v in services.values()), "unexpected service network")
         volume = state.get("active_volume", project + "_database")
         require(config["volumes"]["database"] == mapping(state, volume), "wrong database mapping")
 
@@ -166,11 +172,14 @@ IDLE_SQL = """SELECT (SELECT count(*) FROM terminal_sessions WHERE ended_at IS N
  + (SELECT count(*) FROM alert_notifications WHERE status IN ('sending','running'))"""
 
 
-def idle(state: dict, config: dict) -> None:
+def idle(state: dict, config: dict, revision: str = "20261231_61") -> None:
     backend = containers(state).get("backend")
     require(backend and "backend" in config["services"], "backend missing")
     program = ("import psycopg,sys\nwith psycopg.connect(options='-c statement_timeout=5000') as c:\n"
                " c.read_only=True\n"
                " print(c.execute(sys.argv[1]).fetchone()[0])\n")
-    count = platform.docker("exec", backend, "python", "-B", "-c", program, IDLE_SQL)
+    from platform_migration import HEAD, TABLES, path
+    missing = {TABLES[k] for k in path(revision, HEAD)}
+    check = "\n".join(line for line in IDLE_SQL.splitlines() if not any(f"FROM {k} " in line for k in missing))
+    count = platform.docker("exec", backend, "python", "-B", "-c", program, check)
     require(count == "0", "active tasks or sessions; defer maintenance")

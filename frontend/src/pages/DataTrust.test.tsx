@@ -33,8 +33,14 @@ describe('first-load data truthfulness', () => {
     expect(shell).toHaveClass('is-loading');
     reject(new Error('接口暂不可用'));
     await screen.findAllByText(view.error);
-    expect(shell).toHaveAttribute('hidden');
-    expect(shell).not.toBeVisible();
+    const results = view.name === '报告' ? shell?.querySelector('.table-frame') : shell;
+    expect(results).toHaveAttribute('hidden');
+    expect(results).not.toBeVisible();
+    if (view.name === '报告') {
+      expect(screen.queryByText('报告总数')).not.toBeInTheDocument();
+      expect(screen.queryByText('暂无报告')).not.toBeInTheDocument();
+      expect(shell?.querySelector('.metric-band')).toBeNull();
+    }
     expect(screen.queryByText('还没有可观测服务')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /重\s*试/ })).toBeEnabled();
   });

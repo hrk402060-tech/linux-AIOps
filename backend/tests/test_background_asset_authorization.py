@@ -8,7 +8,7 @@ from sqlalchemy import delete
 from src.models.asset_access import UserAssetAccess
 from src.models.asset import Asset, AssetLifecycleStatus
 from src.models.auth import User
-from test_user_asset_access import ADMIN, assign, create_asset, create_user, sign_in
+from test_user_asset_access import ADMIN, assign, create_asset, create_user, grant_features, sign_in
 
 RESOURCES = [
     ("scan-tasks", "scan_tasks", "ScanTask", "scan_task", "_collect_asset"),
@@ -33,9 +33,14 @@ def change_authorization(client: TestClient, user_id: str, change: str) -> None:
 
 def prepare_task(client: TestClient, resource: str) -> tuple[dict, list[str], str]:
     user = create_user(client)
+    feature = "scans" if resource == "scan-tasks" else resource
+    grant_features(client, user, [f"{feature}:write"])
     assets = [create_asset(client, f"background-{index}") for index in range(2)]
     assert assign(client, user, [{"asset_id": item} for item in assets]).status_code == 200
     sign_in(client, user)
+    assert set(client.get("/api/v1/auth/me").json()["permissions"]) == {
+        f"{feature}:read", f"{feature}:write",
+    }
     payload = {"name": "authorization-aware-task", "asset_ids": assets}
     if resource == "scan-tasks":
         payload["scan_type"] = "comprehensive"

@@ -4,12 +4,13 @@ from unittest.mock import patch
 import pytest
 
 from src.models.scan_task import ScanStatus, ScanTask
+from test_user_asset_access import grant_features
 
 
 ADMIN = {"Authorization": "Bearer test-admin-token-with-at-least-32-characters"}
 
 
-def _create_user(client: TestClient) -> dict[str, object]:
+def _create_user(client: TestClient, permission: str, *extra: str) -> dict[str, object]:
     response = client.post(
         "/api/v1/auth/users",
         headers=ADMIN,
@@ -20,7 +21,9 @@ def _create_user(client: TestClient) -> dict[str, object]:
         },
     )
     assert response.status_code == 201, response.text
-    return response.json()
+    user = response.json()
+    grant_features(client, user, [permission, *extra])
+    return user
 
 
 def _create_asset(client: TestClient, name: str) -> str:
@@ -98,7 +101,7 @@ def _sign_in_scoped_user(client: TestClient) -> None:
 def test_scoped_user_cannot_read_or_create_foreign_scan_tasks_and_schedules(
     client: TestClient,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "scans:write", "schedules:read")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     _grant_asset(client, user["id"], allowed)
@@ -143,7 +146,7 @@ def test_scoped_user_cannot_read_or_create_foreign_scan_tasks_and_schedules(
 def test_cmdb_tree_and_relations_follow_authorized_asset_context(
     client: TestClient,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "cmdb:write")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     visible_service = _create_service(client, "VISIBLE")
@@ -186,7 +189,7 @@ def test_cmdb_tree_and_relations_follow_authorized_asset_context(
 def test_shared_cmdb_metadata_does_not_grant_shared_write_access(
     client: TestClient,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "cmdb:write")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     service_id = _create_service(client, "SHARED")
@@ -220,7 +223,8 @@ def test_shared_cmdb_metadata_does_not_grant_shared_write_access(
 def test_mixed_scan_tasks_reject_actions_before_side_effects(
     client: TestClient, action: str,
 ) -> None:
-    user = _create_user(client)
+    permission = "scans:read" if action == "report" else "scans:write"
+    user = _create_user(client, permission)
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     created = client.post("/api/v1/scan-tasks", headers=ADMIN, json={
@@ -230,6 +234,7 @@ def test_mixed_scan_tasks_reject_actions_before_side_effects(
     task_id = created.json()["id"]
     _grant_asset(client, user["id"], allowed)
     _sign_in_scoped_user(client)
+    assert permission in client.get("/api/v1/auth/me").json()["permissions"]
     path = f"/api/v1/scan-tasks/{task_id}/{action}"
     with patch("src.services.scan_tasks.execute_task") as execute:
         if action == "report":
@@ -247,7 +252,7 @@ def test_mixed_scan_tasks_reject_actions_before_side_effects(
 
 
 def test_unlinked_relation_no_longer_grants_cmdb_access(client: TestClient) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "cmdb:read")
     allowed = _create_asset(client, "allowed-node")
     service_id = _create_service(client, "OLD")
     linked = client.post(f"/api/v1/cmdb/services/{service_id}/assets",

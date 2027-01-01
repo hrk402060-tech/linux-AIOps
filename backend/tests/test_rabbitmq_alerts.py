@@ -30,7 +30,7 @@ def test_rabbitmq_alert_diagnostics_dispatch_and_error_allowlist(
     with (
         patch.object(alert_diagnostics, 'require_authorization'),
         patch.object(rabbitmq_diagnostics, 'collect', return_value=result) as collect,
-        patch.object(alerts.ssh_host_key_registry, 'require_registered') as ssh,
+        patch('src.services.ssh_host_key_registry.require_registered') as ssh,
     ):
         alerts._collect_analysis(session, alert, analysis, vault, guard, expected_revision=5)
     collect.assert_called_once_with(asset, vault, session, guard=guard, expected_revision=5)

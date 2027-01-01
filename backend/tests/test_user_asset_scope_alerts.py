@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from src.models.alert import Alert, AlertTimeline
+from test_user_asset_access import grant_features
 
 
 ADMIN = {"Authorization": "Bearer test-admin-token-with-at-least-32-characters"}
@@ -108,6 +109,8 @@ def test_scoped_user_cannot_read_or_change_hidden_alert(
     _grant(client, user, allowed_asset)
     _sign_in(client, user)
 
+    assert client.get("/api/v1/alerts").status_code == 403
+    grant_features(client, user, ["alerts:write", "incidents:write"])
     listing = client.get("/api/v1/alerts")
     assert listing.status_code == 200
     assert listing.json()["total"] == 1
@@ -116,6 +119,10 @@ def test_scoped_user_cannot_read_or_change_hidden_alert(
         f"/api/v1/alerts?asset_id={hidden_asset}"
     ).json()["total"] == 0
     assert client.get(f"/api/v1/alerts/{allowed_alert}").status_code == 200
+    updated = client.patch(f"/api/v1/alerts/{allowed_alert}/status", json={
+        "status": "acknowledged", "note": "授权范围内确认",
+    })
+    assert updated.status_code == 200 and updated.json()["status"] == "acknowledged"
 
     for path, method, payload in (
         (f"/api/v1/alerts/{hidden_alert}", "get", None),
@@ -143,3 +150,5 @@ def test_scoped_user_cannot_read_or_change_hidden_alert(
             client, method
         )(path)
         assert response.status_code == 403
+    database_session.expire_all()
+    assert database_session.get(Alert, hidden_alert).status == "open"

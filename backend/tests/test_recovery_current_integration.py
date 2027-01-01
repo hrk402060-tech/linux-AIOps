@@ -11,14 +11,31 @@ from src.models.alert import Alert
 from src.models.asset import Asset
 from src.models.credential import Credential
 from src.services import recovery
+from src.services.auth import create_user
 from test_recovery_api import (
-    evaluate, login, recovery_alert as alert_fixture, samples, start,
+    evaluate, recovery_alert as alert_fixture, samples, start,
 )
+from test_user_asset_access import grant_features
 
 
 @pytest.fixture
 def recovery_alert(client: TestClient, database_session: Session) -> Alert:
     return alert_fixture.__wrapped__(client, database_session)
+
+
+def login(client: TestClient, session: Session, role: str = "operator", *, change_asset: bool = False) -> None:
+    username = f"recovery-{role}"
+    user = create_user(session, username, "Test-only-Password1!", role, "DEMO", False)
+    session.commit()
+    if role == "operator":
+        permissions = ["alerts:write"]
+        if change_asset:
+            permissions.append("assets:write")
+        grant_features(client, {"id": user.id}, permissions)
+    client.headers.pop("Authorization", None)
+    assert client.post("/api/v1/auth/login", json={
+        "username": username, "password": "Test-only-Password1!",
+    }).status_code == 200
 
 
 @pytest.mark.parametrize("changes,expected", [
@@ -31,7 +48,7 @@ def test_active_recovery_guards_target_changes(
     client: TestClient, database_session: Session, recovery_alert: Alert,
     changes: dict[str, object], expected: int,
 ) -> None:
-    login(client, database_session)
+    login(client, database_session, change_asset=True)
     start(client, recovery_alert)
     response = client.patch(f"/api/v1/assets/{recovery_alert.asset_id}", json=changes)
     assert response.status_code == expected
@@ -45,7 +62,7 @@ def test_active_recovery_guards_target_changes(
 def test_cancel_releases_target_guard_without_remote_collection(
     client: TestClient, database_session: Session, recovery_alert: Alert,
 ) -> None:
-    login(client, database_session)
+    login(client, database_session, change_asset=True)
     with patch("src.services.monitoring.collect_asset") as collect, patch("src.services.probes.run_probe") as probe:
         item = start(client, recovery_alert)
         response = client.post(
@@ -129,7 +146,7 @@ def test_real_human_cancel_accepts_trimmed_confirmation(
 def test_rejected_target_change_does_not_save_inline_credential(
     client: TestClient, database_session: Session, recovery_alert: Alert,
 ) -> None:
-    login(client, database_session)
+    login(client, database_session, change_asset=True)
     start(client, recovery_alert)
     before = list(database_session.execute(select(
         Credential.id, Credential.encrypted_secret, Credential.nonce,

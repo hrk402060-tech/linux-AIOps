@@ -168,6 +168,7 @@ describe('KubernetesOverviewPage', () => {
     });
     show();
     expect(await screen.findByText('Prometheus / Node Exporter')).toBeInTheDocument();
+    expect(screen.queryByText(/原生指标不可用/)).toBeNull();
     if (freshness === 'stale') {
       expect(screen.getByText('指标已过期')).toBeInTheDocument();
       expect(screen.queryByText('12.5%')).not.toBeInTheDocument();
@@ -176,6 +177,43 @@ describe('KubernetesOverviewPage', () => {
       expect(screen.getByText('0.25 / 8.00 核')).toBeInTheDocument();
       expect(screen.getByText('1.00 GiB / 4.00 GiB')).toBeInTheDocument();
     }
+  });
+
+  it.each(['fresh', 'stale'] as const)('explains %s Prometheus fallback without clearing partial collection', async freshness => {
+    vi.mocked(getKubernetesOverview).mockResolvedValue({
+      ...overview, collection_state: 'partial', freshness,
+      metrics: { ...overview.metrics, state: 'complete', source: 'prometheus', covered_nodes: 2 },
+    });
+    show();
+    await screen.findByText('部分成功', {}, { timeout: 5000 });
+    const notice = screen.getByText(/原生指标不可用/);
+    expect(notice).toHaveTextContent('变更预检仍受限');
+    if (freshness === 'fresh') {
+      expect(notice).toHaveTextContent('Prometheus 覆盖 2 / 2 个节点');
+      expect(screen.getByText('12.5%')).toBeInTheDocument();
+    } else {
+      expect(notice).toHaveTextContent('Prometheus 样本已过期');
+      expect(screen.queryByText(/2 \/ 2 个节点|12\.5%/)).toBeNull();
+    }
+    expect(screen.queryByText('采集完成')).toBeNull();
+    expect(refreshKubernetesOverview).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['api_unavailable', '集群所需 API 不可用'],
+    ['private-response', '原因未确认'],
+  ])('explains the native cause independently of the fallback: %s', async (native_error_code, reason) => {
+    vi.mocked(getKubernetesOverview).mockResolvedValue({
+      ...overview, collection_state: 'partial', freshness: 'fresh',
+      metrics: { ...overview.metrics, state: 'unavailable', source: 'prometheus', native_error_code,
+        error_code: 'prometheus_no_valid_samples', covered_nodes: 0, cpu_percent: null, memory_percent: null },
+    });
+    show();
+    const notice = await screen.findByText(/原生指标不可用/);
+    expect(notice).toHaveTextContent(reason);
+    expect(notice).toHaveTextContent('Prometheus 指标也不可用');
+    expect(notice).toHaveTextContent('变更预检仍受限');
+    expect(screen.queryByText(/private-response/)).toBeNull();
   });
 
   it('keeps failed, partial and stale data distinct from healthy zero values', async () => {
@@ -192,6 +230,7 @@ describe('KubernetesOverviewPage', () => {
     expect(screen.getByText('已观测 5 条 · 总数未知')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
     expect(screen.queryByText('unsafe-private-response')).not.toBeInTheDocument();
+    expect(screen.queryByText(/原生指标不可用/)).toBeNull();
   });
 
   it('binds results to the selected cluster and discards an old late response', async () => {

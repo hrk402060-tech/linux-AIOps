@@ -1,7 +1,6 @@
 import os
 import subprocess
 import sys
-from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -10,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, func, inspect, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session
 
@@ -31,26 +30,6 @@ from src.services.kubernetes_delivery_types import Outcome, Profile
 from src.services.kubernetes_kubeconfig import KubernetesClusterError, ParsedKubeconfig
 from src.services.kubernetes_operations import Operations, Review, Submission
 from src.services.kubernetes_overview_jobs import db_now
-
-
-@pytest.fixture
-def isolated_pg() -> Generator[tuple[Engine, str], None, None]:
-    value = os.environ.get("K8S_PG_TEST_URL")
-    if not value:
-        pytest.skip("Requires a dedicated PostgreSQL test container")
-    schema = f"k8s_test_{uuid4().hex}"
-    root = create_engine(value)
-    with root.begin() as connection:
-        connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
-    url = make_url(value).update_query_dict({"options": f"-csearch_path={schema}"})
-    engine = create_engine(url)
-    try:
-        yield engine, url.render_as_string(hide_password=False)
-    finally:
-        engine.dispose()
-        with root.begin() as connection:
-            connection.exec_driver_sql(f'DROP SCHEMA "{schema}" CASCADE')
-        root.dispose()
 
 
 def test_postgres_receipts_and_revision_are_atomic(isolated_pg: tuple[Engine, str]) -> None:

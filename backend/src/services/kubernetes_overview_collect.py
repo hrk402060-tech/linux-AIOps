@@ -114,7 +114,9 @@ def collect_overview(
             metrics = unavailable_metrics(nodes.total, exc.code)
     native_complete = metrics["state"] == "complete"
     if nodes.state == "complete" and nodes.items and metrics["state"] == "unavailable" and prometheus_url:
+        native_code = safe_error("metrics", str(metrics["error_code"]))["code"]
         metrics = kubernetes_prometheus.collect(prometheus_url, nodes.items, budget)
+        metrics["native_error_code"] = native_code
     projection["metrics"] = metrics
     if metrics["error_code"]:
         projection["errors"].append(safe_error("metrics", str(metrics["error_code"])))

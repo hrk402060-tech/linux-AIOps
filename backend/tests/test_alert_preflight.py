@@ -123,7 +123,7 @@ def test_ambiguous_and_disabled_assets_use_real_ingest_resolution(
 @pytest.mark.parametrize("change", [
     {"enabled": False}, {"expires_at": datetime(2020, 1, 1, tzinfo=timezone.utc)},
     {"username": "root"}, {"host": "192.0.2.99"},
-    {"host_fingerprint": "changed"}, {"action_ids": []},
+    {"port": 2222}, {"action_ids": []},
     {"action_ids": ["linux.restart"]}, {"kind": "unknown"},
 ])
 def test_real_authorization_rules_fail_closed_without_detail_leaks(
@@ -138,6 +138,18 @@ def test_real_authorization_rules_fail_closed_without_detail_leaks(
     assert statuses(body)["authorization"] == "blocked"
     assert body["configuration_ready"] is False
     assert "linux.restart" not in str(body) and "fingerprint" not in str(body)
+
+
+def test_legacy_fingerprint_never_verifies_runtime_or_leaks_in_preflight(
+    client: TestClient, database_session: Session, setup_preflight: tuple[str, str],
+) -> None:
+    grant = database_session.query(DiagnosticGrant).one()
+    grant.host_fingerprint = "changed"
+    database_session.commit()
+    body = check(client, setup_preflight[0], sample(setup_preflight[1]))
+    assert body["configuration_ready"] is True
+    assert body["runtime_verified"] is False and statuses(body)["runtime"] == "unverified"
+    assert "changed" not in str(body) and "fingerprint" not in str(body)
 
 
 @pytest.mark.parametrize("kind", ["linux", "kubernetes", "docker"])

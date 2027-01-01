@@ -14,13 +14,14 @@ from test_asset_scope_reports_baselines_exposures import (
     ADMIN, _assign_asset, _create_asset, _create_completed_scan, _create_user, _sign_in,
 )
 from test_asset_scope_scan_cmdb import _create_service
+from test_user_asset_access import grant_features
 
 
 @pytest.mark.parametrize("source", ["snapshot", "findings", "persisted_finding"])
 def test_report_creation_checks_evidence_before_generation(
     client: TestClient, source: str,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "reports:write")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     scan_id = _create_completed_scan(client, allowed, "inconsistent evidence")
@@ -43,6 +44,7 @@ def test_report_creation_checks_evidence_before_generation(
         session.commit()
     _assign_asset(client, user, allowed)
     _sign_in(client, user)
+    assert "reports:write" in client.get("/api/v1/auth/me").json()["permissions"]
     with patch("src.services.reports.generate_report") as generate:
         response = client.post("/api/v1/reports", json={
             "scan_task_id": scan_id, "format": "docx", "operator": "operator",
@@ -60,7 +62,8 @@ def test_task_evidence_cannot_bypass_asset_filter(
     client: TestClient, resource: str,
     model: type[BaselineTask] | type[ExposureTask] | type[ScanTask],
 ) -> None:
-    user = _create_user(client)
+    feature = "scans" if resource == "scan-tasks" else resource
+    user = _create_user(client, f"{feature}:read")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     payload = {"name": "inconsistent task", "asset_ids": [allowed]}
@@ -81,7 +84,7 @@ def test_task_evidence_cannot_bypass_asset_filter(
 
 
 def test_mixed_schedule_cannot_be_toggled_or_created(client: TestClient) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "schedules:write")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     payload = {
@@ -111,7 +114,7 @@ def test_mixed_schedule_cannot_be_toggled_or_created(client: TestClient) -> None
 def test_cmdb_shared_children_and_historical_refs_do_not_grant_write(
     client: TestClient,
 ) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "cmdb:write")
     allowed = _create_asset(client, "allowed-node")
     hidden = _create_asset(client, "hidden-node")
     service_id = _create_service(client, "SHARED-HISTORY")
@@ -148,7 +151,7 @@ def test_cmdb_shared_children_and_historical_refs_do_not_grant_write(
 
 
 def test_scoped_cmdb_owned_metadata_remains_editable(client: TestClient) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "cmdb:write")
     allowed = _create_asset(client, "allowed-node")
     service_id = _create_service(client, "OWNED")
     relation = client.post(f"/api/v1/cmdb/services/{service_id}/assets",
@@ -167,7 +170,7 @@ def test_scoped_cmdb_owned_metadata_remains_editable(client: TestClient) -> None
 
 
 def test_no_asset_context_is_not_a_global_task_grant(client: TestClient) -> None:
-    user = _create_user(client)
+    user = _create_user(client, "scans:write")
     allowed = _create_asset(client, "allowed-node")
     scan_id = _create_completed_scan(client, allowed, "no context")
     with client.app.state.session_factory() as session:
@@ -179,7 +182,9 @@ def test_no_asset_context_is_not_a_global_task_grant(client: TestClient) -> None
     _assign_asset(client, user, allowed)
     _sign_in(client, user)
     assert client.get("/api/v1/scan-tasks").json() == []
-    assert client.post(f"/api/v1/scan-tasks/{scan_id}/start").status_code == 403
+    with patch("src.services.scan_tasks.execute_task") as execute:
+        assert client.post(f"/api/v1/scan-tasks/{scan_id}/start").status_code == 403
+        execute.assert_not_called()
     assert client.get(f"/api/v1/scan-tasks/{scan_id}", headers=ADMIN).status_code == 200
 
 
@@ -191,6 +196,7 @@ def test_scoped_auditor_remains_read_only_and_revocation_takes_effect(
     })
     assert response.status_code == 201, response.text
     user = response.json()
+    grant_features(client, user, ["scans:read", "reports:read"])
     allowed = _create_asset(client, "allowed-node")
     scan_id = _create_completed_scan(client, allowed, "auditor task")
     _assign_asset(client, user, allowed)
@@ -210,4 +216,5 @@ def test_scoped_auditor_remains_read_only_and_revocation_takes_effect(
         "confirmation": user["username"], "reason": "revoke asset",
     })
     assert revoked.status_code == 200, revoked.text
+    assert "scans:read" in client.get("/api/v1/auth/me").json()["permissions"]
     assert client.get(f"/api/v1/scan-tasks/{scan_id}").status_code == 403

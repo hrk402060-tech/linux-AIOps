@@ -16,8 +16,6 @@ from src.services import kubernetes_overview_jobs as jobs
 from src.services.kubernetes_cluster_target_policy import KubernetesTargetPolicy
 from src.services.kubernetes_kubeconfig import KubernetesClusterError
 
-pytest_plugins = ("test_kubernetes_cluster_postgresql",)
-
 
 def seed(engine: Engine) -> tuple[sessionmaker[Session], KubernetesTargetPolicy]:
     Base.metadata.create_all(engine)

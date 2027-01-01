@@ -108,8 +108,12 @@ def test_first_policy_save_and_mfa_reset_share_a_transaction_lock(
             assert apply_operation(primary, settings, first_operation) == "accepted"
         finally:
             primary.rollback()
-        rejected = waiting.result(timeout=8)
-        assert "未绑定 MFA" in rejected if second_operation == "policy" else "最后" in rejected
+        result = waiting.result(timeout=8)
+        if first_operation == "policy":
+            assert "最后" in result
+        else:
+            # Unbound users enroll on the next login under the newly saved policy.
+            assert result == "accepted"
     with policy_database() as session:
         user = session.get(User, "bound-admin")
         assert user is not None
@@ -117,4 +121,5 @@ def test_first_policy_save_and_mfa_reset_share_a_transaction_lock(
         stored = session.scalar(select(PlatformSetting).where(
             PlatformSetting.key == auth_policy.AUTH_POLICY_KEY,
         ))
-        assert (stored is not None) is (first_operation == "policy")
+        assert stored is not None
+        assert auth_policy.is_mfa_required(auth_policy.resolve(session, settings), user.role)

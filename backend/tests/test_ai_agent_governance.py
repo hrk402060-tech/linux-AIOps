@@ -10,7 +10,8 @@ from src.models.ai_agent import AgentRecommendation
 from src.services.auth import create_user
 from src.models.asset import Asset, AssetEnvironment, AssetLifecycleStatus, OsFamily
 from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
-from src.services import ai_agent
+from src.schemas.access_policy import AccessPolicyDocument, UserAssignment
+from src.services import access_policy, ai_agent
 
 
 def add_finding(
@@ -235,14 +236,20 @@ def test_auditor_is_read_only_and_operator_identity_is_server_owned(
 ) -> None:
     finding = add_finding(database_session)
     advice = add_advice(database_session, finding)
-    for role in ("operator", "auditor"):
-        create_user(database_session, f"real-{role}", "Demo-Password-2099", role)
+    assignments = []
+    for role, permission in (("operator", "agent:write"), ("auditor", "agent:read")):
+        user = create_user(database_session, f"real-{role}", "Demo-Password-2099", role)
+        assignments.append(UserAssignment(user_id=user.id, role_ids=[], group_ids=[], permissions=[permission]))
     client.headers.pop("Authorization")
     assert client.get("/api/v1/agent").status_code == 401
     assert client.post("/api/v1/agent/triage", json={"finding_id": finding.id}).status_code == 401
     assert client.post("/api/v1/auth/login", json={
         "username": "real-auditor", "password": "Demo-Password-2099",
     }).status_code == 200
+    assert client.get("/api/v1/agent").status_code == 403
+    prior = access_policy.read_policy(database_session)
+    policy = AccessPolicyDocument(roles=prior.roles, groups=prior.groups, users=[*prior.users, *assignments])
+    access_policy.save_policy(database_session, policy, prior.revision, "test-admin", None)
     assert client.get("/api/v1/agent").status_code == 200
     assert client.post("/api/v1/agent/triage", json={"finding_id": finding.id}).status_code == 403
     route = f"/api/v1/agent/recommendations/{advice.id}/review"

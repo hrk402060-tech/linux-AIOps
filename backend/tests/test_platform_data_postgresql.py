@@ -18,8 +18,6 @@ from src.models.platform_data import PlatformDataJob
 from src.services.platform_data_snapshot import capture, verify_restore
 from src.services.platform_data_worker import _claim
 
-pytest_plugins = ("test_kubernetes_cluster_postgresql",)
-
 
 def test_postgresql_data_job_is_claimed_once(isolated_pg: tuple[Engine, str]) -> None:
     engine, _ = isolated_pg

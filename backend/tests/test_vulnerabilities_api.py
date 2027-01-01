@@ -1,16 +1,6 @@
-from unittest.mock import Mock, patch
-
-import pytest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-
-
-@pytest.fixture(autouse=True)
-def _registered_host_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "src.services.scan_tasks.ssh_host_key_registry.ensure_registered",
-        lambda *_: Mock(),
-    )
 
 
 def _create_completed_scan(client: TestClient) -> dict[str, object]:
@@ -98,9 +88,10 @@ def _create_completed_scan(client: TestClient) -> dict[str, object]:
         "services": [],
         "findings": findings,
     }
-    with patch("src.services.scan_engine.assess_asset", return_value=collected):
+    with patch("src.services.scan_engine.assess_asset", return_value=collected) as assess:
         response = client.post(f"/api/v1/scan-tasks/{task['id']}/start")
     assert response.status_code == 200
+    assess.assert_called_once()
     return task
 
 

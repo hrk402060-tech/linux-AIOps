@@ -9,6 +9,12 @@ export interface PatchAdvice {
   target_version_relation?: 'lower_than_current' | 'equal_to_current' | 'higher_than_current' | 'unknown';
   target_version_issue?: string | null;
   execution_issue?: string | null;
+  package_manager?: 'apt' | 'dnf' | 'yum' | null;
+  package_arch?: string | null;
+  verified_version?: string | null;
+  change_status?: 'patch_applied' | 'patch_uncertain' | 'patch_rolled_back' | 'patch_rollback_uncertain';
+  rollback_enabled?: boolean;
+  rollback_id?: string;
   rollback_plan: string;
   approval_phrase: string;
   history_count: number; latest_scan_id: string; latest_scan_name: string; latest_detected_at: string;
@@ -30,14 +36,19 @@ export async function executePatchAdvice(id: string, reason: string, confirmatio
   return submitPatchAction(id, 'execute', reason, confirmation, 110_000, '更新结果未确认，请核对服务器版本后再操作');
 }
 
+export async function rollbackPatchAdvice(id: string, reason: string, confirmation: string, receipt: string): Promise<PatchAdvice> {
+  return submitPatchAction(id, 'rollback', reason, confirmation, 110_000, '回退结果未确认，请核对服务器版本后再操作', receipt);
+}
+
 async function submitPatchAction(
-  id: string, action: 'approve' | 'execute', reason: string, confirmation: string, timeout: number, fallback: string,
+  id: string, action: 'approve' | 'execute' | 'rollback', reason: string, confirmation: string,
+  timeout: number, fallback: string, rollback_id?: string,
 ): Promise<PatchAdvice> {
   const response = await apiFetch(`/api/v1/patches/${encodeURIComponent(id)}/${action}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason, confirmation }), signal: AbortSignal.timeout(timeout),
+    body: JSON.stringify({ reason, confirmation, rollback_id }), signal: AbortSignal.timeout(timeout),
   }).catch((error: unknown) => {
-    if (action === 'execute') throw new Error(fallback, { cause: error });
+    if (action !== 'approve') throw new Error(fallback, { cause: error });
     throw error;
   });
   if (!response.ok) {

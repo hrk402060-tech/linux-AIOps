@@ -8,7 +8,7 @@ const auditor = {
   enabled: true, must_change_password: false, created_at: '', last_login_at: null,
 };
 const analysis = {
-  id: 'analysis-1', status: 'partial', error_code: 'partial_collection',
+  id: 'analysis-1', alert_id: 'alert-1', asset_id: 'asset-1', status: 'partial', error_code: 'partial_collection',
   summary: '部分动作采集失败', evidence: {}, operator: 'auditor', started_at: '2026-10-07T01:00:00Z',
 };
 const alert = {
@@ -73,7 +73,8 @@ it('labels sealed cancelled diagnosis history with a neutral tag in the real ale
   fireEvent.click(screen.getByRole('tab', { name: '外部告警研判' }));
   fireEvent.click(await screen.findByRole('button', { name: '查看 只读采集演示' }));
   const drawer = await screen.findByRole('dialog', { name: '只读采集演示 · 研判详情' });
-  const tag = within(drawer).getByText('已取消');
+  const history = await within(drawer).findByRole('region', { name: '诊断历史' });
+  const tag = await within(history).findByText('已取消');
   expect(tag).toHaveClass('ant-tag');
   expect(tag).not.toHaveClass('ant-tag-red', 'ant-tag-green', 'ant-tag-blue', 'ant-tag-gold');
   expect(within(drawer).getByText('诊断历史')).toBeInTheDocument();
@@ -86,8 +87,10 @@ it('shows incomplete diagnostic evidence consistently without asserting verified
   fireEvent.click(screen.getByRole('tab', { name: '外部告警研判' }));
   expect(await screen.findByText('部分采集失败')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '查看 只读采集演示' }));
-  await screen.findByRole('region', { name: '告警处置流程' });
-  expect(screen.getAllByText('部分采集失败').length).toBeGreaterThanOrEqual(2);
+  const workflow = await screen.findByRole('region', { name: '告警处置流程' });
+  expect(within(workflow).getByRole('listitem', { name: '告警定位' })).toHaveTextContent('部分采集失败');
+  const history = await screen.findByRole('region', { name: '诊断历史' });
+  expect(await within(history).findByText('部分采集失败')).toBeInTheDocument();
   expect(screen.getByText('只读诊断部分采集失败，证据不完整，需人工排查。')).toBeInTheDocument();
   expect(within(screen.getByRole('listitem', { name: '恢复验证' })).getByText('待验证')).toBeInTheDocument();
 }, 30_000);

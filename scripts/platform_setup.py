@@ -23,7 +23,7 @@ ROLES = {"backend", "frontend", "postgres"}
 REVISION = "cf889a576be9fa03001a4b012aa78740cdcbd2ef"
 
 
-def parse(argv: list[str]) -> argparse.Namespace:
+def parse(argv: list[str], *, source: bool = False) -> argparse.Namespace:
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     items = cli.add_subparsers(dest="mode", required=True)
     for mode in ("single", "multi", "status"):
@@ -33,6 +33,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
             command.add_argument("--check", action="store_true")
             command.add_argument("--bind", default="127.0.0.1")
             command.add_argument("--port", type=int, default=18163)
+        if source and mode == "single":
+            command.add_argument("--backend-network", choices=("isolated", "egress"), default="isolated",
+                                 help="Backend outbound network (default: isolated)")
         if mode == "multi":
             command.add_argument("--db-config", required=True, type=Path)
             command.add_argument("--db-ca", required=True, type=Path)
@@ -181,8 +184,16 @@ def status(home: Path, revision: str = REVISION) -> Data:
     require(re.fullmatch(r"http://[0-9.]+:[0-9]+", origin), "invalid origin")
     with build_opener(ProxyHandler({})).open(origin + "/api/health", timeout=6) as response:
         require(response.status == 200 and json.load(response)["status"] == "ok", "HTTP health failed")
-    return {"project": project, "mode": state["mode"], "origin": origin, "revision": revision,
-            "phase": "ready", "services": observed, "lab": state.get("lab", False)}
+    result = {"project": project, "mode": state["mode"], "origin": origin, "revision": revision,
+              "phase": "ready", "services": observed, "lab": state.get("lab", False)}
+    if revision == "source" and state["mode"] == "single":
+        import platform_network
+        import platform_site
+
+        platform_site.validate_layout(state, expected)
+        platform_network.verify_runtime(state, expected, platform_site.containers(state))
+        result["backend_network"] = state.get("backend_network", "isolated")
+    return result
 
 
 def install(args: argparse.Namespace) -> Data:
@@ -201,6 +212,8 @@ def install(args: argparse.Namespace) -> Data:
 
 
 def start(home: Path, site: Site, db: Data | None, ca: bytes, revision: str) -> Data:
+    if db is not None and revision == "source":
+        site.summary["database_oid"] = db["database_oid"]
     prepare(home, site, ca, revision)
     stage = "database"
     try:

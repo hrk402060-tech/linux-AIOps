@@ -11,6 +11,9 @@ import subprocess
 import sys
 
 from platform_layout import require
+import platform_database as external
+import platform_legacy as legacy
+import platform_network as network
 import platform_requests as requests
 import platform_rollout as rollout
 import platform_setup as platform
@@ -18,7 +21,8 @@ import platform_site as site
 import platform_snapshot as snapshot
 
 OPS = ("versions", "upgrade", "rollback", "uninstall", "reinstall", "recovery", "backup", "restore",
-       "switch", "revert", "retain", "apply", "cancel", "recover")
+       "switch", "revert", "retain", "apply", "cancel", "recover", "network", "set-network",
+       "legacy-status", "legacy-backup", "external-backup", "external-restore", "external-points")
 
 
 def options(argv: list[str]) -> argparse.Namespace:
@@ -27,8 +31,24 @@ def options(argv: list[str]) -> argparse.Namespace:
     for key in OPS:
         mode = modes.add_parser(key, allow_abbrev=False)
         mode.add_argument("--home", type=Path, required=True)
-        if key not in ("versions", "recovery"):
+        if key.startswith("legacy-"):
+            mode.add_argument("--project", choices=legacy.PROJECTS, default=legacy.PROJECTS[0])
+            if key == "legacy-backup":
+                mode.add_argument("--output", type=Path, required=True)
+                mode.add_argument("--confirm", required=True, help="Exact confirmation from legacy-status")
+        elif key not in ("versions", "recovery", "network", "external-points"):
             mode.add_argument("--confirm", required=True, help="Exact installed project from versions")
+        if key == "upgrade":
+            mode.add_argument("--from-schema", help="Explicit source revision for reviewed additive migrations")
+        if key in ("external-backup", "external-restore"):
+            mode.add_argument("--client-image", required=True, help="Local PostgreSQL 16 image SHA256 ID")
+        if key == "external-restore":
+            mode.add_argument("--target", required=True, help="Exact external backup point ID")
+            mode.add_argument("--db-config", required=True, type=Path)
+            mode.add_argument("--db-ca", required=True, type=Path)
+            mode.set_defaults(mode="multi")
+        if key == "set-network":
+            mode.add_argument("--target", required=True, choices=("isolated", "egress"))
         if key in ("upgrade", "rollback", "restore", "switch", "revert", "retain", "apply", "cancel"):
             mode.add_argument("--target", required=True)
     flags = [arg.split("=", 1)[0] for arg in argv if arg.startswith("--")]
@@ -42,6 +62,30 @@ def archive_root(home: Path, state: dict) -> Path:
     root.mkdir(mode=0o700, exist_ok=True)
     site.private(root)
     return root
+
+
+def external_database(home: Path, state: dict, cfg: dict, args: argparse.Namespace) -> dict:
+    data = external.source_config(home, state, cfg)
+    root = archive_root(home, state)
+    points = state.setdefault("external_points", [])
+    if args.action == "external-backup":
+        require(len(points) < 512, "external backup index full")
+        with external.client(home, data, home / "site-ca.pem", args.client_image) as query:
+            require(query("SHOW server_version_num;").startswith("16"), "verified PostgreSQL 16 required")
+            rollout.checkpoint(home, state, cfg, args.action)
+            rollout.stop(home, state)
+            point = external.backup(root, state, data, query)
+            points.insert(0, point)
+            rollout.up(home, state)
+            site.running(home, state, cfg)
+            return {"point": point}
+    selected = next((p for p in points if p["id"] == args.target), None)
+    require(selected is not None, "unknown external backup point")
+    target, _ = platform.external(args)
+    require(target is not None, "independent external target required")
+    with external.client(home, target, args.db_ca, args.client_image) as query:
+        rollout.checkpoint(home, state, cfg, args.action)
+        return external.restore(root, state, data, query, target, selected)
 
 
 def database(home: Path, state: dict, cfg: dict, action: str, target: str | None, cid: str) -> dict:
@@ -82,6 +126,8 @@ def database(home: Path, state: dict, cfg: dict, action: str, target: str | None
 
 def inspect(home: Path, state: dict, action: str) -> dict:
     base = {"project": state["project"], "phase": state["phase"], "mode": state["mode"]}
+    if state["mode"] == "single":
+        base["backend_network"] = state.get("backend_network", "isolated")
     if action == "versions":
         installed = state.get("release", "legacy")
         offered = rollout.version(platform.ROOT)
@@ -122,8 +168,12 @@ def dispatch(home: Path, state: dict, cfg: dict, args: argparse.Namespace) -> di
         requests.verify_audit(ids["backend"], pending)
         action, target = pending["action"], pending["target"]
     if action in ("upgrade", "rollback"):
-        return rollout.application(home, state, cfg, action, target)
+        return rollout.application(home, state, cfg, action, target, getattr(args, "from_schema", None))
     site.idle(state, cfg)
+    if action in ("external-backup", "external-restore"):
+        return external_database(home, state, cfg, args)
+    if action == "set-network":
+        return network.switch(home, state, cfg, target)
     if action == "uninstall":
         rollout.detach(home, state, cfg)
         return {"volumes_preserved": True}
@@ -131,6 +181,11 @@ def dispatch(home: Path, state: dict, cfg: dict, args: argparse.Namespace) -> di
 
 
 def transaction(home: Path, state: dict, cfg: dict, args: argparse.Namespace) -> dict:
+    if args.action == "external-points":
+        require(state["mode"] == "multi", "external database site required")
+        return {"project": state["project"], "points": state.get("external_points", [])}
+    if args.action == "network":
+        return network.inspect(home, state, cfg)
     if args.action in ("versions", "recovery"):
         return inspect(home, state, args.action)
     before = deepcopy(state)
@@ -151,6 +206,8 @@ def transaction(home: Path, state: dict, cfg: dict, args: argparse.Namespace) ->
 def maintain(args: argparse.Namespace) -> dict:
     home = args.home
     platform.check_local()
+    if args.action.startswith("legacy-"):
+        return legacy.maintain(args)
     site.private(home)
     with site.locked(home):
         inbox = home / "maintenance/inbox"

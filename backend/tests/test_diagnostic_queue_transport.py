@@ -52,8 +52,6 @@ def _prepared(monkeypatch: pytest.MonkeyPatch) -> tuple[Asset, CredentialVault, 
     asset, vault, key, grant = Mock(), Mock(), Mock(), Mock(revision=4, action_ids=['linux.uptime'])
     monkeypatch.setattr(alert_diagnostics, 'require_authorization', Mock())
     monkeypatch.setattr(alert_diagnostics.diagnostic_grants, 'require_grant', Mock(return_value=grant))
-    monkeypatch.setattr('src.services.ssh_host_keys.host_key_from_record', Mock(return_value=key))
-    monkeypatch.setattr(diagnostic_transport, '_same_host_key', Mock(return_value=True))
     return cast(Asset, asset), cast(CredentialVault, vault), key, grant
 
 
@@ -188,7 +186,7 @@ def test_connect_guard_stops_before_key_decryption() -> None:
 
 def test_connect_rechecks_guard_before_tcp_and_ssh(monkeypatch: pytest.MonkeyPatch) -> None:
     key, client, connection, vault = Mock(), Mock(), Mock(), Mock()
-    monkeypatch.setattr(diagnostic_transport, '_parse_private_key', Mock(return_value=key))
+    monkeypatch.setattr(diagnostic_transport, 'parse_private_key', Mock(return_value=key))
     monkeypatch.setattr(diagnostic_transport.paramiko, 'SSHClient', Mock(return_value=client))
     monkeypatch.setattr(diagnostic_transport.socket, 'socket', Mock(return_value=connection))
     grant = Mock(host='192.0.2.10', port=22, username='opsdiag')

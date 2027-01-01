@@ -25,7 +25,7 @@ sh install.sh upgrade --home "$SITE" --confirm "$PROJECT" --target "$RELEASE"
 sh install.sh status --home "$SITE"
 ```
 
-升级先构建前后端，再核对当前库和目标迁移均为 `20261231_61`。跨迁移升级需要单独安排。选择维护窗口、暂停入口写入并确认作业空闲。服务切换会短暂中断；启动检查失败时脚本尝试恢复旧配置和镜像。升级前后分别保留独立备份，验收登录、权限和业务记录。禁止清理仍需使用的旧镜像。
+升级先构建前后端，再核对当前库和目标迁移均为 `20261231_61`。单机跨版本需要按下文指定来源。选择维护窗口、暂停入口写入并确认作业空闲。服务切换会短暂中断；同版本启动检查失败时脚本尝试恢复旧配置和镜像。升级前后分别保留独立备份，验收登录、权限和业务记录。禁止清理仍需使用的旧镜像。
 
 需要回退应用时，重新读取 `versions` 的 `rollback` 编号。只保留直接前一版引用；回退应用不回退数据库内容。
 
@@ -95,3 +95,37 @@ sh install.sh versions --home "$SITE"
 ```
 
 保留 `maintenance-pending.json` 供脚本恢复。数据库切换在允许应用写入前出错会恢复原库；一旦写入可能已开始，恢复将继续使用选定库。状态为 `ready` 时用 `status` 确认健康，单机再检查 `recovery`。原申请失效时先核对结果，再取消旧申请。不要手改状态、覆盖原卷或重复提交。
+
+## 跨版本升级
+
+仅限单机模式的源码安装站。支持 `20261120_57`、`20261230_58`、`20261230_59`、`20261231_60` 到 `20261231_61` 的新增表迁移。使用当前主机上已核验的数据库结构版本，不要猜测。若已有候选库或待回切原库，先处理对应维护窗口。确认独立备份可读、原凭据主密钥妥善保管，并预留转储和第二个数据库卷的空间。
+
+```sh
+sh install.sh versions --home "$SITE"
+sh install.sh upgrade --home "$SITE" --confirm "$PROJECT" --target "$RELEASE" --from-schema 20261231_60
+sh install.sh status --home "$SITE"
+```
+
+示例仅适用于原库确实为 60 的站点。程序停止应用写入，在独立空卷还原副本，对照原有数据、序列及记录数，执行候选镜像的增表迁移。成功后撤销候选库原登录会话、切换到新卷，保留原卷。升级后检查结构版本、业务记录和应用文件。跨版本时旧镜像不能直接运行在新库之上，因此不提供旧版快捷回退；原卷保留供单独恢复。外置库的结构变更需由 DBA 另行执行。
+
+## 外置 PostgreSQL 16 备份与恢复验证
+
+仅用于 `multi` 源码站。由主机管理员在本地准备受信任的 PostgreSQL 16 客户端镜像，并通过 `docker image inspect` 核对它的完整镜像 ID。源库、目标库都要有可验证的 TLS 证书、专属非超级用户和独立数据库；目标库名和用户名均须不同。确保没有其他连接、应用或定时任务会使用目标库，保持隔离，禁止流量切入。目标配置沿用[多机配置格式](unified-setup.md#多机准备)，包含独立核对过的库 OID，文件权限 `0600`。
+
+```sh
+PG_IMAGE='sha256:替换为完整镜像摘要'
+sh install.sh external-backup --home "$SITE" --confirm "$PROJECT" --client-image "$PG_IMAGE"
+sh install.sh external-points --home "$SITE"
+```
+
+备份进入停写窗口。`<project>-snapshots/<id>/` 中的归档与清单应按[恢复点保管要求](platform-snapshot.md)保存。`external-points` 只列本站登记的外置恢复点。不要把这些文件、数据库配置或站点密钥提交到 Git。
+
+```sh
+POINT='替换为外置恢复点 id'
+sh install.sh external-restore --home "$SITE" --confirm "$PROJECT" --client-image "$PG_IMAGE" \
+  --target "$POINT" --db-config /etc/ops/restore.json --db-ca /etc/ops/restore-ca.pem
+```
+
+恢复后核对版本、行数、内容、序列及索引，再撤销副本登录会话。`status=verified`、`activated=false` 表示还原和验证已完成，当前应用仍连接源库。若验证失败，保持目标隔离并检查结果，禁止重复写入已非空的目标。正式切换还需 DBA 复核新写入、应用配置及数据卷一致性。
+
+其他部署方式：[后端网络、旧站识别及备份](source-lifecycle.md) · [综合站主备部署](platform-ha.md)。

@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 
 from platform_layout import require
+import platform_migration as migration
 import platform_requests as requests
 import platform_setup as platform
 import platform_site as site
@@ -34,15 +35,18 @@ def images(cfg: dict) -> dict:
     return {role: cfg["services"][role]["image"] for role in APP}
 
 
-def compatible(state: dict, image: str) -> None:
+def compatible(state: dict, image: str, expected: str | None = None) -> str:
     head = platform.docker("run", "--rm", "--network", "none", "--pull", "never",
                            "--entrypoint", "alembic", image, "-c", "alembic.ini", "heads")
     require(head.strip() == "20261231_61 (head)", "migration requires an independent rollout")
     query = ("import psycopg\nwith psycopg.connect(options='-c statement_timeout=5000') as db:\n"
              " db.read_only=True\n"
-             " print(db.execute('SELECT version_num FROM public.alembic_version').fetchall()==[('20261231_61',)])")
-    require(platform.docker("exec", site.containers(state)["backend"], "python", "-B", "-c", query) == "True",
-            "current schema differs")
+             " rows=db.execute('SELECT version_num FROM public.alembic_version').fetchall()\n"
+             " print(rows[0][0] if len(rows)==1 else 'unknown')")
+    current = platform.docker("exec", site.containers(state)["backend"], "python", "-B", "-c", query)
+    if current != migration.HEAD or expected is not None:
+        migration.permit(state, current, expected)
+    return current
 
 
 def up(home: Path, state: dict, *roles: str) -> None:
@@ -90,7 +94,7 @@ def recover(home: Path, project: str) -> dict:
     require(state["project"] == project == site.read(home / "state.json")["project"], "wrong recovery target")
     site.validate_layout(state, cfg)
     site.require_volumes(state, cfg)
-    switch = original["action"] in ("switch", "revert")
+    switch = original["action"] in ("switch", "revert", "migrate")
     if state["phase"] == "detached":
         site.compose(home, state, "down", "--timeout", "60")
     elif switch and not original.get("forward"):
@@ -102,7 +106,10 @@ def recover(home: Path, project: str) -> dict:
             up(home, state, "postgres")
             cid = site.containers(state)["postgres"]
             snapshot.verify_source(home, state, cid)
-            authorize_database(cid, original["system_id"])
+            if original["action"] == "migrate":
+                require(migration.identity(cid, original["revision"]) == original["system_id"], "original changed")
+            else:
+                authorize_database(cid, original["system_id"])
         elif switch:
             up(home, state, "postgres")
             cid = site.containers(state)["postgres"]
@@ -145,7 +152,8 @@ def switch_db(home: Path, state: dict, cfg: dict, role: str) -> None:
     site.running(home, state, cfg)
 
 
-def application(home: Path, state: dict, cfg: dict, action: str, target: str | None) -> dict:
+def application(home: Path, state: dict, cfg: dict, action: str, target: str | None,
+                from_schema: str | None = None) -> dict:
     from source_install import ROOT, build_images
 
     previous = {"id": secrets.token_hex(16), "images": images(cfg), "release": state.get("release", "legacy"),
@@ -164,11 +172,15 @@ def application(home: Path, state: dict, cfg: dict, action: str, target: str | N
         proposed["services"]["backend"]["volumes"] = prior["mounts"]
         release = prior["release"]
     require(images(proposed) != images(cfg), "identical application images")
-    compatible(state, proposed["services"]["backend"]["image"])
+    backend = proposed["services"]["backend"]["image"]
+    source = compatible(state, backend, from_schema)
+    ddl = migration.plan(backend, source) if from_schema else None
     site.running(home, state, cfg)
-    site.idle(state, cfg)
+    site.idle(state, cfg, source)
     checkpoint(home, state, cfg, action)
     stop(home, state)
+    if ddl:
+        return migration.activate(home, state, cfg, proposed, source, ddl, previous, release)
     if action == "upgrade":
         requests.mount(home, state, proposed)
     state.update(rollback=previous, release=release)

@@ -86,6 +86,11 @@ def service(image: str, check: list[str]) -> Data:
                             "retries": 12, "start_period": "20s"}}
 
 
+def backend_networks(mode: str) -> list[str]:
+    require(mode in ("isolated", "egress"), "invalid backend network")
+    return ["private", "web"] if mode == "egress" else ["private"]
+
+
 def build(args: argparse.Namespace, db: Data | None) -> Site:
     require((args.mode, db is None) in {("single", True), ("multi", False)}, "topology mismatch")
     project = "ops" + secrets.token_hex(10)
@@ -117,6 +122,10 @@ def build(args: argparse.Namespace, db: Data | None) -> Site:
     compose = {"name": project, "services": services, "volumes": volumes,
                "networks": {"private": {"internal": db is None}, "web": {}}}
     summary = {"project": project, "mode": args.mode, "origin": origin, "phase": "prepared"}
+    if hasattr(args, "backend_network"):
+        require(db is None, "only a single-host site supports backend network selection")
+        api["networks"] = backend_networks(args.backend_network)
+        summary["backend_network"] = args.backend_network
     if db and "lab_link" in db:
         compose["networks"]["private"] = {"external": True, "name": db["lab_link"]}
         summary["lab"] = True

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from src.models.alert import Alert, AlertConnector
 from src.services import alert_notifications
+from test_user_asset_access import grant_features
 from test_user_asset_scope_alerts import _asset, _grant, _sign_in, _user
 
 
@@ -63,7 +64,12 @@ def test_notification_list_hides_hidden_asset_diagnostic_results(
     _grant(client, user, allowed_asset)
     _sign_in(client, user)
 
+    assert client.get("/api/v1/alert-notifications").status_code == 403
+    grant_features(client, user, ["alerts:read"])
     response = client.get("/api/v1/alert-notifications")
     assert response.status_code == 200
     assert response.json()["total"] == 1
     assert response.json()["items"][0]["alert_id"] == allowed.id
+    assert hidden.id not in response.text
+    assert client.get(f"/api/v1/alerts/{allowed.id}/notifications").status_code == 200
+    assert client.get(f"/api/v1/alerts/{hidden.id}/notifications").status_code == 403

@@ -7,6 +7,7 @@ import type { PageKey } from '../App';
 import type { AuthUser } from '../api/auth';
 import { canAccessPage } from '../utils/pageAccess';
 import { AutomationRecords } from './AutomationRecords';
+import { AutomationWorkflows } from './AutomationWorkflows';
 import {
   buildWorkbenchTasks, filterWorkbenchTasks, formatWorkbenchTime, useWorkbenchData,
   moduleEntries, statusLabels, statusTone, type WorkbenchTask,
@@ -58,6 +59,8 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [recordTab, setRecordTab] = usePageState('automation:records', 'approvals');
+  const workflowScope = currentUser?.role === 'admin' && currentUser.enabled && !currentUser.must_change_password
+    ? JSON.stringify([currentUser.id, currentUser.access_revision, currentUser.asset_scope, currentUser.permissions]) : null;
   const allowed = useCallback((page: PageKey, action: 'read' | 'write' = 'read') => !currentUser || canAccessPage(currentUser, page, action), [currentUser]);
   const visibleModules = moduleEntries.filter(({ key }) => allowed(key));
   const writableModules = visibleModules.filter(({ key }) => allowed(key, 'write'));
@@ -95,6 +98,7 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
       <div><h1>自动化任务</h1><p className="page-subtitle">统一查看定时扫描、基线、暴露面、弱口令与补丁建议的待办。</p></div>
       <div className="automation-heading-actions">
         <Button aria-label="刷新自动化任务" icon={<RefreshCw size={16} />} onClick={load}>刷新</Button>
+        {workflowScope && <AutomationWorkflows key={workflowScope} scope={workflowScope} />}
         {writableModules.length ? <Dropdown trigger={['click']} menu={{ items: writableModules.map((entry) => ({
           key: entry.key, label: entry.label, onClick: () => onNavigate(entry.key),
         })) }}>

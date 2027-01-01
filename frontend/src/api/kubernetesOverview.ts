@@ -22,6 +22,7 @@ export interface KubernetesMetrics {
   sample_time: string | null;
   window: string | null;
   source: 'metrics.k8s.io' | 'prometheus';
+  native_error_code?: string;
   expired?: boolean;
   expires_at?: string;
   error_code: string | null;

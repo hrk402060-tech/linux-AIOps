@@ -37,6 +37,8 @@ def menu() -> list[str]:
     if choice == "2":
         fields.extend([("db-config", "外置数据库配置", "/etc/ops/database.json"),
                        ("db-ca", "数据库 CA 证书", "/etc/ops/postgres-ca.pem")])
+    else:
+        fields.append(("backend-network", "后端网络：isolated 内部隔离 / egress 允许出站", "isolated"))
     for key, label, default in fields:
         options.extend(["--" + key, input(f"{label} [{default}]：").strip() or default])
     return options
@@ -45,7 +47,7 @@ def menu() -> list[str]:
 def install(argv: list[str]) -> dict:
     if not argv and not sys.stdin.isatty():
         raise RuntimeError("请在终端运行或指定 single、multi、status；用 --help 查看用法。")
-    args = platform.parse(argv or menu())
+    args = platform.parse(argv or menu(), source=True)
     if args.mode == "status":
         platform.check_local()
         return platform.status(args.home, "source")
@@ -59,9 +61,14 @@ def install(argv: list[str]) -> dict:
     if b"\r" in (ROOT / "backend/entrypoint.sh").read_bytes():
         raise RuntimeError("backend/entrypoint.sh 必须使用 Linux LF 换行。")
     if args.check:
-        return {"mode": args.mode, "phase": "checked", "deployed": False, "revision": "source"}
+        summary = {"mode": args.mode, "phase": "checked", "deployed": False, "revision": "source"}
+        if args.mode == "single":
+            summary["backend_network"] = args.backend_network
+        return summary
     if not argv:
         print(f"{args.mode} · {args.home} · {args.bind}:{args.port}")
+        if args.mode == "single":
+            print(f"后端网络：{args.backend_network}，数据库仅限内部网络。")
         if input("将联网构建镜像并新装，输入 yes 继续，回车取消：").strip() != "yes":
             return {"phase": "cancelled"}
     platform.check_local()
@@ -75,10 +82,19 @@ def install(argv: list[str]) -> dict:
 def main(argv: list[str]) -> int:
     import platform_maintenance as maintenance
 
+    if argv and argv[0] in ("ha-render", "ha-check"):
+        import platform_ha
+
+        return platform_ha.main([argv[0].removeprefix("ha-"), *argv[1:]])
+    if argv and argv[0] == "legacy-rehearse":
+        import platform_legacy
+
+        return platform_legacy.main(["rehearse", *argv[1:]])
     if argv and argv[0] in maintenance.OPS:
         return maintenance.main(argv)
     if argv in (["--help"], ["-h"]):
-        print("维护命令：", " ".join(maintenance.OPS), "\n使用 sh install.sh 命令 --help 查看参数。")
+        print("维护命令：", " ".join(maintenance.OPS), "legacy-rehearse ha-render ha-check",
+              "\n使用 sh install.sh 命令 --help 查看参数。")
     try:
         result = install(argv)
     except (EOFError, KeyboardInterrupt):

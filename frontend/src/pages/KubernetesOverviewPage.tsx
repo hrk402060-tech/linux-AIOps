@@ -159,6 +159,12 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
   const counts = data?.counts;
   const unavailableMetrics = !metrics || metrics.state === 'unavailable';
   const usage = expiredMetrics || unavailableMetrics ? undefined : metrics;
+  const nativeReason = metrics?.native_error_code
+    ? `：${kubernetesFailureMessage(metrics.native_error_code, '原因未确认')}` : '';
+  const fallback = state === 'partial' && fromPrometheus
+    ? unavailableMetrics ? 'Prometheus 指标也不可用' : !usage ? 'Prometheus 样本已过期'
+      : `Prometheus 覆盖 ${usage.covered_nodes} / ${usage.total_nodes ?? '—'} 个节点`
+    : null;
   const metricStatus = <Tag color={unavailableMetrics ? 'default' : expiredMetrics || metrics?.state === 'partial' ? 'gold' : 'green'}>
     {unavailableMetrics ? '指标不可用' : expiredMetrics ? '指标已过期' : metrics?.state === 'partial' ? '指标部分覆盖' : '指标已采集'}
   </Tag>;
@@ -215,6 +221,8 @@ export function KubernetesOverviewPage({ currentUser, initialCluster, onOpenConn
         {data?.freshness === 'unavailable' ? <Tag color="red">数据不可用</Tag> : null}
         {view.loading ? <Spin size="small" /> : null}
       </div>
+      {fallback && <Alert type="warning" showIcon
+        message={`原生指标不可用（metrics.k8s.io）${nativeReason}。${fallback}。本次采集不完整，变更预检仍受限。`} />}
       <div className="k8s-statusline k8s-times">
         {state === 'failed' ? <span>失败时间 {date(data?.collection_finished_at)}</span> : null}
         <span>{state === 'failed' ? '清单快照时间' : '采集时间'} {date(data?.observed_at)}</span>

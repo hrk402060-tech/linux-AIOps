@@ -2,7 +2,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from test_vulnerability_lifecycle import _asset, _credential, _finding, _scan
-from test_vulnerability_lifecycle import _registered_host_key  # noqa: F401
 
 
 @pytest.mark.parametrize('scan_type,checks,status', [
