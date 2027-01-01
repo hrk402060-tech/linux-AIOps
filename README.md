@@ -1,10 +1,12 @@
 # Linux 智能综合运维平台
 
+[中文使用手册](docs/user-guide.md) · [源码安装与维护](docs/platform-maintenance.md) · [数据库备份与恢复](docs/platform-snapshot.md)
+
 This repository is the Linux Intelligent Integrated Operations Platform. Its current implementation is the Security Operations Center slice of the wider operations product, with reusable asset, credential, task, audit, Web SSH, vulnerability, knowledge, and controlled AI capabilities. Operations is the primary product line; security capabilities must remain reusable platform services rather than define the whole product.
 
 ## Status
 
-The approved Linux platform MVP is implemented as a Docker Compose stack on a Linux host. The current production authentication revision is `20260915_21`.
+The integrated platform runs on Linux with Docker Compose. Check the deployed database revision in the signed-in user's **平台状态** page.
 
 ## Product Scope
 
@@ -23,7 +25,7 @@ The web console covers the planned module groups:
 11. Knowledge base and AI
 12. System administration
 
-The platform supports network discovery and authorized, read-only SSH assessment. It does not exploit vulnerabilities or modify target systems by default. The AI Agent uses local inference, keeps data in-domain, and cannot execute remediation without explicit human approval.
+The platform supports network discovery and authorized, read-only SSH assessment. It does not exploit vulnerabilities or modify target systems by default. AI data flow depends on the configured model endpoint. External models can receive redacted context.
 
 ## Security Requirements
 
@@ -107,7 +109,7 @@ docker compose --env-file deploy/.env ps
 curl http://127.0.0.1:${APP_PORT:-8080}/api/health
 ```
 
-浏览器访问 `http://服务器IP:${APP_PORT:-8080}/`。AI 服务地址、模型和 API 密钥由管理员登录后在“系统管理 → AI 配置”中维护，不需要写入 `.env`。`deploy/.env` 只保留在服务器，不能提交到 GitHub。
+浏览器访问 `http://服务器IP:${APP_PORT:-8080}/`。AI 服务地址、模型和 API 密钥由管理员登录后在右上角齿轮“系统设置 → AI 设置 → 模型连接”中维护，不需要写入 `.env`。`deploy/.env` 只保留在服务器，不能提交到 GitHub。
 
 ### 服务器监控开发验收
 

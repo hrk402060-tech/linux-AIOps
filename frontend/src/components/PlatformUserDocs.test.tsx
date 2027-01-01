@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { PlatformUserDocs } from './PlatformUserDocs';
 import { userDocs } from './user-docs';
 import type { PageKey } from '../App';
+import { platformPageHref, requestedPlatformPage } from '../utils/userDocsNavigation';
 
 function renderDocs() {
   const navigate = vi.fn();
@@ -19,7 +20,8 @@ describe('使用文档', () => {
     const pages: PageKey[] = ['dashboard', 'server-monitoring', 'assets', 'cmdb', 'automation', 'terminal',
       'ops-assistant', 'patches', 'observability', 'probes', 'alerts', 'incidents',
       'scans', 'schedules', 'baselines', 'exposures', 'credential-risks', 'findings',
-      'knowledge', 'agent', 'reports', 'system', 'security-settings', 'audit-log'];
+      'knowledge', 'agent', 'reports', 'system', 'security-settings', 'audit-log',
+      'user-security', 'user-authorization', 'settings', 'kubernetes-clusters'];
     expect(new Set(userDocs.map((entry) => entry.page))).toEqual(new Set(pages));
     expect(userDocs.find((entry) => entry.id === 'cmdb')).toMatchObject({
       title: '业务服务', page: 'cmdb',
@@ -30,6 +32,30 @@ describe('使用文档', () => {
       expect(entry.requirements.length).toBeGreaterThan(0);
       expect(entry.steps.length).toBeGreaterThan(0);
       expect(entry.notes.length).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    ['个人 MFA', 'user-security'],
+    ['用户与授权', 'user-authorization'],
+    ['AI 配置', 'settings'],
+    ['PostgreSQL 原生恢复', 'settings'],
+    ['变更工单', 'kubernetes-clusters'],
+    ['平台状态', 'system'],
+  ] as const)('搜索“%s”后能打开正确的工作区', (term, page) => {
+    const navigate = renderDocs();
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索使用文档' }), { target: { value: term } });
+    const directory = screen.getByRole('complementary', { name: '文档目录' });
+    fireEvent.click(within(directory).getByRole('button', { name: term }));
+    const article = screen.getByRole('article', { name: term });
+    fireEvent.click(within(article).getByRole('button', { name: '打开相关功能' }));
+    expect(navigate).toHaveBeenCalledWith(page);
+    const prev = window.location.href;
+    try {
+      window.history.replaceState({}, '', platformPageHref(navigate.mock.calls[0][0]));
+      expect(requestedPlatformPage()).toBe(page);
+    } finally {
+      window.history.replaceState({}, '', prev);
     }
   });
 

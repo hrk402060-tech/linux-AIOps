@@ -52,7 +52,7 @@ export const monitoringDocs: UserDocEntry[] = [
     id: 'notifications', group: 'monitoring', title: '管理员通知', page: 'alerts',
     purpose: '配置管理员邮件通知，并检查实际发送、失败、重试和确认记录。',
     requirements: ['准备可信 SMTP 地址、TLS 方式、端口、发件人及管理员收件人；认证资料按需填写。'],
-    steps: ['在活动告警切换“管理员通知”，由管理员保存配置。',
+    steps: ['管理员在“系统设置 → 通知设置”核对投递渠道。回到“活动告警”，切换到“管理员通知”。',
       '检查启用状态和待投递任务，按页面提供的操作验证通知结果。',
       '处理失败原因并跟踪重试；管理员查看确认与邮件投递状态分别记录。'],
     notes: ['通知入队不是发送成功；SMTP 接收成功也不代表管理员已阅读。',
