@@ -1,4 +1,4 @@
-"""Build one directly runnable ZIP from two verified offline releases."""
+"""Build a self-contained Linux shell installer or its standalone ZIP runtime."""
 import argparse
 import hashlib
 import json
@@ -94,20 +94,43 @@ def write_archive(inputs: dict[str, Path], path: Path, revision: str) -> None:
         archive.writestr(member("release.json"), encoded({"revision": revision, "manifests": manifests}))
 
 
+def shell_installer(archive: Path, target: Path) -> None:
+    template = (ROOT / "deploy/unified/launcher.sh").read_text(encoding="utf-8").rstrip() + "\n"
+    template = template.replace("@SIZE@", str(archive.stat().st_size)).replace("@SHA256@", checksum(archive))
+    ensure(template.count("@START@") == 1 and template.startswith("#!/bin/bash\n"), "invalid shell header")
+    # tail -c +N counts bytes from one; the header contains multi-byte prompts.
+    start = 1
+    while True:
+        header = template.replace("@START@", str(start)).encode("utf-8")
+        if len(header) + 1 == start:
+            break
+        start = len(header) + 1
+    with target.open("xb") as output, archive.open("rb") as src:
+        output.write(header)
+        shutil.copyfileobj(src, output, 1024**2)
+
+
 def build(inputs: dict[str, Path], target: Path, revision: str) -> str:
     sidecar = target.with_name(target.name + ".sha256")
-    ensure(target.suffix == ".zip" and re.fullmatch("[0-9a-f]{40}", revision), "invalid output or revision")
+    ensure(target.suffix in {".sh", ".zip"} and re.fullmatch("[0-9a-f]{40}", revision), "invalid output or revision")
     if os.path.lexists(sidecar) or os.path.lexists(target):
         raise FileExistsError(target)
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
         path = Path(staging) / target.name
-        write_archive(inputs, path, revision)
+        if target.suffix == ".sh":
+            runtime = Path(staging) / "runtime.zip"
+            write_archive(inputs, runtime, revision)
+            shell_installer(runtime, path)
+        else:
+            write_archive(inputs, path, revision)
         digest = checksum(path)
         with ZipFile(path) as archive:
             ensure(archive.testzip() is None, "ZIP readback failed")
         with path.open("rb") as src, target.open("xb") as output:
             shutil.copyfileobj(src, output, 1024**2)
         ensure(checksum(target) == digest, "published ZIP changed")
+        if target.suffix == ".sh":
+            target.chmod(0o755)
         with sidecar.open("x", encoding="ascii", newline="\n") as proof:
             proof.write(f"{digest}  {target.name}\n")
     return digest

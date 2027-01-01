@@ -116,9 +116,9 @@ OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
     </div>
   </div>
   <div class="quick">
-    <strong>直接运行 ZIP</strong><span class="hint">在 Linux 终端启动交互安装，按提示选择部署方式。</span>
-    <code id="zip">python3 -B linux-ops.zip</code>
-    <button id="copy-zip"><svg aria-hidden="true"><use href="#copy"/></svg>复制启动命令</button>
+    <strong>交互安装</strong><span class="hint">在 Linux 终端进入 install.sh 所在目录，运行后选择单机或多机。</span>
+    <code id="start">sh install.sh</code>
+    <button id="copy-start"><svg aria-hidden="true"><use href="#copy"/></svg>复制启动命令</button>
   </div>
   <div class="workspace">
     <section id="settings">
@@ -136,8 +136,8 @@ OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
       </div>
     </section>
     <section id="commands">
-      <h2>解压后按参数部署</h2>
-      <p class="sub">在解压后的根目录依次执行。与上方交互安装任选一种。</p>
+      <h2>按参数部署</h2>
+      <p class="sub">在 install.sh 所在目录依次执行。与上方交互安装任选一种。</p>
       <div class="bar"><h3>1. 预检</h3>
         <button id="copy-check" disabled><svg aria-hidden="true"><use href="#copy"/></svg>复制预检命令</button></div>
       <pre id="check"></pre>
@@ -261,7 +261,7 @@ function update() {
     byId(`${field.id}-error`).textContent = message;
     if (message) valid = false;
   }
-  const tool = 'python3 -B setup.py ';
+  const tool = byId('start').textContent + ' ';
   const edition = byId('edition').value === 'management' ? ' --edition management' : '';
   const mode = modes.querySelector(':checked').value;
   const home = byId('home') ? ' --home ' + byId('home').value : '';
@@ -281,7 +281,7 @@ async function copyCommand(id) {
   if (!source.textContent) return;
   try {
     await navigator.clipboard.writeText(source.textContent);
-    if (current === version) byId('notice').textContent = '已复制' + ({ zip: '启动', check: '预检', run: '执行', status: '状态' })[id] + '命令';
+    if (current === version) byId('notice').textContent = '已复制' + ({ start: '启动', check: '预检', run: '执行', status: '状态' })[id] + '命令';
   } catch {
     if (current !== version) return;
     window.getSelection().selectAllChildren(source);
@@ -291,7 +291,7 @@ async function copyCommand(id) {
 modes.addEventListener('change', switchMode);
 byId('edition').addEventListener('change', switchMode);
 settings.addEventListener('input', update);
-for (const id of ['zip', 'check', 'run', 'status']) byId(`copy-${id}`).addEventListener('click', () => copyCommand(id));
+for (const id of ['start', 'check', 'run', 'status']) byId(`copy-${id}`).addEventListener('click', () => copyCommand(id));
 switchMode();
 </script>
 <noscript>请在启用 JavaScript 的本地浏览器中打开向导。</noscript>

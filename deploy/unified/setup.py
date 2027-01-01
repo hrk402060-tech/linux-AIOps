@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import argparse
 from ipaddress import IPv4Address, IPv4Network
+import json
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 
-from install_media import selected
+from install_media import export_payload, selected
 
 DEFAULT = "platform"
 LABELS = {"platform": "综合站", "management": "独立管理版"}
@@ -131,8 +132,10 @@ def confirm(edition: str, mode: str, values: dict[str, str]) -> bool:
 
 def usage() -> None:
     print("""Linux 综合运维平台
-直接运行 python3 -B linux-ops.zip，或解压后运行 python3 -B setup.py 进入向导。
-以下参数也可以直接接在 ZIP 文件名或 setup.py 后：
+  sh install.sh                     进入安装向导
+  sh install.sh --verify            仅核对内置安装介质
+  sh install.sh --extract /绝对新目录  导出离线向导、手册、工具和两套运行文件，不安装
+以下参数可直接接在 sh install.sh 后：
   single --home 目录 [--bind 地址] [--port 端口] [--check]
   multi --home 目录 --db-config 文件 --db-ca 证书 [--bind 地址] [--port 端口] [--check]
   single --edition management --home 目录 [--bind 地址] [--port 端口] [--api-replicas 1|2] [--check]
@@ -149,6 +152,13 @@ def main(argv: list[str]) -> int:
         usage()
         return 2
     try:
+        if argv and argv[0] == "--extract":
+            if len(argv) != 2 or not Path(argv[1]).is_absolute():
+                raise OptionsError("用法：sh install.sh --extract /绝对新目录")
+            target = Path(argv[1])
+            count = export_payload(target)
+            print(json.dumps({"status": "extracted", "directory": str(target), "files": count}, ensure_ascii=False))
+            return 0
         edition, mode, values, check = parse(argv) if argv else menu()
         with selected(edition) as folder:
             cmd = command(folder, edition, mode, values)

@@ -1,6 +1,7 @@
 """Verify that the offline menu only calls the requested installer and action."""
 from contextlib import contextmanager
 import importlib.util
+import json
 from pathlib import Path
 from types import ModuleType
 from typing import Iterator
@@ -23,6 +24,7 @@ def cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
         yield tmp_path / edition
 
     media.selected = Mock(side_effect=select)
+    media.export_payload = Mock(return_value=13)
     monkeypatch.setitem(sys.modules, "install_media", media)
     app = importlib.util.module_from_spec(spec)
     assert spec.loader
@@ -133,3 +135,28 @@ def test_explicit_failure_does_not_repeat(cli: ModuleType) -> None:
     cli.subprocess.run.return_value.returncode = 4
     assert cli.main(["single", "--home", "/opt/new"]) == 4
     assert len(commands(cli)) == 1 and "--check" not in commands(cli)[0]
+
+
+def test_help_shows_single_file_entry(cli: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["--help"]) == 0
+    text = capsys.readouterr().out
+    assert "sh install.sh" in text and "--extract" in text and "--verify" in text and "linux-ops.zip" not in text
+
+
+def test_export_never_invokes_docker_or_install(
+    cli: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    dest = tmp_path / "all"
+    assert cli.main(["--extract", str(dest)]) == 0
+    cli.export_payload.assert_called_once_with(dest)
+    assert json.loads(capsys.readouterr().out) == {"status": "extracted", "directory": str(dest), "files": 13}
+    cli.selected.assert_not_called()
+    assert not commands(cli)
+
+
+@pytest.mark.parametrize("arguments", [[], ["relative"], ["--check"], ["/opt/site", "--check"]])
+def test_extract_is_exclusive(cli: ModuleType, arguments: list[str]) -> None:
+    assert cli.main(["--extract", *arguments]) == 2
+    cli.export_payload.assert_not_called()
+    cli.selected.assert_not_called()
+    assert not commands(cli)

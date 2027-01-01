@@ -1,11 +1,12 @@
 # Linux 运维平台统一安装
 
-在应用服务器上，核对交付方提供的 SHA-256 后直接运行 `linux-ops.zip`。无需解压或再选安装包。
+在 Linux 应用服务器上运行下方命令。单个 `install.sh` 内含安装程序、镜像和运行依赖，不需要另外下载 ZIP 或手工解压。请用二进制模式传输，不要使用编辑器保存或转换脚本换行。
 
 ```bash
-sha256sum -c linux-ops.zip.sha256
-python3 -B linux-ops.zip
+sh install.sh
 ```
+
+取得独立的摘要文件后可用 `sha256sum -c install.sh.sha256` 核对整个文件。脚本每次启动都会检查内置数据；`sh install.sh --verify` 仅进行该项检查，随后退出。支持 `sh install.sh --help` 查看参数。
 
 使用 Linux amd64、Python 3.11 或更高版本、本机 Docker Engine 和 Compose v2（支持 `up --wait`）。使用主机管理员身份。为临时展开预留至少 1 GiB 空间；另为镜像、数据库、文件及备份预留足够空间。请使用新目录，勿覆盖已有实例。
 
@@ -27,17 +28,17 @@ python3 -B linux-ops.zip
 
 用户名、库名为 3 到 48 位小写字母、数字或下划线，以字母开头。口令为 20 到 128 位随机字符，限英文、数字与 `._@!+=/-`。保持建站窗口独占。不能把现有综合站数据库或独立管理版数据库作为新装目标。
 
-独立管理版多机需要集群配置、批准的镜像、站点 HTTPS 入口和共享存储。解压后参照 `runtime/management/docs/management-ha.md`，其构建步骤以 `runtime/management/` 为工作目录。渲染成功不表示已部署。
+独立管理版多机需要集群配置、批准的镜像、站点 HTTPS 入口和共享存储。可按下文导出资料，参照 `runtime/management/docs/management-ha.md`，其构建步骤以 `runtime/management/` 为工作目录。渲染成功不表示已部署。
 
 ## 状态与维护
 
 安装成功后用 `admin` 和安装目录下 `initial-login.txt` 中的随机初始口令在受控通道首次登录，修改密码并验证重登，再移除临时口令文件。保管安装目录、密钥和数据库备份。已有站点使用状态查询，不要重跑新装。
 
 ```bash
-python3 -B linux-ops.zip status --home /opt/ops-new
-python3 -B linux-ops.zip status --edition management --home /opt/management-local
+sh install.sh status --home /opt/ops-new
+sh install.sh status --edition management --home /opt/management-local
 ```
 
-要提前生成命令，在电脑上解压一次，打开根目录 `index.html`。对应的 Linux 解压目录根命令为 `python3 -B setup.py`。若解压工具限制了文件权限，多机综合站需确保 `runtime/platform/scripts/platform_preflight.py` 可被容器中的非 root 用户读取（文件 `0644`）。显式子命令直接执行；附加 `--check` 只预检。不要把配置、密钥、输出或安装目录放入解压目录。
+需要图形向导或维护工具时，运行 `sh install.sh --extract /opt/ops-materials`。使用未占用的绝对路径；只导出离线资料及运行文件，不会安装服务。浏览器打开导出目录的 `index.html`，在含有 `install.sh` 的目录中执行生成的命令。显式子命令直接执行；附加 `--check` 只预检。请另行保管配置和密钥。
 
 卷文件迁移须先停写，详见[单卷迁移](continuity-volume.md)。备份复验、迁移和日常维护按相应运行目录下的手册操作。软件新装不自动复制旧站业务数据，也不导入原站身份。
