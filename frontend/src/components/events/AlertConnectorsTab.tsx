@@ -9,6 +9,7 @@ import {
   type AlertConnector, type ConnectorPreflightResult, type ConnectorTestRequest,
 } from '../../api/externalAlerts';
 import { useAlertConnectorRuntime } from './useAlertConnectorRuntime';
+import { ZabbixDownload } from './ZabbixDownload';
 import { ResourceFailure } from '../ResourceFailure';
 import { invalidateResources } from '../../hooks/resourceStore';
 import { useResource } from '../../hooks/useResource';
@@ -36,6 +37,7 @@ const defaultPreflightSamples: Record<string, string> = {
   }, null, 2),
   zabbix: JSON.stringify({
     eventid: 'DEMO-preflight',
+    source_status: 'firing',
     name: '示例告警（预检）',
     severity: 'Warning',
     host: { host: '192.0.2.10' },
@@ -235,6 +237,7 @@ export function AlertConnectorsTab({ currentUser }: { currentUser: Pick<AuthUser
     >
       <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
         <div><Typography.Text strong>Webhook 地址</Typography.Text><div><Typography.Text code copyable>{`/api/v1/alert-ingest/${guideTarget?.id ?? ''}`}</Typography.Text></div></div>
+        {writable && guideTarget?.source_type === 'zabbix' && <ZabbixDownload id={guideTarget.id} />}
         <div><Typography.Text strong>签名算法</Typography.Text><div><Typography.Text code>HMAC-SHA256</Typography.Text></div></div>
         <div><Typography.Text strong>签名原文</Typography.Text><div><Typography.Text code>timestamp.nonce.raw_body</Typography.Text></div></div>
         <div><Typography.Text strong>请求头</Typography.Text><div><Typography.Text code>X-Alert-Timestamp、X-Alert-Nonce、X-Alert-Signature: sha256=...</Typography.Text></div></div>

@@ -1,8 +1,8 @@
 import { useId } from 'react';
-import { Activity, FileCheck2, UserCheck } from 'lucide-react';
+import { Activity, FileCheck2, FolderTree, UserCheck } from 'lucide-react';
 import { kinds, states, type Step, type Run } from '../api/automation-workflows';
 
-const icons = { health: Activity, manual: UserCheck, backup_receipt: FileCheck2 };
+const icons = { health: Activity, manual: UserCheck, backup_receipt: FileCheck2, asset_group: FolderTree };
 const width = 176, height = 72, col = width + 56, row = height + 20;
 
 export function layout(steps: Step[]) {
@@ -47,16 +47,19 @@ export function WorkflowGraph({ steps, run, selected, select }: GraphProps) {
           const path = x - from.x === col
             ? `M${start} ${top} C${start + 32} ${top} ${x - 32} ${bottom} ${x - 3} ${bottom}`
             : `M${start} ${top} H${start + 9} V6 H${x - 10} V${bottom} H${x - 3}`;
-          return <path key={`${parent}-${step.id}`} data-edge={parent} d={path} stroke="currentColor"
+          const failure = step.when === 'failure';
+          return <path key={`${parent}-${step.id}`} data-edge={parent} d={path} stroke={failure ? '#bb531c' : 'currentColor'}
+            strokeDasharray={failure ? '5 3' : undefined}
             strokeWidth="1.6" fill="none" markerEnd={`url(#${marker})`} />;
         }))}
       </svg>
       {nodes.map(({ step, x, y }) => {
         const Icon = icons[step.kind], index = steps.indexOf(step) + 1;
         const parents = step.depends_on.map(id => steps.find(item => item.id === id)?.label);
-        const title = `${step.label} · ${kinds[step.kind]} · ${parents.length ? `前置：${parents.join('、')}` : '无前置'}`;
+        const trigger = step.when === 'failure' ? '有失败' : '全部通过';
+        const title = `${step.label} · ${kinds[step.kind]} · ${parents.length ? `${trigger}：${parents.join('、')}` : '无前置'}`;
         const content = <><span><Icon size={16} /><strong>{step.label || `步骤 ${index}`}</strong></span>
-          <small>{index} · {run ? states[run.states[step.id]] : kinds[step.kind]}</small></>;
+          <small>{index} · {step.when === 'failure' ? '失败分支 · ' : ''}{run ? states[run.states[step.id]] : kinds[step.kind]}</small></>;
         const props = { title, style: { left: x, top: y, width, height }, className: 'wf-node' };
         return select ? <button key={step.id} type="button" {...props} aria-label={`编辑步骤 ${index}`}
           aria-pressed={selected === step.id} onClick={() => select(step.id)}>{content}</button>

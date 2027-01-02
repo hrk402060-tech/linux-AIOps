@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import partial
@@ -28,6 +29,7 @@ from src.schemas.terminal_assistant import (
     TerminalCommandReview,
 )
 from src.services import terminal_assistant, terminal_gateway, terminal_sessions, terminal_lifecycle
+from src.services import terminal_files, terminal_managed
 from src.services import asset_access
 from src.services.ops_redaction import redact
 from src.services.platform_settings import ai_policy
@@ -46,10 +48,11 @@ class TerminalTraffic:
     bytes_out: int = 0
 
 
-@dataclass(frozen=True)
+@dataclass
 class TerminalAuthContext:
     principal: AuthPrincipal
     auth_session_id: str | None = None
+    route: terminal_managed.Route | None = None
 
 
 @router.post(
@@ -70,6 +73,12 @@ def create_ticket(
     asset_access.require_asset(session, principal, asset.id, ssh=True)
     if asset.credential_id is None:
         raise HTTPException(status_code=400, detail="资产未绑定 SSH 凭据")
+    try:
+        route = terminal_managed.route_for(asset.id)
+        if route:
+            terminal_managed.verify_route(session, principal, asset.id, route)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     session_id = str(uuid4())
     ticket, expires_at = request.app.state.terminal_tickets.issue(session_id, asset.id)
     try:
@@ -268,7 +277,11 @@ async def _run_terminal(
         item, shell = await _open(
             websocket, session, session_id, columns, rows, auth_context
         )
-        await websocket.send_json({"type": "connected", "session_id": session_id})
+        await websocket.send_json({
+            "type": "connected", "session_id": session_id,
+            "files": bool(auth_context.route and auth_context.route.directory),
+            "via_jump": bool(auth_context.route and auth_context.route.jump),
+        })
         final_status = await _bridge(
             websocket, shell, stop, traffic, session, session_id,
             websocket.app.state.session_factory, auth_context, item.asset_id, outcome,
@@ -295,6 +308,7 @@ async def _open(
     item = session.get(TerminalSession, session_id)
     if item is None or item.status != "waiting" or item.operator != username:
         raise ValueError("Invalid terminal session")
+    auth_context.route = terminal_managed.route_for(item.asset_id)
     _require_socket_access(
         session, auth_context, item.asset_id, websocket.app.state.runtime_settings,
     )
@@ -307,21 +321,31 @@ async def _open(
         raise ValueError("Asset credential unavailable")
     credential = asset.credential
     vault = websocket.app.state.credential_vault
-    secret = vault.decrypt(
-        credential.encrypted_secret, credential.nonce, credential.id,
-        credential.credential_type.value, credential.key_version,
-    )
+    route = auth_context.route
+    if route:
+        resolve = partial(terminal_managed.endpoint, session, vault, auth_context.principal)
+        target = resolve(item.asset_id, route)
+        jump = resolve(route.jump.id, route.jump) if route.jump else None
+        connect = partial(terminal_managed.open_managed, target, jump, columns, rows)
+    else:
+        secret = vault.decrypt(
+            credential.encrypted_secret, credential.nonce, credential.id,
+            credential.credential_type.value, credential.key_version,
+        )
+        connect = partial(terminal_gateway.open_shell, asset, credential, secret, columns, rows)
     def authorize_connection() -> None:
         with websocket.app.state.session_factory() as auth_session:
             _require_socket_access(
                 auth_session, auth_context, item.asset_id,
                 websocket.app.state.runtime_settings,
             )
+        if route:
+            terminal_managed.audit(
+                session, auth_context.principal, session_id, "via_jump" if route.jump else "managed",
+            )
         terminal_sessions.mark_connected(session, item)
 
-    shell = await terminal_lifecycle.open_owned_shell(partial(
-        terminal_gateway.open_shell, asset, credential, secret, columns, rows,
-    ), authorize_connection)
+    shell = await terminal_lifecycle.open_owned_shell(connect, authorize_connection)
     return item, shell
 
 
@@ -360,9 +384,16 @@ async def _bridge(
             continue
         if not isinstance(message, dict):
             raise ValueError("Invalid terminal message")
-        if message.get("type") in {"input", "resize", "approved_command"} and not authorize():
+        if message.get("type") in {"input", "resize", "approved_command", "file"} and not authorize():
             return "revoked"
-        if message.get("type") == "approved_command":
+        if message.get("type") == "file":
+            reply = await _transfer(session, session_id, auth_context, shell, message)
+            if stop.is_set():
+                return "terminated"
+            if not authorize(touch_activity=True):
+                return "revoked"
+            await websocket.send_json(reply)
+        elif message.get("type") == "approved_command":
             await websocket.send_json({
                 "type": "error", "code": "ai_execution_disabled",
                 "message": "AI 仅允许只读分析；请由管理员独立确认并使用人工 SSH 处理",
@@ -423,11 +454,45 @@ def _require_socket_access(
             raise ValueError("SSH 远程操作权限已撤销")
     try:
         asset_access.require_asset(session, principal, asset_id, ssh=True)
+        if auth_context.route:
+            if terminal_managed.route_for(asset_id) != auth_context.route:
+                raise ValueError("终端受管配置已变化")
+            terminal_managed.verify_route(session, principal, asset_id, auth_context.route)
     except HTTPException as exc:
         raise ValueError(str(exc.detail)) from exc
     if touch_activity and auth_context.auth_session_id is not None:
         if not touch_session_activity(session, auth_session, settings):
             raise ValueError("登录会话已失效")
+
+
+async def _transfer(
+    session: Session, session_id: str, context: TerminalAuthContext,
+    shell: terminal_gateway.InteractiveShell, message: dict[str, object],
+) -> dict[str, object]:
+    uid = str(message.get("id", ""))[:64]
+    error = {"type": "file_error", "id": uid, "message": "此资产未启用文件传输"}
+    if not context.route or not context.route.directory:
+        return error
+    audit = partial(terminal_managed.audit, session, context.principal, session_id)
+    try:
+        operation = terminal_files.parse(message)
+    except ValueError as exc:
+        audit("file_rejected")
+        return {**error, "message": str(exc)}
+    direction = "upload" if operation.data is not None else "download"
+    audit(f"{direction}_started")
+    try:
+        output = await asyncio.to_thread(terminal_files.exchange, shell, context.route.directory, operation)
+    except ValueError as exc:
+        audit(f"{direction}_failed")
+        return {**error, "message": str(exc)}
+    except (EOFError, OSError, paramiko.SSHException):
+        audit(f"{direction}_unknown")
+        return {**error, "message": "传输结果未确认，请检查远端文件和 Python 环境"}
+    size = len(operation.data) if operation.data is not None else len(output)
+    audit(direction, size)
+    return {"type": "file_done", "id": operation.request_id, "size": size,
+            "data": base64.b64encode(output).decode("ascii")}
 
 
 async def _handle_message(

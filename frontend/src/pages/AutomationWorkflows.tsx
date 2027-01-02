@@ -15,7 +15,8 @@ function Panel({ scope }: { scope: string }) {
   return <div className="wf-panel">
     {write.error && <Alert type="error" message={write.error} showIcon />}
     {(list.error || detail.error) && <Alert type="warning" showIcon message={(list.error || detail.error)?.message}
-      description={!denied && <LastSuccessfulRead source="流程" updatedAt={list.error ? list.updatedAt : detail.updatedAt} />}
+      description={denied ? '权限已变更。如有未结束的分组操作，请由其他管理员核对变更明细和回退状态。'
+        : <LastSuccessfulRead source="流程" updatedAt={list.error ? list.updatedAt : detail.updatedAt} />}
       action={<Button onClick={refresh}>重试</Button>} />}
     {!denied && <div className="wf-columns">
       <aside>
@@ -34,7 +35,7 @@ function Panel({ scope }: { scope: string }) {
       </aside>
       <div className="wf-main">
         {draft !== undefined
-          ? <WorkflowEditor source={draft ?? undefined} busy={write.busy} disabled={disabled} submit={save} close={() => select(id)} />
+          ? <WorkflowEditor scope={scope} source={draft ?? undefined} busy={write.busy} disabled={disabled} submit={save} close={() => select(id)} />
           : item ? <WorkflowRun key={item.id} item={item} scope={scope} disabled={disabled} send={send}
             duplicate={() => { write.clear(); edit(item); }} />
             : detail.loading || list.loading ? <Skeleton active />

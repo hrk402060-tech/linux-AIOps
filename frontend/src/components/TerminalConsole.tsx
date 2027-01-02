@@ -1,14 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 
 import type { Asset } from '../types/asset';
 import type { TerminalConnectionDetails, TerminalTicket } from '../types/terminal';
+import type { Transfer } from './TerminalTools';
 
 type ConnectionState = 'connected' | 'closed' | 'failed';
 type StateListener = (state: ConnectionState, details?: TerminalConnectionDetails) => void;
-interface TerminalMessage extends TerminalConnectionDetails { type: string; data?: string; code?: string; }
+interface TerminalMessage extends TerminalConnectionDetails { type: string; data?: string; code?: string; id?: string; size?: number; }
 interface TerminalEvents { onStateChange: StateListener; onOutput?: (value: string) => void; }
 
 const endMessages: Record<string, string> = {
@@ -39,7 +40,9 @@ function handleTerminalMessage(
     return;
   }
   if (message.type === 'connected') {
-    terminal.clear(); events.onStateChange('connected'); resize();
+    terminal.clear();
+    events.onStateChange('connected', { files: message.files === true, via_jump: message.via_jump === true });
+    resize();
   } else if (message.type === 'closed' || message.type === 'error') {
     finish(message.type === 'closed' ? 'closed' : 'failed', {
       reason: message.reason ?? (message.type === 'closed' ? 'closed' : 'failed'),
@@ -53,6 +56,22 @@ function handleTerminalMessage(
 function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: TerminalTicket, events: TerminalEvents) {
   let disposed = false;
   let finished = false;
+  let seq = 0;
+  let pending: { id: string; resolve: (v: { size: number; data: string }) => void; reject: (e: Error) => void; timer: number } | null = null;
+  function failTransfer(reason: string) {
+    if (!pending) return;
+    clearTimeout(pending.timer); pending.reject(new Error(reason)); pending = null;
+  }
+  const transfer: Transfer = (name, data) => new Promise((resolve, reject) => {
+    if (pending || disposed || finished || socket.readyState !== WebSocket.OPEN) {
+      reject(new Error('会话未就绪或文件正在传输')); return;
+    }
+    const id = String(++seq);
+    const timer = window.setTimeout(() => failTransfer('传输超时，结果未知，请核对远端文件'), 30000);
+    pending = { id, timer, resolve, reject };
+    try { socket.send(JSON.stringify({ type: 'file', direction: data == null ? 'download' : 'upload', id, name, data })); }
+    catch { failTransfer('文件请求未发出'); }
+  });
   const send = (payload: object) => {
     if (!disposed && !finished && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
   };
@@ -60,6 +79,7 @@ function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: Termi
   const finish = (state: 'closed' | 'failed', details: TerminalConnectionDetails) => {
     if (disposed || finished) return;
     finished = true;
+    failTransfer('连接中断，传输结果未确认');
     const message = details.message || endMessages[details.reason ?? ''] || '会话已断开';
     terminal.writeln(''); terminal.writeln(message);
     events.onStateChange(state, { ...details, message });
@@ -79,6 +99,15 @@ function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: Termi
       finish('failed', { reason: 'protocol_error', message: '终端响应异常，请重新连接' });
       return;
     }
+    if (message.type === 'file_done' || message.type === 'file_error') {
+      if (!pending || pending.id !== message.id) return;
+      if (message.type === 'file_error') failTransfer(message.message || '传输失败');
+      else if (typeof message.data === 'string' && message.data.length <= 699052 &&
+        typeof message.size === 'number' && Number.isInteger(message.size) && message.size >= 0 && message.size <= 524288) {
+        clearTimeout(pending.timer); pending.resolve({ data: message.data, size: message.size }); pending = null;
+      } else failTransfer('无效的文件响应');
+      return;
+    }
     handleTerminalMessage(message, terminal, events, finish, resize);
   });
   socket.addEventListener('error', transportError);
@@ -87,14 +116,15 @@ function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: Termi
     else transportError();
   });
   return {
-    resize, input: (data: string) => send({ type: 'input', data }),
-    dispose: () => { disposed = true; socket.close(1000); },
+    resize, transfer, input: (data: string) => send({ type: 'input', data }),
+    dispose: () => { disposed = true; failTransfer('终端已关闭'); socket.close(1000); },
   };
 }
 
-export function TerminalConsole({ asset, ticket, onStateChange, onOutput }: {
+export function TerminalConsole({ asset, ticket, onStateChange, onOutput, transfer }: {
   asset: Asset; ticket: TerminalTicket; onStateChange: StateListener;
   onOutput?: (value: string) => void;
+  transfer?: MutableRefObject<Transfer | null>;
 }) {
   const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -110,6 +140,7 @@ export function TerminalConsole({ asset, ticket, onStateChange, onOutput }: {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(protocol + '//' + window.location.host + ticket.websocket_path);
     const connection = bindTerminalSocket(socket, terminal, ticket, { onStateChange, onOutput });
+    if (transfer) transfer.current = connection.transfer;
     const input = terminal.onData((data) => {
       connection.input(data);
     });
@@ -119,8 +150,9 @@ export function TerminalConsole({ asset, ticket, onStateChange, onOutput }: {
     });
     observer.observe(container.current);
     return () => {
+      if (transfer) transfer.current = null;
       connection.dispose(); observer.disconnect(); input.dispose(); terminal.dispose();
     };
-  }, [asset.id, ticket, onOutput, onStateChange]);
+  }, [asset.id, ticket, onOutput, onStateChange, transfer]);
   return <div className="terminal-console" ref={container} aria-label={asset.name + ' SSH 终端'} />;
 }

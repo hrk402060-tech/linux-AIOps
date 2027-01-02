@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalConsole } from './TerminalConsole';
 import type { Asset } from '../types/asset';
+import type { Transfer } from './TerminalTools';
 
 const terminalInput = vi.hoisted(() => ({
   handler: null as ((data: string) => void) | null,
@@ -159,5 +160,29 @@ describe('TerminalConsole disconnect', () => {
     expect(socket.close).toHaveBeenCalledWith(1000);
     expect(socket.send).not.toHaveBeenCalled();
     expect(onStateChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps file bodies out of the terminal and assistant, and rejects pending requests on disconnect', async () => {
+    const transfer: { current: Transfer | null } = { current: null };
+    const output = vi.fn();
+    const state = vi.fn();
+    const view = render(<TerminalConsole asset={asset} ticket={ticket} onStateChange={state} onOutput={output} transfer={transfer} />);
+    const socket = TestSocket.instances[0];
+    const receive = (data: object) => act(() => { socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })); });
+    receive({ type: 'connected', files: true, via_jump: true });
+    expect(state).toHaveBeenCalledWith('connected', { files: true, via_jump: true });
+    const first = transfer.current!('sample.txt');
+    const frame = JSON.parse(socket.send.mock.calls.at(-1)?.[0]);
+    expect(frame).toMatchObject({ type: 'file', direction: 'download', name: 'sample.txt' });
+    receive({ type: 'file_done', id: 'wrong', data: 'YmFk', size: 3 });
+    receive({ type: 'file_done', id: frame.id, data: 'YWJj', size: 3 });
+    await expect(first).resolves.toEqual({ data: 'YWJj', size: 3 });
+    expect(output).not.toHaveBeenCalled();
+    expect(terminalInput.write).not.toHaveBeenCalled();
+    const second = transfer.current!('upload.txt', 'aGk=');
+    expect(JSON.parse(socket.send.mock.calls.at(-1)?.[0])).toMatchObject({ direction: 'upload', data: 'aGk=' });
+    view.unmount();
+    await expect(second).rejects.toThrow('终端已关闭');
+    expect(transfer.current).toBeNull();
   });
 });

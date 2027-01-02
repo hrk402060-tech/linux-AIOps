@@ -415,7 +415,7 @@ Asset write operations require an administrator or an operator with full-asset s
 
 Manual scan, baseline, and exposure tasks carry the requesting user identity into the background worker. The worker rechecks that identity and its current asset grants before each collection and before publishing evidence. Trusted scheduler jobs use a separate system identity and are not tied to a browser session. These checks are read-only authorization gates and do not grant AI command execution.
 
-Production deployments must use HTTPS/WSS and configure ALLOWED_ORIGINS with the exact application origin. Session audits retain metadata and byte counts but intentionally do not record ordinary command content. File transfer, bastions, and session recording remain outside the current phase.
+Production deployments must use HTTPS/WSS and configure ALLOWED_ORIGINS with the exact application origin. Session audits retain metadata and byte counts but intentionally do not record ordinary command content. See [managed SSH sessions](terminal-operations.md) for pinned bastion routes, limited file exchange, and optional local output recording.
 
 The terminal AI assistant is strictly analysis-only. Context is redacted before inference and credentials are never included. Legacy approvals, previously approved commands and WebSocket AI dispatch are rejected; human confirmation cannot grant AI write permissions. Human SSH remains separate. Terminal and assistant panels occupy the available workspace.
 

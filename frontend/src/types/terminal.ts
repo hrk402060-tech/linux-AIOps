@@ -9,6 +9,8 @@ export interface TerminalTicket {
 }
 
 export interface TerminalConnectionDetails {
+  files?: boolean;
+  via_jump?: boolean;
   reason?: string;
   message?: string;
   ended_at?: string;

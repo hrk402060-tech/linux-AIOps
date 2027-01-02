@@ -1,5 +1,7 @@
 # 综合站主备部署
 
+有两种起点：已有高可用 PostgreSQL 16 和共享存储类时，按本页配置外置库。**需要同时创建数据库集群与共享卷**时，先按[主备基础设施新装](platform-ha-infra.md)执行 `sh install.sh ha-infra`，交接后从本页第 2 阶段继续，不重复申请共享卷。
+
 在仓库根目录使用统一入口 `sh install.sh ha-render --config ../site.json --output ../ops-ha` 生成清单，`sh install.sh ha-check --config ../site.json --output ../ops-ha` 校验清单。命令不对集群执行写入，生成目标必须是新目录。
 
 适用于新建综合站。使用原仓库 `backend/Dockerfile`、`frontend/Dockerfile` 构建的完整 Linux amd64 镜像。应用入口为 `src.main:app`，包含综合站的所有调度任务。此处的主备部署独立于单机 Compose、管理版和旧挂载站。
@@ -20,7 +22,7 @@
 
 ## 生成与检查
 
-从仓库根目录用 Python 3.11+ 操作。准备站外 `site.json`，按实际环境填写，镜像须使用内网仓库批准的清单摘要。两个布尔项只能在独立验证过数据库切换和跨节点文件锁后设为 `true`。
+从仓库根目录用 Python 3.11+ 操作。外置库按下例准备站外 `site.json`；受管库直接使用 `ha-infra handoff` 交付的文件。镜像须使用内网仓库批准的清单摘要。两个布尔项只能在独立验证过数据库切换和跨节点文件锁后设为 `true`。
 
 ```json
 {
@@ -48,15 +50,17 @@ python3 -B scripts/platform_ha.py render --config ../site.json --output ../ops-h
 python3 -B scripts/platform_ha.py check --config ../site.json --output ../ops-ha
 ```
 
-`render` 只写入新的输出目录，`check` 逐字节比对全部文件，两者均不访问集群。清单包括只读的应用启动脚本和 Nginx 配置。变更脚本或前端代理规则后需重新生成、审核并记录三个清单的摘要。
+`render` 只写入新的输出目录，`check` 逐字节比对全部文件，两者均不访问集群。清单包括只读的应用启动脚本和 Nginx 配置。变更脚本或前端代理规则后需重新生成、审核并记录清单摘要。外置库生成 3 份，`ha-infra` 交接的受管库只生成第 2、3 阶段，数据库登录和 CA 由操作器生成。
 
 ## 分阶段启用
 
 由获授权的现场人员确认 Kubernetes 上下文、命名空间、镜像拉取权限、上述 Secret 与入口策略后逐步执行。各阶段先运行服务器预检，核对成功后再应用，不要整体应用目录。
 
 ```sh
+# 第 1 阶段仅限外置库，ha-infra 已创建共享卷，请跳过这两行
 kubectl apply --dry-run=server --validate=strict -f ../ops-ha/01-storage.json
 kubectl apply -f ../ops-ha/01-storage.json
+# 第 2 阶段
 kubectl apply --dry-run=server --validate=strict -f ../ops-ha/02-init.json
 kubectl apply -f ../ops-ha/02-init.json
 kubectl -n ops-ha wait --for=condition=Complete job/platform-init --timeout=16m

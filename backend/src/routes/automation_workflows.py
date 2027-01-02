@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from src.auth import AuthPrincipal, require_system_admin
 from src.database import get_session
-from src.schemas.automation_workflows import Command, Definition, Run, Workflow
+from src.schemas.automation_workflows import Command, Definition, Run, Target, Workflow
+from src.services import workflow_assets
 from src.services import automation_workflows as service
 from src.services.automation_engine import WorkflowConflict
 
@@ -60,15 +61,25 @@ def create_workflow(
 
 
 @router.get("/{identifier}")
-def read_workflow(identifier: UUID, db: Session = Depends(get_session)) -> Workflow:
-    return service.read(db, identifier)
+def read_workflow(
+    identifier: UUID, db: Session = Depends(get_session), actor: AuthPrincipal = Depends(require_system_admin),
+) -> Workflow:
+    return service.read(db, identifier, actor)
+
+
+@router.get("/{identifier}/targets")
+def preview_targets(
+    identifier: UUID, db: Session = Depends(get_session), actor: AuthPrincipal = Depends(require_system_admin),
+) -> list[Target]:
+    return workflow_assets.preview(db, service.read(db, identifier, actor))
 
 
 @router.get("/{identifier}/runs/{number}")
 def read_run(
     identifier: UUID, number: int = Path(ge=1, le=2_147_483_647), db: Session = Depends(get_session),
+    actor: AuthPrincipal = Depends(require_system_admin),
 ) -> Run:
-    return service.historical(db, identifier, number)
+    return service.historical(db, identifier, number, actor)
 
 
 @router.post("/{identifier}/commands")

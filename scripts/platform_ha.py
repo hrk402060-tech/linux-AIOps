@@ -33,7 +33,13 @@ def validate(site: dict) -> None:
         dns(match[1], host=True)
     require(len({v.split("@")[-1] for v in images.values()}) == 2, "duplicate image digest")
     db = site["database"]
-    require(set(db) == {"rw_host", "port", "database", "user", "database_oid", "failover_confirmed"}
+    fields = {"rw_host", "port", "database", "user", "database_oid", "failover_confirmed"}
+    if "provider" in db:
+        fields.add("provider")
+        require(db["provider"] == "cloudnative-pg" and db["rw_host"] == f"platform-db-rw.{ns}.svc"
+                and db["database"] == db["user"] == "platform_site" and db["port"] == 5432,
+                "managed database identity mismatch")
+    require(set(db) == fields
             and db["failover_confirmed"] is True, "dedicated failover-capable database required")
     dns(db["rw_host"], host=True)
     require(not db["rw_host"].split(".")[-1].isdigit() and type(db["port"]) is int and 1 <= db["port"] <= 65535
@@ -52,8 +58,9 @@ def settings(site: dict) -> list[dict]:
            "PYTHONPATH": "/app", "AUTH_COOKIE_SECURE": "true", "ALLOWED_ORIGINS": site["origin"],
            "AUTH_COOKIE_NAME": "ops_" + site["namespace"].replace("-", "_"), "AUTO_CREATE_SCHEMA": "false",
            "PLATFORM_DB_OID": str(db["database_oid"]), "PLATFORM_REVISION": REVISION}
+    login = "platform-db-app" if db.get("provider") == "cloudnative-pg" else "platform-db-login"
     return [{"name": k, "value": v} for k, v in env.items()] + [
-        secret("PGPASSWORD", "platform-db-login", "password"), secret("API_ADMIN_TOKEN", "platform-vault", "token"),
+        secret("PGPASSWORD", login, "password"), secret("API_ADMIN_TOKEN", "platform-vault", "token"),
         secret("CREDENTIAL_MASTER_KEY", "platform-vault", "master")]
 
 
@@ -102,7 +109,11 @@ def pod(site: dict, role: str, config: dict) -> dict:
         item.update(env=settings(site), workingDir="/app", command=["python", "-B", RUNNER])
     else:
         item.update(command=["nginx", "-c", "/opt/ops/nginx.conf", "-g", "daemon off;"])
-    return {**POD, "containers": [item], "volumes": vols, "terminationGracePeriodSeconds": 30}
+    output = {**POD, "containers": [item], "volumes": vols, "terminationGracePeriodSeconds": 30}
+    if role == "backend" and site["database"].get("provider") == "cloudnative-pg":
+        output["securityContext"] = {**POD["securityContext"], "fsGroup": 10001,
+                                     "fsGroupChangePolicy": "OnRootMismatch"}
+    return output
 
 
 def init(site: dict, config: dict) -> dict:
@@ -154,6 +165,8 @@ def generate(site: dict) -> dict[str, bytes]:
         "resources": {"requests": {"storage": "20Gi"}}})
     groups = {"01-storage.json": [pvc], "02-init.json": [api, init(site, api)],
               "03-app.json": [api, web, *workload(site, "backend", api), *workload(site, "frontend", web)]}
+    if site["database"].get("provider") == "cloudnative-pg":
+        del groups["01-storage.json"]
     return {name: (json.dumps({"apiVersion": "v1", "kind": "List", "items": entries},
                               sort_keys=True, indent=2) + "\n").encode() for name, entries in groups.items()}
 

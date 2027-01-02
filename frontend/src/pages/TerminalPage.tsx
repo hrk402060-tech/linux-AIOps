@@ -6,6 +6,7 @@ import { ArrowLeft, CircleStop, Clock3, ExternalLink, PanelRightClose, PanelRigh
 import { getAssets } from '../api/assets';
 import { createTerminalTicket, disconnectTerminalSession, getTerminalSessions } from '../api/terminal';
 import { TerminalConsole } from '../components/TerminalConsole';
+import { TerminalTools, type Transfer } from '../components/TerminalTools';
 import { TerminalAssistantPanel } from '../components/TerminalAssistantPanel';
 import { TerminalAssetCatalog } from '../components/TerminalAssetCatalog';
 import type { Asset } from '../types/asset';
@@ -30,6 +31,8 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
   const [ticket, setTicket] = useState<TerminalTicket | null>(null);
   const connectionGeneration = useRef(0);
   const ticketAsset = useRef<string | null>(null);
+  const transfer = useRef<Transfer | null>(null);
+  const recording = useRef<((text: string) => void) | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [connectionState, setConnectionState] = useState('未连接');
@@ -118,13 +121,17 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
   };
   const stateChanged = useCallback((state: string, details?: TerminalConnectionDetails) => {
     setConnectionState({ connected: '已连接', closed: '已关闭', failed: '连接失败' }[state] ?? state);
-    if (state === 'connected') return;
+    if (state === 'connected') { setConnectionDetails(details ?? null); return; }
+    if (details?.reason === 'revoked' || details?.reason === 'asset_access_revoked') {
+      setTerminalContext(''); setTicket(null); ticketAsset.current = null;
+    }
     connectionGeneration.current += 1;
     setDisconnecting(false);
     setConnectionDetails(details ?? null);
     void loadRecentSessions();
   }, [loadRecentSessions]);
   const collectOutput = useCallback((value: string) => {
+    recording.current?.(value);
     if (canUseAssistant) setTerminalContext((current) => (current + value).slice(-12000));
   }, [canUseAssistant]);
   const disconnectCurrent = async () => {
@@ -187,12 +194,15 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
             options={assets.map((item) => ({ value: item.id, label: item.name + ' · ' + item.host }))} />
             {canConnect ? <Button type="primary" icon={<PlugZap size={17} />} loading={connecting} disabled={!selected || assetsLoading || Boolean(assetsError) || disconnecting || connectionState === '已连接' || connectionState === '连接中'} onClick={() => void connect()}>连接</Button> : null}
             {connectionState === '已连接' || disconnecting ? <Button danger loading={disconnecting} icon={<CircleStop size={17} />} onClick={() => void disconnectCurrent()}>断开</Button> : null}</div>
-          <div className="terminal-security"><Tooltip title="凭据仅在后端解密，终端票据单次有效"><ShieldCheck size={17} /></Tooltip><Tag color={connectionState === '已连接' ? 'green' : 'default'}>{connectionState}</Tag>{canUseAssistant ? <Button type="text" icon={assistantOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />} aria-label={assistantOpen ? '收起 AI 助手' : '展开 AI 助手'} onClick={() => setAssistantOpen((current) => !current)} /> : null}</div>
+          <div className="terminal-security" style={{ flexWrap: 'wrap' }}>
+            {canConnect && selected && <TerminalTools key={ticket?.session_id ?? assetId} transfer={transfer} output={recording}
+              connected={connectionState === '已连接'} files={!!connectionDetails?.files} viaJump={!!connectionDetails?.via_jump} />}
+            <Tooltip title="凭据仅在后端解密，终端票据单次有效"><ShieldCheck size={17} /></Tooltip><Tag color={connectionState === '已连接' ? 'green' : 'default'}>{connectionState}</Tag>{canUseAssistant ? <Button type="text" icon={assistantOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />} aria-label={assistantOpen ? '收起 AI 助手' : '展开 AI 助手'} onClick={() => setAssistantOpen((current) => !current)} /> : null}</div>
         </div>
         {connectionDetails?.message ? <div className="terminal-security" role="status"><span>{connectionDetails.message}</span>
           {connectionDetails.ended_at && !Number.isNaN(Date.parse(connectionDetails.ended_at)) ? <time aria-label="会话结束时间" dateTime={connectionDetails.ended_at}>{formatPlatformDateTime(connectionDetails.ended_at)}</time> : null}</div> : null}
         <div className={`terminal-workspace ${assistantOpen ? '' : 'terminal-workspace--assistant-collapsed'}`}><div className="terminal-stage">{selected && ticket && ticketAsset.current === selected.id
-          ? <TerminalConsole asset={selected} ticket={ticket} onStateChange={stateChanged} onOutput={collectOutput} />
+          ? <TerminalConsole asset={selected} ticket={ticket} onStateChange={stateChanged} onOutput={collectOutput} transfer={transfer} />
           : <div className="terminal-placeholder"><TerminalSquare size={30} /><strong>选择服务器并建立 SSH 会话</strong><span>连接后终端将在当前浏览器工作台打开</span></div>}</div>
           {canUseAssistant ? <div className="terminal-assistant-slot" aria-hidden={!assistantOpen}><TerminalAssistantPanel key={ticket?.session_id ?? assetId} sessionId={ticket?.session_id ?? null} context={terminalContext} connected={connectionState === '已连接'} /></div> : null}</div>
       </main>

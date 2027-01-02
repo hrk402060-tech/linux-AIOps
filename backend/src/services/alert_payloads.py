@@ -57,8 +57,8 @@ def _prometheus(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def _source_status(value: object) -> str:
-    if value in {"firing", "resolved"}:
-        return str(value)
+    if isinstance(value, str) and value in {"firing", "resolved"}:
+        return value
     raise AlertPayloadError("告警状态必须是 firing 或 resolved")
 
 
@@ -71,6 +71,7 @@ def _zabbix(value: dict[str, Any]) -> dict[str, Any]:
         "title": _text(value.get("name") or value.get("subject") or "Zabbix 告警"),
         "description": _text(value.get("operational_data") or value.get("description") or ""),
         "severity": _severity(severity),
+        "source_status": _source_status(value.get("source_status", "firing")),
         "asset_host": _text(host_value),
         "labels": _mapping(value.get("tags")),
     }

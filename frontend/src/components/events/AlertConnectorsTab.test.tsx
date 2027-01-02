@@ -36,11 +36,11 @@ const response = (body: unknown, status = 200) => Promise.resolve({
   json: async () => body,
 });
 
-function stubApi(preflightBody: unknown = preflight, status = 200) {
+function stubApi(preflightBody: unknown = preflight, status = 200, sourceType = connector.source_type) {
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const route = `${init?.method ?? 'GET'} ${url.pathname}`;
-    if (route === 'GET /api/v1/alert-connectors') return response([connector]);
+    if (route === 'GET /api/v1/alert-connectors') return response([{ ...connector, source_type: sourceType }]);
     if (route === 'GET /api/v1/alert-connectors/runtime') return response([]);
     if (route === 'POST /api/v1/alert-connectors/connector-1/preflight') return response(preflightBody, status);
     if (route === 'POST /api/v1/alert-connectors/connector-1/test-request') return response({
@@ -77,6 +77,18 @@ afterEach(() => {
 });
 
 describe('AlertConnectorsTab 接入预检', () => {
+  it('管理员可在 Zabbix 接入说明下载无密钥模板，打开向导不发测试请求', async () => {
+    const requests = stubApi(preflight, 200, 'zabbix');
+    show('admin');
+    fireEvent.click(await screen.findByRole('button', { name: '接入说明 生产告警' }));
+    const link = await screen.findByRole('link', { name: /下载 Zabbix 媒介/ });
+    const template = decodeURIComponent(link.getAttribute('href')!.split(',')[1]);
+    expect(link.getAttribute('download')).toMatch(/\.json$/);
+    expect(template).toContain('/api/v1/alert-ingest/connector-1');
+    expect(template).not.toContain(connector.secret_masked);
+    expect(requests.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+  });
+
   it('keeps invalid connector fields editable without sending a create request', async () => {
     const request = stubApi();
     show('admin');

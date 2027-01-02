@@ -29,6 +29,7 @@ def build_images(services: platform.Data) -> None:
 
 def menu() -> list[str]:
     print("综合站源码安装：1 单机（默认）  2 多机（外置 PostgreSQL 16）")
+    print("新建 Kubernetes 主备站的数据库和共享卷：sh install.sh ha-infra --help")
     choice = input("部署方式 [1]：").strip() or "1"
     platform.require(choice in {"1", "2"}, "invalid mode")
     options = ["single" if choice == "1" else "multi"]
@@ -82,6 +83,10 @@ def install(argv: list[str]) -> dict:
 def main(argv: list[str]) -> int:
     import platform_maintenance as maintenance
 
+    if argv and argv[0] == "ha-infra":
+        import platform_ha_infra
+
+        return platform_ha_infra.main(argv[1:])
     if argv and argv[0] in ("ha-render", "ha-check"):
         import platform_ha
 
@@ -93,7 +98,7 @@ def main(argv: list[str]) -> int:
     if argv and argv[0] in maintenance.OPS:
         return maintenance.main(argv)
     if argv in (["--help"], ["-h"]):
-        print("维护命令：", " ".join(maintenance.OPS), "legacy-rehearse ha-render ha-check",
+        print("维护命令：", " ".join(maintenance.OPS), "legacy-rehearse ha-render ha-check ha-infra",
               "\n使用 sh install.sh 命令 --help 查看参数。")
     try:
         result = install(argv)

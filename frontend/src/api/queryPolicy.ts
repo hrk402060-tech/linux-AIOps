@@ -2,6 +2,8 @@ import { denyResource, invalidateResources, onResourceReset, resourceGeneration 
 
 const views: Record<string, string[]> = {
   assets: ['assets', 'cmdb', 'monitoring', 'events', 'observability', 'incidents', 'dashboard', 'findings'],
+  'automation-workflows': ['automation-workflows', 'assets', 'cmdb', 'monitoring', 'events', 'observability',
+    'incidents', 'dashboard', 'findings', 'operations'],
   events: ['events', 'monitoring', 'incidents', 'observability', 'dashboard'],
   alerts: ['events', 'monitoring', 'incidents', 'observability', 'dashboard'],
   monitoring: ['monitoring', 'events', 'observability', 'dashboard'],

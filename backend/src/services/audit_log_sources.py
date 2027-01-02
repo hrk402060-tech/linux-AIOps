@@ -54,6 +54,7 @@ def _cmdb_scope(allowed: set[str]) -> ColumnElement[bool]:
     service_ids = select(services.c.service_id)
     applications = select(CmdbService.application_id).where(CmdbService.id.in_(service_ids))
     ids = {
+        "terminal_operation": select(TerminalSession.id).where(TerminalSession.asset_id.in_(allowed)),
         "business": select(CmdbApplication.business_id).where(CmdbApplication.id.in_(applications)),
         "application": applications,
         "service": service_ids,

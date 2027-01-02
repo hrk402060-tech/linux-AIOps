@@ -1,9 +1,20 @@
 import { apiFetch, parseApiResponse } from './client';
 
-export const kinds = { health: '平台调度健康检查', backup_receipt: '备份复验回执核对', manual: '人工核验' };
-export const states = { passed: '已通过', ready: '待核验', failed: '未通过', blocked: '等待前置' };
-export const statuses = { draft: '未运行', waiting: '待核验', failed: '有失败', completed: '已完成', cancelled: '已终止' };
-export interface Step { id: string; label: string; kind: keyof typeof kinds; depends_on: string[] }
+export const kinds = { health: '平台调度健康检查', backup_receipt: '备份复验回执核对', manual: '人工核验', asset_group: '批量资产分组' };
+export const states = { passed: '已通过', ready: '待核验', failed: '未通过', blocked: '等待前置', skipped: '已跳过' };
+export const statuses = { draft: '未运行', waiting: '待核验', failed: '有失败', completed: '已完成', cancelled: '已终止',
+  failed_final: '执行失败', rolled_back: '已回退', rollback_conflict: '回退冲突' };
+export interface Step {
+  id: string; label: string; kind: keyof typeof kinds; depends_on: string[];
+  when?: 'success' | 'failure'; asset_ids?: string[]; group_name?: string | null;
+}
+export interface Target { id: string; host: string; name: string; group_name: string; revision: string }
+export interface Batch {
+  status: 'applied' | 'rolled_back' | 'conflict';
+  before: Target[]; after: Target[]; at: string; actor: string;
+  reverted_at?: string | null; reverted_by?: string | null;
+}
+export const hasBranches = (steps: Step[]) => steps.some(step => step.kind === 'asset_group' || step.when === 'failure');
 export interface Definition { id: string; name: string; steps: Step[] }
 export interface Run {
   number: number;
@@ -13,11 +24,13 @@ export interface Run {
   started_by: string;
   stopped_at: string | null;
   stopped_by: string | null;
+  batch?: Batch | null;
   events: { step_id: string; passed: boolean; message: string; actor: string; at: string }[];
 }
 export interface Workflow extends Definition { version: number; run: Run | null }
 export interface Listing { total: number; items: { id: string; name: string; status: keyof typeof statuses }[] }
-export interface Command { action: 'start' | 'reject' | 'confirm' | 'retry' | 'cancel'; step_id?: string }
+export interface Command { action: 'start' | 'reject' | 'confirm' | 'retry' | 'cancel' | 'apply';
+  step_id?: string; targets?: Target[] }
 export const workflowDomain = 'automation-workflows';
 const root = `/api/v1/${workflowDomain}`;
 

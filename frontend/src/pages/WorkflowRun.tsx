@@ -1,20 +1,24 @@
 import { useState } from 'react';
 import { Alert, Button, Pagination, Popconfirm, Skeleton } from 'antd';
 import { Check, Copy, Play, RotateCcw, Square, X } from 'lucide-react';
-import { getWorkflowData, kinds, statuses, workflowDomain, type Command, type Run, type Step,
+import { getWorkflowData, hasBranches, kinds, statuses, workflowDomain, type Command, type Run, type Step,
   type Workflow } from '../api/automation-workflows';
 import { useResource } from '../hooks/useResource';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { WorkflowGraph } from './WorkflowGraph';
+import { GroupReceipt, GroupReview } from './WorkflowGroups';
 
 interface Controls {
   disabled: boolean; send: (command: Command) => void;
 }
 
-function Actions({ steps, run, disabled, send }: Controls & { steps: Step[]; run: Run }) {
+function Actions({ item, scope, run, disabled, send }: Controls & { item: Workflow; scope: string; run: Run }) {
+  const { steps } = item;
   return steps.map(step => {
     const state = run.states[step.id];
-    if (!['ready', 'failed'].includes(state)) return null;
+    if (state !== 'ready' && (state !== 'failed' || hasBranches(steps))) return null;
+    if (step.kind === 'asset_group') return <GroupReview key={`${step.id}-${item.version}`} step={step}
+      scope={scope} id={item.id} version={item.version} disabled={disabled} send={send} />;
     return <div className="wf-action" key={step.id}>
       <strong>{step.label} · {kinds[step.kind]}</strong>
       <div className="wf-tools">
@@ -60,7 +64,8 @@ export function WorkflowRun({ item, disabled, send, duplicate, scope }: Props) {
       <div className="wf-tools">
         <Button icon={<Copy size={14} />} disabled={disabled} onClick={duplicate}>复制编排</Button>
         {!past && (active
-          ? <Popconfirm title="终止本次运行？" okText="终止" cancelText="返回" onConfirm={() => send({ action: 'cancel' })}>
+          ? <Popconfirm title={run.batch?.status === 'applied' ? '终止运行并尝试恢复原分组？' : '终止本次运行？'}
+            okText="终止" cancelText="返回" onConfirm={() => send({ action: 'cancel' })}>
             <Button disabled={disabled} danger icon={<Square size={14} />}>终止运行</Button>
           </Popconfirm>
           : <Button type="primary" icon={<Play size={14} />} disabled={disabled} onClick={() => send({ action: 'start' })}>
@@ -75,7 +80,8 @@ export function WorkflowRun({ item, disabled, send, duplicate, scope }: Props) {
     {past && history.error && <Alert message={history.error.message} type="warning"
       action={<Button onClick={() => void history.refresh()}>重试</Button>} />}
     {past && history.loading ? <Skeleton active /> : (!past || run) && <WorkflowGraph steps={item.steps} run={run} />}
-    {!past && run && active && <Actions steps={item.steps} run={run} disabled={disabled} send={send} />}
+    {run?.batch && <GroupReceipt batch={run.batch} />}
+    {!past && run && active && <Actions item={item} scope={scope} run={run} disabled={disabled} send={send} />}
     {run && <Events steps={item.steps} run={run} />}
   </section>;
 }

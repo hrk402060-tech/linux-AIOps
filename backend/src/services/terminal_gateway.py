@@ -19,9 +19,18 @@ class InteractiveShell(Protocol):
 
 
 class ParamikoShell:
-    def __init__(self, client: paramiko.SSHClient, channel: paramiko.Channel) -> None:
+    def __init__(
+        self, client: paramiko.SSHClient, channel: paramiko.Channel, via: paramiko.SSHClient | None = None,
+    ) -> None:
         self._client = client
         self._channel = channel
+        self._via = via
+
+    def file_channel(self) -> paramiko.Channel:
+        transport = self._client.get_transport()
+        if transport is None or not self.is_active():
+            raise OSError("终端连接已关闭")
+        return transport.open_session(timeout=8)
 
     def receive(self) -> bytes:
         return self._channel.recv(65536)
@@ -42,7 +51,11 @@ class ParamikoShell:
         try:
             self._channel.close()
         finally:
-            self._client.close()
+            try:
+                self._client.close()
+            finally:
+                if self._via:
+                    self._via.close()
 
 
 def open_shell(

@@ -34,6 +34,19 @@ button.wf-node, .wf-select:enabled { cursor: pointer; }
 .wf-events li[data-status="failed"], .wf-node[data-state="failed"] small { color: #a02b20; }
 .wf-node[data-state="passed"] { background: #ebf7ef; border-color: #5b9a71; }
 .wf-node[data-state="ready"] { border-color: #c38815; }
+.wf-node[data-state="skipped"] { background: #f1f3f5; border-style: dashed; color: #697783; }
+.wf-node small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wf-group { display: grid; gap: 10px; min-width: 0; }
+.wf-group .ant-alert { margin: 0; }
+.wf-group summary { cursor: pointer; }
+.wf-group .ant-tag { display: inline-flex; align-items: center; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.wf-group .ant-pagination { margin: 0; }
+.wf-targets { display: grid; gap: 6px; max-height: 148px; overflow-y: auto; }
+.wf-targets .ant-checkbox-wrapper { overflow-wrap: anywhere; }
+.wf-changes { margin: 0; padding: 0; list-style: none; max-height: 235px; overflow-y: auto; }
+.wf-changes li { border-bottom: 1px solid var(--wf-line); display: flex; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; padding: 6px 0; }
+.wf-changes strong { color: var(--wf-accent); }
 .wf-action { padding-bottom: 10px; border-bottom: 1px solid var(--wf-line); }
 .wf-events { padding: 0; margin: 0; list-style: none; max-height: 230px; overflow-y: auto; }
 .wf-events li { display: grid; gap: 3px; padding: 5px 0; }

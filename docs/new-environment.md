@@ -338,10 +338,22 @@ cd "$HOME/ops-delivery-lab" &&
 
 ## 6. Zabbix 与通用 Webhook
 
-[Zabbix 官方安装](https://www.zabbix.com/download)按操作系统和数据库选对应安装步骤。已有站点不必再装 Zabbix。平台不提供一键 Zabbix 插件，需要[自定义媒介](https://www.zabbix.com/documentation/current/en/manual/config/notifications/media/webhook)或签名适配器；第 5 节中继只处理 Alertmanager 格式。
+[Zabbix 官方安装](https://www.zabbix.com/download)按操作系统和数据库选对应安装步骤。已有站点不必再装 Zabbix。平台可生成 Zabbix 7.0 [Webhook 媒介](https://www.zabbix.com/documentation/7.0/en/manual/config/notifications/media/webhook)，无需另建中继。
 
-1. 在“接入连接器”创建 Zabbix 来源。适配器将 `eventid`、`name`、`severity`、`host` 和可选 `operational_data` 映射到单条 JSON。`host` 应匹配平台登记地址。
-2. 需要传入“发生”和“恢复”时，从第一次起选择通用 Webhook，并由适配器映射 `source_status`；专用 Zabbix 字段映射不读取恢复状态。示例：
+### 6.1 Zabbix 7.0
+
+1. 进入平台 **监控告警 → 活动告警 → 接入连接器**。管理员新建 Zabbix 来源并保存一次性密钥。打开“接入预检”，将 `host.host` 改为已启用测试资产 IP 并运行。预检不实际投递。
+2. 在“接入说明”下载 Zabbix 媒介 JSON，复制显示的密钥宏名称。在 Zabbix **管理 → 宏** 添加同名全局宏，类型选择秘密文本，值填该连接器的密钥。不要把密钥写进 JSON。轮换后同步修改宏。
+3. Zabbix **告警 → 媒介类型 → 导入**，选择 JSON 并确认。检查参数 `url`，须是服务器能访问且证书受信的 HTTPS 地址，直接指向平台接收路径，避免跳转。`host` 默认使用 `{HOST.IP}`，如登记为 DNS 名称，按实际地址替换该参数。只使用单主机触发器，确保地址唯一。
+4. 在 **用户 → 用户 → 接收账号 → 媒介** 添加刚导入的类型，收件人填 `linux-ops`，启用并选择匹配的时段和严重度。接收账号需要测试主机的读权限。到 **告警 → 动作 → 触发器动作** 新建限测试主机的动作，在操作与恢复操作中均选择该账号和媒介。不添加更新操作。
+5. 使用获准的测试事件核对故障与恢复。模板将 `{EVENT.VALUE}` 的 `1` 和 `0` 映射为 `firing` 和 `resolved`，使用原 `{EVENT.ID}`。平台从“接收记录”核对结果，再按事件编号查“外部告警研判”的原告警时间线。收到恢复信号后仍须人工核验。已有通用连接器的在途事件应在原连接器完成，不能跨连接器恢复。
+
+媒介“测试”对话框不会替换所有宏，应用专用测试凭据和实际值。若返回 404，核对资产或原始事件编号；若返回 401，核对时钟和秘密宏。模板中不保存签名密钥。停用前先移除测试动作关联。
+
+### 6.2 其他系统的通用 Webhook
+
+1. 在“接入连接器”选择通用 Webhook，保存一次性密钥并复制完整接收地址。
+2. 适配器按单个事件发送 JSON，示例：
 
 ```json
 {"external_id":"test-001","title":"测试资产内存告警","severity":"high","asset_host":"192.0.2.11","source_status":"firing"}

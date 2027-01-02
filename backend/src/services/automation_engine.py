@@ -4,12 +4,11 @@ from graphlib import TopologicalSorter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from src.auth import AuthPrincipal
 from src.models.platform_data import PlatformDataJob as Job
-from src.schemas.automation_workflows import Command, Event, Run, Step, Workflow
-
-
-class WorkflowConflict(Exception):
-    """The requested transition is unavailable for the current revision."""
+from src.schemas.automation_workflows import Command, Event, Run, Step, Workflow, condition, guarded
+from src.services import workflow_assets
+from src.services.workflow_assets import WorkflowConflict
 
 
 def backup_receipt(db: Session) -> tuple[bool, str]:
@@ -40,49 +39,78 @@ def advance(db: Session, steps: list[Step], run: Run, actor: str, healthy: bool)
     by_id = {step.id: step for step in steps}
     graph = {step.id: step.depends_on for step in steps}
     receipt = None
+    final = guarded(steps)
     for key in TopologicalSorter(graph).static_order():
         step = by_id[key]
         if run.states[key] in {"passed", "failed"}:
             continue
-        if not all(run.states[parent] == "passed" for parent in step.depends_on):
+        required = condition(step, run.states)
+        run.states[key] = required if final or required != "skipped" else "blocked"
+        if required != "ready":
             continue
-        run.states[key] = "ready"
         if step.kind == "health":
             record(run, step, actor, healthy, "平台调度器运行正常" if healthy else "平台调度器未运行，请核对平台状态")
         elif step.kind == "backup_receipt":
             receipt = receipt or backup_receipt(db)
             record(run, step, actor, *receipt)
+    if final and "failed" in run.states.values():
+        # An independent automatic failure may occur later in the ordering.
+        for key in TopologicalSorter(graph).static_order():
+            if run.states[key] in {"ready", "blocked", "skipped"}:
+                run.states[key] = condition(by_id[key], run.states)
+
+
+def finish(db: Session, item: Workflow, run: Run, actor: AuthPrincipal) -> None:
     states = set(run.states.values())
-    run.status = "failed" if "failed" in states else "completed" if states == {"passed"} else "waiting"
+    if not guarded(item.steps):
+        run.status = "failed" if "failed" in states else "completed" if states == {"passed"} else "waiting"
+        return
+    if "failed" in states:
+        workflow_assets.revert(db, item, run, actor)
+    if run.batch and run.batch.status == "conflict":
+        run.status = "rollback_conflict"
+    elif "ready" in states:
+        run.status = "waiting"
+    elif "failed" in states:
+        run.status = "rolled_back" if run.batch else "failed_final"
+    else:
+        run.status = "completed"
 
 
-def decide(run: Run, steps: list[Step], command: Command, actor: str) -> None:
-    step = next((item for item in steps if item.id == command.step_id), None)
+def decide(db: Session, item: Workflow, run: Run, command: Command, actor: AuthPrincipal) -> None:
+    step = next((step for step in item.steps if step.id == command.step_id), None)
     if not step or run.states[step.id] not in {"ready", "failed"}:
         raise WorkflowConflict("当前步骤已完成或前置任务尚未通过")
-    if step.kind == "manual" and command.action in {"confirm", "reject"}:
+    if guarded(item.steps) and run.states[step.id] != "ready":
+        raise WorkflowConflict("已选定分支，请另启一次运行")
+    if step.kind == "asset_group" and command.action == "apply" and command.targets:
+        workflow_assets.apply(db, item, run, actor, step, command.targets)
+        record(run, step, actor.username, True, f"已核对 {len(command.targets)} 台资产，目标组：{step.group_name}")
+    elif step.kind == "manual" and command.action in {"confirm", "reject"}:
         passed = command.action == "confirm"
-        record(run, step, actor, passed, "人工核验通过" if passed else "人工核验未通过")
+        record(run, step, actor.username, passed, "人工核验通过" if passed else "人工核验未通过")
     elif step.kind != "manual" and command.action == "retry" and run.states[step.id] == "failed":
         run.states[step.id] = "ready"
     else:
         raise WorkflowConflict("当前步骤不支持该操作")
 
 
-def transition(db: Session, item: Workflow, command: Command, actor: str, healthy: bool) -> Run:
+def transition(db: Session, item: Workflow, command: Command, actor: AuthPrincipal, healthy: bool) -> Run:
     current = item.run
     if command.action == "start":
         if current and current.status in {"waiting", "failed"}:
             raise WorkflowConflict("请先完成或终止当前运行")
         current = Run(number=current.number + 1 if current else 1, started_at=datetime.now(timezone.utc),
-                      started_by=actor, states={step.id: "blocked" for step in item.steps})
-    elif not current or current.status in {"completed", "cancelled"}:
+                      started_by=actor.username, states={step.id: "blocked" for step in item.steps})
+    elif not current or current.status not in {"waiting", "failed"}:
         raise WorkflowConflict("当前流程没有进行中的运行")
     elif command.action == "cancel":
-        current.status = "cancelled"
-        current.stopped_by, current.stopped_at = actor, datetime.now(timezone.utc)
+        workflow_assets.revert(db, item, current, actor)
+        current.status = "rollback_conflict" if current.batch and current.batch.status == "conflict" else "cancelled"
+        current.stopped_by, current.stopped_at = actor.username, datetime.now(timezone.utc)
         return current
     else:
-        decide(current, item.steps, command, actor)
-    advance(db, item.steps, current, actor, healthy)
+        decide(db, item, current, command, actor)
+    advance(db, item.steps, current, actor.username, healthy)
+    finish(db, item, current, actor)
     return current
