@@ -1,5 +1,7 @@
 # 跨集群业务迁移与隔离重建
 
+需实际启动整套自管虚机，或对跨集群普通文件卷执行在线预复制与停写交接，使用[Linux 受控执行入口](continuity-run.md)。下文保留独立的 Kubernetes 声明生成与现场验收流程。
+
 `scripts/continuity.py` 与同目录 `continuity_contract.py` 使用 Linux Python 3.11+ 标准库。离线执行机只接收获批清册和独立现场回执，不需要 kubeconfig、令牌、存储密钥或业务数据。工具生成 Kubernetes JSON 声明和脱敏报告，不连接集群、不执行命令、不切换流量。
 
 | 路线 | 前提 | 首次输出 |

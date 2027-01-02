@@ -3,6 +3,8 @@
 本说明补充 `cluster-operations.md` 中的 Flux 安装契约。管理程序升级不启用集群变更。
 原有 `action: "helm"` 方案不增加字段时仍为新建，保留原审批摘要，绝不覆盖同名对象。
 
+无需 Flux 的本地包、固定仓库包、自定义 values、原生回退和卸载，参见[原生 Helm Chart 管理](helm-native.md)。下文只说明 Flux 工单。
+
 ## 交付范围
 
 | 项目 | 基线 `3bce6ad` | 本次 |

@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -9,7 +11,7 @@ from src.models.asset import Asset
 from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
 from src.services import vulnerabilities as vulnerability_service
 from src.services.version_safety import compare_obvious_versions
-from src.services import asset_access, patch_execution, patch_history
+from src.services import asset_access, patch_batch_targets, patch_batches, patch_execution, patch_history
 from src.schemas.vulnerability import VulnerabilityDispositionUpdate
 
 router = APIRouter(prefix="/patches", tags=["patches"])
@@ -24,6 +26,44 @@ class PatchApprovalRequest(BaseModel):
 
 class PatchRollbackRequest(PatchApprovalRequest):
     rollback_id: str = Field(pattern="^[0-9a-f]{32}$")
+
+
+class BatchPreflight(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    finding_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(
+        min_length=2, max_length=patch_batch_targets.LIMIT,
+    )
+    rollback_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+
+
+class BatchExecution(BatchPreflight):
+    plan_id: str = Field(pattern="^[0-9a-f]{32}$")
+    reason: str = Field(min_length=2, max_length=1000)
+    confirmation: str = Field(min_length=2, max_length=120)
+
+
+@router.post("/batches/preflight")
+def preflight_batch(
+    payload: BatchPreflight, request: Request, principal: AuthPrincipal = Depends(require_system_admin),
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    return patch_batches.run(
+        session, request.app.state.credential_vault, principal, payload.finding_ids, payload.rollback_id,
+    )
+
+
+@router.post("/batches/execute")
+def execute_batch(
+    payload: BatchExecution, request: Request, principal: AuthPrincipal = Depends(require_system_admin),
+    session: Session = Depends(get_session),
+) -> dict[str, object]:
+    expected = "确认整批回退" if payload.rollback_id else "确认联合更新"
+    if payload.confirmation.strip() != expected or len(payload.reason.strip()) < 2:
+        raise HTTPException(400, f"请输入“{expected}”并填写变更原因")
+    return patch_batches.run(
+        session, request.app.state.credential_vault, principal, payload.finding_ids, payload.rollback_id,
+        payload.plan_id, payload.reason.strip(),
+    )
 
 
 @router.get("")
@@ -52,7 +92,10 @@ def read_patch_advice(
         statement = statement.where(VulnerabilityFinding.asset_id.in_(visible_asset_ids))
     findings = session.execute(statement.order_by(
         VulnerabilityFinding.detected_at.desc()
-    ).limit(200))
+    ).limit(200)).all()
+    batches = patch_batch_targets.overview(session, [
+        (item, case, asset, multiple) for item, case, asset, _, multiple in findings
+    ]) if principal.role == "admin" and principal.auth_type == "session" else {}
     return [{
         "id": item.id, "finding_id": item.id, "asset_id": item.asset_id,
         "asset_name": item.asset_name, "cve_id": item.cve_id,
@@ -68,6 +111,7 @@ def read_patch_advice(
         "rollback_plan": _rollback_plan(item),
         "approval_phrase": f"APPROVE {item.id}",
         **_execution_fields(case, principal, item, asset, multiple),
+        **batches.get(item.id, {}),
         "history_count": count,
         "latest_scan_id": item.scan_task_id,
         "latest_scan_name": item.scan_task_name,
@@ -80,7 +124,7 @@ def _execution_fields(
     asset: Asset | None, multiple: bool,
 ) -> dict[str, object]:
     fields: dict[str, object] = {"execution_enabled": False, "rollback_enabled": False}
-    if multiple or case is None or case.asset_id != item.asset_id or case.cve_id != item.cve_id:
+    if case is None or case.asset_id != item.asset_id or case.cve_id != item.cve_id:
         return fields
     event = patch_history.latest_change(case, item)
     if event:
@@ -88,7 +132,7 @@ def _execution_fields(
             verified_version=event.get("verified_version"), package_arch=event.get("arch"),
             package_manager=event.get("manager"), change_status=event.get("status"),
         )
-    if principal.role != "admin" or principal.auth_type != "session":
+    if multiple or principal.role != "admin" or principal.auth_type != "session":
         return fields
     issue = patch_execution.advice_issue(asset, item)
     if case.status == "open":

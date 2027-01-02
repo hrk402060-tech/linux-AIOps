@@ -61,6 +61,19 @@ describe('整集群冷备与登记记录', { timeout: 25_000 }, () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('受控执行入口区分只读预检与实际切换，不在管理站提交运维凭据', async () => {
+    render(registry());
+    await panel().findByText(report.bundle_id);
+    fireEvent.click(panel().getByText('整集群一键恢复与在线多卷迁移'));
+    const entry = within(panel().getByRole('region', { name: 'Linux 受控执行' }));
+    expect(entry.getByText(/libvirt/)).toBeVisible();
+    expect(entry.getByText(/停写/)).toBeVisible();
+    expect(entry.getByText(/continuity_run.py check/)).toBeVisible();
+    expect(entry.getByText(/continuity_run.py run/)).toHaveTextContent('--confirm "$BATCH_ID"');
+    expect(entry.queryByRole('textbox')).toBeNull();
+    expect(http).toHaveBeenCalledTimes(2);
+  });
+
   it('重建与迁移证据各自计数，未核验的步骤不补时间', async () => {
     cold.mockResolvedValueOnce(withEvidence({ status: 'partial', rebuild: evidence(7), migration: evidence(2) }));
     render(registry());

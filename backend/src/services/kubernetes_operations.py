@@ -64,7 +64,7 @@ class Operations:
 
     def _item(self, operation_id: str) -> Operation:
         item = self.session.scalar(select(Operation).where(
-            Operation.id == operation_id, Operation.cluster_id == self.cluster_id,
+            Operation.id == operation_id, Operation.cluster_id == self.cluster_id, Operation.action != "helm_cli",
         ).with_for_update().execution_options(populate_existing=True))
         if item is None:
             raise HTTPException(status_code=404, detail="变更记录不存在")
@@ -79,7 +79,7 @@ class Operations:
         return {"items": self._scope(cluster, lock=False).catalog()}
 
     def page(self, cluster: KubernetesCluster, offset: int, limit: int) -> dict[str, object]:
-        query = select(Operation).where(Operation.cluster_id == self.cluster_id)
+        query = select(Operation).where(Operation.cluster_id == self.cluster_id, Operation.action != "helm_cli")
         total = self.session.scalar(select(func.count()).select_from(query.subquery())) or 0
         rows = list(self.session.scalars(query.order_by(
             Operation.created_at.desc(), Operation.id.desc(),
@@ -92,7 +92,7 @@ class Operations:
     def _existing(self, payload: Submission) -> Operation | None:
         old = self.session.scalar(select(Operation).where(
             Operation.cluster_id == self.cluster_id, Operation.requester_id == self.principal.user_id,
-            Operation.request_id == payload.request_id,
+            Operation.request_id == payload.request_id, Operation.action != "helm_cli",
         ))
         if old and (old.profile_id != payload.profile_id or old.cluster_revision != payload.expected_revision
                     or old.reason != payload.reason):

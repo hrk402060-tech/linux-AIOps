@@ -1,0 +1,25 @@
+[Unit]
+Description=Linux Ops execution node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opsnode
+Group=opsnode
+ExecStart=/usr/bin/python3 -I -B /usr/local/bin/linux-ops-node --config /etc/linux-ops-node/node.json
+Restart=on-failure
+RestartPreventExitStatus=3
+RestartSec=15s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

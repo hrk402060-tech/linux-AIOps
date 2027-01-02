@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Button, Skeleton, Space, Tag, Tooltip } from 'antd';
+import { Button, Skeleton, Space, Tag, Tooltip, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import { getColdRecovery, type ColdReport, type Continuity, type RecoveryPath } from '../api/kubernetesBackups';
 import { ResourceFailure } from '../components/ResourceFailure';
@@ -75,6 +75,29 @@ function ContinuityEvidence({ value }: { value: Continuity }) {
   </section>;
 }
 
+function OperatorCommands() {
+  const inputs = '--manifest "$PLAN" --manifest-sha256 "$PLAN_SHA"';
+  const commands = [
+    ['只读预检', `python3 -B scripts/continuity_run.py check ${inputs}`],
+    ['按批准批次执行', `python3 -B scripts/continuity_run.py run ${inputs} --confirm "$BATCH_ID"`],
+  ] as const;
+  return <details>
+    <summary style={{ cursor: 'pointer' }}>整集群一键恢复与在线多卷迁移</summary>
+    <section aria-label="Linux 受控执行">
+      <p>整集群恢复：从已核准的原始冷备启动隔离的 libvirt 集群，核验节点、卷和工作负载。</p>
+      <p>在线多卷迁移：源端运行时预复制，停写后追平并复核所有卷，再启动目标业务。需预留停写窗口。</p>
+      <p>在 Linux 运维机的项目根目录执行。按 docs/continuity-run.md 准备清册路径、独立摘要和批次编号。</p>
+      {commands.map(([label, command]) => <div key={label}>
+        <strong>{label}</strong>
+        <Typography.Paragraph copyable={{ text: command }} style={{ overflowWrap: 'anywhere' }}>
+          <code style={{ whiteSpace: 'pre-wrap' }}>{command}</code>
+        </Typography.Paragraph>
+      </div>)}
+      <span>核对执行目录的 events.jsonl 和 result.json。切换结果不明时，先核对两端写入状态。</span>
+    </section>
+  </details>;
+}
+
 export function useBackupReload(reload: number, refresh: () => Promise<void>): void {
   const seen = useRef(reload);
   useEffect(() => {
@@ -110,5 +133,6 @@ export function KubernetesColdRecovery({ query }: { query: ReturnType<typeof use
     {data?.reason && <div>{data.reason}</div>}
     {data?.report && <Details report={data.report} legacy={!data.continuity} />}
     {data?.continuity && <ContinuityEvidence value={data.continuity} />}
+    {data && !(data.status === 'invalid' && data.obsolete) && <OperatorCommands />}
   </section>;
 }

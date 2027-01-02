@@ -165,18 +165,23 @@ def _single_change(plan: str, change: PackageChange, *, rollback: bool) -> bool:
 
 
 def _command(change: PackageChange, *, rollback: bool, preview: bool = False) -> str:
-    # Keep repository/signature checks on, and constrain the requested update to one NEVRA.
+    args = ["flock", "-n", "/run/lock/linux-aiops-patch.lock", *_arguments([change], rollback, preview)]
+    invocation = shlex.join(args)
+    return f'if [ "$(id -u)" = 0 ]; then exec {invocation}; else exec sudo -n -- {invocation}; fi'
+
+
+def _arguments(changes: list[PackageChange], rollback: bool, preview: bool) -> list[str]:
+    manager = changes[0].manager
     args = [
-        "flock", "-n", "/run/lock/linux-aiops-patch.lock", change.manager, "--assumeno" if preview else "-y",
+        manager, "--assumeno" if preview else "-y",
         "--setopt=gpgcheck=1", "--setopt=*.gpgcheck=1",
         "--setopt=obsoletes=0",
     ]
-    if change.manager == "dnf":
+    if manager == "dnf":
         args.extend(["--setopt=install_weak_deps=0", "downgrade" if rollback else "upgrade"])
     else:
         args.append("downgrade" if rollback else "update-to")
-    invocation = shlex.join([*args, "--", f"{change.name}-{change.after}.{change.arch}"])
-    return f'if [ "$(id -u)" = 0 ]; then exec {invocation}; else exec sudo -n -- {invocation}; fi'
+    return [*args, "--", *(f"{row.name}-{row.after}.{row.arch}" for row in changes)]
 
 
 def _run(client: paramiko.SSHClient, command: str, deadline: float) -> tuple[int, str]:

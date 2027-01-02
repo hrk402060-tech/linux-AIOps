@@ -41,9 +41,11 @@ from src.routes.diagnostic_jobs import router as diagnostic_jobs_router
 from src.routes.recovery import router as recovery_router
 from src.routes.operations import router as operations_router
 from src.routes.automation_workflows import router as workflows_router
+from src.routes.execution_nodes import router as execution_router
 from src.routes.kubernetes import router as kubernetes_router
 from src.routes.kubernetes_changes import router as kubernetes_changes_router
 from src.routes.kubernetes_operations import router as kubernetes_operations_router
+from src.routes.kubernetes_helm_native import router as native_helm_router
 from src.routes.identity_sources import router as identity_sources_router
 from src.routes.identity_login import router as identity_login_router
 from src.routes.identity_mfa import router as identity_mfa_router
@@ -165,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(recovery_router, prefix='/api/v1', dependencies=[Depends(require_admin)])
     application.include_router(operations_router, prefix='/api/v1')
     application.include_router(workflows_router, prefix='/api/v1')
+    application.include_router(execution_router, prefix="/api/v1")
     application.include_router(scan_schedules_router, prefix='/api/v1', dependencies=[Depends(require_admin)])
     application.include_router(baselines_router, prefix='/api/v1', dependencies=[Depends(require_admin)])
     application.include_router(exposures_router, prefix='/api/v1', dependencies=[Depends(require_admin)])
@@ -287,6 +290,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(kubernetes_changes_router, prefix="/api/v1")
     application.include_router(kubernetes_operations_router, prefix="/api/v1")
+    application.include_router(native_helm_router, prefix="/api/v1")
 
     @application.get("/api/health", tags=["health"])
     def health() -> dict[str, str]:

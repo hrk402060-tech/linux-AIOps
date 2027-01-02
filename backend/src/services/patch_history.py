@@ -51,7 +51,7 @@ def rollback_receipt(asset: Asset, finding: VulnerabilityFinding, case: Vulnerab
     if next(rows, {}).get("status") != "pending_verification":
         return None
     event = next(rows, {})
-    if event.get("status") != "patch_applied" or any(
+    if event.get("batch_id") or event.get("status") != "patch_applied" or any(
         event.get(key) != value for key, value in _identity(asset, finding).items()
     ):
         return None

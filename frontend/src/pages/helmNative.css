@@ -1,0 +1,10 @@
+.helm-native { min-width: 0; }
+.helm-native > .k8s-helm-approvals { margin-top: 12px; }
+.helm-native .k8s-helm-approvals { grid-template-columns: minmax(0, 1fr); }
+.helm-native .k8s-helm-approval-form { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.helm-native .k8s-operation-toggle span { white-space: normal; overflow-wrap: anywhere; }
+.helm-native .ant-segmented, .helm-native .ant-tag { justify-self: start; }
+.helm-native .ant-space-item { max-width: 100%; }
+.helm-native summary { cursor: pointer; overflow-wrap: anywhere; }
+.helm-native .k8s-helm-resources details { margin-top: 8px; }
+.helm-native textarea { font-family: ui-monospace, monospace; }

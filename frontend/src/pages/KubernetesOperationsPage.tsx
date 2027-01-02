@@ -3,6 +3,7 @@ import { Alert, Button, Input, Pagination, Select, Skeleton, Space, Tag, Tooltip
 import { ListChecks, RefreshCw, Send } from 'lucide-react';
 import { ApiError } from '../api/client';
 import type { KubernetesCluster } from '../api/kubernetes';
+import { requestId } from '../api/kubernetesRequestId';
 import {
   getClusterOperations, getOperationProfiles, updateClusterOperation, type OperationProfile, type OperationWrite,
 } from '../api/kubernetesOperations';
@@ -14,6 +15,7 @@ import {
   ChangeTargetPicker, useChangeTarget, type ChangeAction, type ChangeLink, type Target,
 } from './KubernetesChangesPageTarget';
 import { actionName, adoptionScope, KubernetesOperationRow, type WriteOperation } from './KubernetesOperationRow';
+import { KubernetesHelmNative } from './KubernetesHelmNative';
 import './kubernetesChanges.css';
 
 const pageSize = 10;
@@ -23,16 +25,6 @@ type OperationAction = OperationProfile['action'];
 
 function preflightAction(action?: OperationAction): ChangeAction | undefined {
   return action === 'helm_adopt' ? 'helm' : action;
-}
-
-function requestId(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  // Local HTTP deployments do not expose randomUUID.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
 function Application({ profile, revision, write, disabled, busy }: {
@@ -172,6 +164,7 @@ function ClusterOrders({ cluster, unavailable, initialAction, onPreflight }: Ord
   const { busy, notice, write } = useOperationWrite(cluster.id, () => { setExpanded(undefined); list.setPage(1); });
   const blocked = unavailable || busy || !!list.error || list.loading || list.refreshing;
   return <>
+    <KubernetesHelmNative cluster={cluster} unavailable={unavailable || busy} />
     <Profiles cluster={cluster} initialAction={initialAction} onPreflight={onPreflight} unavailable={unavailable} query={profiles}
       write={write} disabled={blocked} busy={busy} />
     {notice && <Alert showIcon type={notice.type} message={notice.text} />}

@@ -1,5 +1,7 @@
 # 单个 PVC 的离线文件迁移
 
+两个独立集群间的 2–16 个 CSI 共享文件卷可使用[在线多卷迁移](continuity-run.md)，在线预复制后安排停写追平。本文仍为独立单卷离线流程。
+
 适用范围：两个集群各自独立的普通 `Filesystem` PVC，源业务可停写，文件按字节迁移，目标能接受新文件属主和权限。每批只允许一个源卷和一个空目标卷，适合没有可移植原生快照的场地。该操作独立于 [Velero 七步验收](continuity.md)，不能填充原生快照计数或替代应用交接。数据库、多卷一致性、原始块设备和有持续写入的业务须使用其专用备份流程。
 
 在专用 Linux 工作 Pod 内使用 Python 3.11+，将 `scripts/continuity_volume.py`、`scripts/continuity_volume_media.py`、`scripts/continuity_contract.py` 同目录只读投送。脚本不调用集群 API、外部程序或网络。停写、创建空卷、挂载、独立核验身份及运输介质均由受控现场流程执行。

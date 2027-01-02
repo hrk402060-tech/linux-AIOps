@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Button, Empty, Input, Modal, Skeleton, Space, Table, Tag, message } from 'antd';
 import { Download, RefreshCw, ShieldCheck, Undo2 } from 'lucide-react';
-import { approvePatchAdvice, executePatchAdvice, getPatchAdvice, rollbackPatchAdvice, type PatchAdvice } from '../api/patches';
+import { approvePatchAdvice, executePatchAdvice, getPatchAdviceForView, rollbackPatchAdvice, type PatchAdvice } from '../api/patches';
 import { vulnerabilitySeverityColors, vulnerabilitySeverityLabels, type VulnerabilitySeverity } from '../types/vulnerability';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { usePageState, useResource, useViewVisible } from '../hooks/useResource';
 import { resourceGeneration } from '../hooks/resourceStore';
+import { usePatchBatch, type BatchAuthority } from './PatchBatch';
 
 const approvalPhrase = '确认补丁建议';
 const executionPhrase = '确认更新软件包';
@@ -14,9 +15,9 @@ type PatchAction = 'approve' | 'execute' | 'rollback';
 type AdviceRow = Pick<PatchAdvice, 'id' | 'asset_id' | 'asset_name' | 'cve_id' | 'package_name' | 'current_version'
   | 'target_version' | 'status' | 'target_version_relation' | 'target_version_issue' | 'severity' | 'source_name'
   | 'rollback_plan' | 'history_count' | 'execution_enabled' | 'execution_issue' | 'rollback_enabled'
-  | 'package_manager' | 'package_arch' | 'verified_version' | 'change_status'>;
+  | 'package_manager' | 'package_arch' | 'verified_version' | 'change_status' | 'batch_packages'>;
 type SelectedAdvice = { item: AdviceRow; action: PatchAction; phrase: string };
-type Authority = { approval: string; receipt?: string };
+type Authority = BatchAuthority & { approval: string; receipt?: string };
 const patchStatusLabels: Record<PatchAdvice['status'], string> = {
   pending_approval: '待人工确认', pending_verification: '待复扫验证',
   fixed: '已修复', ignored: '已忽略', risk_accepted: '风险接受',
@@ -49,7 +50,8 @@ function visibleAdvice(item: PatchAdvice): AdviceRow {
     execution_enabled, execution_issue, package_manager, package_arch, verified_version, change_status, rollback_enabled } = item;
   return { id, asset_id, asset_name, cve_id, package_name, current_version, target_version, status,
     target_version_relation, target_version_issue, severity, source_name, rollback_plan, history_count,
-    execution_enabled, execution_issue, package_manager, package_arch, verified_version, change_status, rollback_enabled };
+    execution_enabled, execution_issue, package_manager, package_arch, verified_version, change_status, rollback_enabled,
+    batch_packages: item.batch_packages };
 }
 
 function canRollback(item: AdviceRow, receipt?: string): boolean {
@@ -62,9 +64,10 @@ function usePatchList() {
   const approvals = useRef(new Map<string, Authority>());
   const visible = useViewVisible();
   const resource = useResource(['patches'], async signal => {
-    const rows = await getPatchAdvice(signal);
+    const rows = await getPatchAdviceForView(signal);
     signal.throwIfAborted();
-    approvals.current = new Map(rows.map(row => [row.id, { approval: row.approval_phrase, receipt: row.rollback_id }]));
+    approvals.current = new Map(rows.map(row => [row.id, { approval: row.approval_phrase, receipt: row.rollback_id,
+      batch_finding_ids: row.batch_finding_ids, batch_rollback_id: row.batch_rollback_id, batch_rollback_ids: row.batch_rollback_ids }]));
     return rows.map(visibleAdvice);
   }, { staleMs: 0, maxAgeMs: 60_000, pollMs: 30_000, cancelOnUnmount: true });
   useEffect(() => {
@@ -96,7 +99,9 @@ export function PatchesPage() {
   const current = target && items?.find(item => item.id === target.id);
   const authority = target && approvals.get(target.id);
   const changed = !!target && (current !== target || (rollingBack ? authority?.receipt : authority?.approval) !== selection?.phrase);
-  const stale = !visible || !!error || refreshing;
+  const batch = usePatchBatch({ items, approvals, active: visible && !!items && !error,
+    disabled: refreshing || submitting || !!selection, refresh });
+  const stale = !visible || !!error || refreshing || batch.busy;
   const valid = Boolean(target && !stale && !changed && (rollingBack ? canRollback(target, selection?.phrase) : executing ? target.execution_enabled :
     canApproveAdvice(target) && selection?.phrase === `APPROVE ${target.id}`)
     && reasonLength >= 2 && reasonLength <= 1000 && confirmation.trim() === phrase);
@@ -143,16 +148,22 @@ export function PatchesPage() {
       <div><span>验证方式</span><strong>重新扫描</strong></div>
     </div>
     <ResourceFailure title="补丁建议" error={error} retained={!!items} updatedAt={updatedAt} refresh={refresh} />
+    {batch.controls}
     <div className="table-frame"><Table<AdviceRow> rowKey="id" dataSource={items} scroll={{ x: 1480 }}
       pagination={{ current: page, onChange: setPage, pageSize: 10, showSizeChanger: false }}
       locale={{ emptyText: loading ? <Skeleton active /> : items ? <Empty description="暂无补丁建议" /> : null }} columns={[
-      { title: '资产 / CVE', render: (_, item) => <div className="asset-identity"><span><ShieldCheck size={17} /></span><div><strong>{item.asset_name}</strong><small>{item.asset_id} · {item.cve_id}</small></div></div> },
-      { title: '软件包', render: (_, item) => <div className="stacked-cell"><strong>{item.package_name}</strong>
+      { title: '资产 / CVE', render: (_, item) => <Space>{batch.checkbox(item)}<div className="asset-identity"><span><ShieldCheck size={17} /></span><div><strong>{item.asset_name}</strong><small>{item.asset_id} · {item.cve_id}</small></div></div></Space> },
+      { title: '软件包', render: (_, item) => <div className="stacked-cell">
+        {item.batch_packages?.length ? item.batch_packages.map(row => <strong key={row.name}>{row.name}</strong>) : <strong>{item.package_name}</strong>}
         <small>{[item.package_manager?.toUpperCase(), item.package_arch].filter(Boolean).join(' · ')}</small></div> },
-      { title: '扫描时版本', render: (_, item) => <div className="stacked-cell">{item.current_version}
-        {item.verified_version ? <small>{item.change_status === 'patch_rolled_back' ? '回退核实' : '更新核实'}：{item.verified_version}</small> : null}
+      { title: '扫描时版本', render: (_, item) => <div className="stacked-cell">
+        {item.batch_packages?.length ? item.batch_packages.map(row => <span key={row.name}>{row.before}
+          {row.observed ? <small>回读：{row.observed} · {row.arch}</small> : null}</span>) : item.current_version}
+        {item.verified_version && !item.batch_packages ? <small>{item.change_status === 'patch_rolled_back' ? '回退核实' : '更新核实'}：{item.verified_version}</small> : null}
         {item.change_status?.endsWith('uncertain') ? <small className="danger-text">变更未核实，请检查事务并复扫</small> : null}</div> },
-      { title: '目标版本', render: (_, item) => <div className="stacked-cell"><strong>{item.target_version}</strong>{versionIssue(item) ? <small className="danger-text">{versionIssue(item)}</small> : null}</div> },
+      { title: '目标版本', render: (_, item) => <div className="stacked-cell">{item.batch_packages?.length
+        ? item.batch_packages.map(row => <strong key={row.name}>{row.after}</strong>)
+        : <><strong>{item.target_version}</strong>{versionIssue(item) ? <small className="danger-text">{versionIssue(item)}</small> : null}</>}</div> },
       { title: '回滚预案', dataIndex: 'rollback_plan', width: 300, render: (value: string) => <span className="stacked-cell">{value}</span> },
       { title: '级别', dataIndex: 'severity', render: (value: string) => <Tag color={vulnerabilitySeverityColors[value as VulnerabilitySeverity] ?? 'default'}>{vulnerabilitySeverityLabels[value as VulnerabilitySeverity] ?? '未知'}</Tag> },
       { title: '来源', dataIndex: 'source_name' },
@@ -160,9 +171,9 @@ export function PatchesPage() {
       { title: '状态', render: (_, item) => <Tag color={displayedStatus(item) === 'invalid_target' ? 'red' : item.status === 'pending_verification' ? 'blue' : item.status === 'fixed' ? 'green' : 'gold'}>{patchStatusLabels[displayedStatus(item)]}</Tag> },
       { title: '操作', width: 216, render: (_, item) => <Space wrap size={6}>
         {item.execution_enabled ? <Button size="small" type="primary" icon={<Download size={14} />} disabled={submitting || stale || !approvals.has(item.id)} onClick={() => openAction(item, 'execute')}>自动更新</Button> : null}
-        {canRollback(item, approvals.get(item.id)?.receipt) ? <Button size="small" danger icon={<Undo2 size={14} />} disabled={submitting || stale}
+        {batch.rollback(item) ?? (canRollback(item, approvals.get(item.id)?.receipt) ? <Button size="small" danger icon={<Undo2 size={14} />} disabled={submitting || stale}
           onClick={() => openAction(item, 'rollback')}>回退版本</Button>
-          : <Button size="small" disabled={!canApproveAdvice(item) || submitting || stale || !approvals.has(item.id)} onClick={() => openAction(item, 'approve')}>确认建议</Button>}
+          : <Button size="small" disabled={!canApproveAdvice(item) || submitting || stale || !approvals.has(item.id)} onClick={() => openAction(item, 'approve')}>确认建议</Button>)}
         {!item.execution_enabled && item.execution_issue ? <small>{item.execution_issue}</small> : null}
       </Space> },
     ]} /></div>

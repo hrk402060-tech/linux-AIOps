@@ -4,6 +4,8 @@
 
 [网络与旧站兼容](docs/source-lifecycle.md) · [综合站主备部署](docs/platform-ha.md) · [流程编排](docs/automation-workflows.md) · [补丁更新与回退](docs/patch-maintenance.md)
 
+[集群恢复与多卷迁移](docs/continuity-run.md) · [原生 Helm Chart](docs/helm-native.md) · [分布式执行节点](docs/execution-nodes.md)
+
 This repository is the Linux Intelligent Integrated Operations Platform. Its current implementation is the Security Operations Center slice of the wider operations product, with reusable asset, credential, task, audit, Web SSH, vulnerability, knowledge, and controlled AI capabilities. Operations is the primary product line; security capabilities must remain reusable platform services rather than define the whole product.
 
 ## Status

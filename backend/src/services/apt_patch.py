@@ -91,13 +91,13 @@ def _require_candidate(client: paramiko.SSHClient, change: PackageChange, deadli
     raise PatchUpdateError("APT 已启用仓库中没有完全匹配的二进制版本，未开始变更")
 
 
-def _arguments(change: PackageChange, *, rollback: bool) -> list[str]:
+def _arguments(change: PackageChange, *, rollback: bool, extra: tuple[PackageChange, ...] = ()) -> list[str]:
     return [
         "--only-upgrade", "--no-remove", "--no-install-recommends",
         "-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false",
         "-o", "APT::Get::allow-change-held-packages=false",
         *(["--allow-downgrades"] if rollback else ["-o", "APT::Get::allow-downgrades=false"]),
-        "install", "--", f"{change.name}:{change.arch}={change.after}",
+        "install", "--", *(f"{row.name}:{row.arch}={row.after}" for row in (change, *extra)),
     ]
 
 

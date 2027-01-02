@@ -1,11 +1,16 @@
 from functools import lru_cache
+import hashlib
 import json
+from pathlib import Path
 import re
+import shutil
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AUTO_ORIGIN_REGEX = r"^https?://(?:localhost|(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?$"
+RUNTIME_HELM = Path("/opt/platform-runtime/helm-v3.19.4-linux-amd64")
+HELM_DIGEST = "ea22096683b9b61005584501e36168a1eadc5b6883a89df299f5a55e4e2dd283"
 
 
 class Settings(BaseSettings):
@@ -60,6 +65,20 @@ class Settings(BaseSettings):
     kubernetes_helm_execution_credentials_dir: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("kubernetes_helm_binary")
+    @classmethod
+    def helm_command(cls, value: str) -> str:
+        if value != "helm" or shutil.which(value) or not RUNTIME_HELM.is_file():
+            return value
+        if RUNTIME_HELM.resolve() != RUNTIME_HELM:
+            return value
+        for path in (RUNTIME_HELM, RUNTIME_HELM.parent):
+            info = path.stat()
+            if info.st_uid != 0 or info.st_mode & 0o022 or not info.st_mode & 0o001:
+                return value
+        with RUNTIME_HELM.open("rb") as stream:
+            return str(RUNTIME_HELM) if hashlib.file_digest(stream, "sha256").hexdigest() == HELM_DIGEST else value
 
     @property
     def origin_list(self) -> list[str]:

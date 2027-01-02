@@ -8,6 +8,7 @@ import type { AuthUser } from '../api/auth';
 import { canAccessPage } from '../utils/pageAccess';
 import { AutomationRecords } from './AutomationRecords';
 import { AutomationWorkflows } from './AutomationWorkflows';
+import { ExecutionNodes } from './ExecutionNodes';
 import {
   buildWorkbenchTasks, filterWorkbenchTasks, formatWorkbenchTime, useWorkbenchData,
   moduleEntries, statusLabels, statusTone, type WorkbenchTask,
@@ -99,6 +100,7 @@ export function AutomationPage({ onNavigate, currentUser }: { onNavigate: (page:
       <div className="automation-heading-actions">
         <Button aria-label="刷新自动化任务" icon={<RefreshCw size={16} />} onClick={load}>刷新</Button>
         {workflowScope && <AutomationWorkflows key={workflowScope} scope={workflowScope} />}
+        {workflowScope && <ExecutionNodes key={`nodes:${workflowScope}`} scope={workflowScope} />}
         {writableModules.length ? <Dropdown trigger={['click']} menu={{ items: writableModules.map((entry) => ({
           key: entry.key, label: entry.label, onClick: () => onNavigate(entry.key),
         })) }}>
