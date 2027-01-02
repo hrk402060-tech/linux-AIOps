@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from src.auth import AuthPrincipal, require_system_admin
 from src.database import get_session
 from src.services import patch_fleet_worker as worker, patch_fleets as fleets
+from src.services import control_queue, settings_repository
 
 router = APIRouter(prefix="/fleets")
 log = logging.getLogger(__name__)
@@ -64,7 +65,13 @@ def command(
     runtime = request.app.state
     authority = worker.Authority(actor, session_id, revision, runtime.runtime_settings, runtime.credential_vault)
     authority.verify(db)
+    if form.pool:
+        if form.action == "freeze":
+            raise HTTPException(400, "冻结仅在管理端执行")
+        settings_repository.lock(db)
+        control_queue.wave(db, actor, form.pool, session_id, revision, str(uid), form.version + 1,
+                           form.action, form.reason)
     fleet = fleets.claim(db, actor, str(uid), form)
-    if fleet.state in fleets.ACTIVE:
+    if fleet.state in fleets.ACTIVE and not form.pool:
         tasks.add_task(worker.work, runtime.session_factory, authority, fleet.id, fleet.version, form.reason)
     return fleet.view(actor)

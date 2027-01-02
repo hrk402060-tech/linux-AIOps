@@ -8,7 +8,7 @@ export const statuses = { draft: '未运行', waiting: '待核验', failed: '有
 export interface Step {
   id: string; label: string; kind: keyof typeof kinds; depends_on: string[];
   when?: 'success' | 'failure'; asset_ids?: string[]; group_name?: string | null;
-  task?: { kind: 'business' | 'batch'; pool: string; alias: string } | null;
+  task?: { kind: 'business' | 'batch'; pool: string; alias: string; auto_collect?: boolean } | null;
 }
 export interface Target { id: string; host: string; name: string; group_name: string; revision: string }
 export interface Batch {

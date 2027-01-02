@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Button, Skeleton, Space, Tag, Tooltip, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Radio, Skeleton, Space, Tag, Tooltip, Typography } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import { getColdRecovery, type ColdReport, type Continuity, type RecoveryPath } from '../api/kubernetesBackups';
 import { ResourceFailure } from '../components/ResourceFailure';
@@ -76,7 +76,8 @@ function ContinuityEvidence({ value }: { value: Continuity }) {
 }
 
 function OperatorCommands() {
-  const inputs = '--manifest "$PLAN" --manifest-sha256 "$PLAN_SHA"';
+  const [mode, setMode] = useState('');
+  const inputs = '--manifest "$PLAN" --manifest-sha256 "$PLAN_SHA"' + (mode ? ` --expect-mode ${mode}` : '');
   const commands = [
     ['只读预检', `python3 -B scripts/continuity_run.py check ${inputs}`],
     ['按批准批次执行', `python3 -B scripts/continuity_run.py run ${inputs} --confirm "$BATCH_ID"`],
@@ -84,10 +85,20 @@ function OperatorCommands() {
   return <details>
     <summary style={{ cursor: 'pointer' }}>整集群一键恢复与在线多卷迁移</summary>
     <section aria-label="Linux 受控执行">
-      <p>整集群恢复：从已核准的原始冷备启动隔离的 libvirt 集群，核验节点、卷和工作负载。</p>
-      <p>在线多卷迁移：源端运行时预复制，停写后追平并复核所有卷，再启动目标业务。需预留停写窗口。</p>
-      <p>自动接管（takeover）：隔离恢复回执、独立写入栅栏、主备业务入口和数据检查点必须匹配。</p>
-      <p>不停机迁移（atomic）：限已接入同一事务目录的协作式对象卷，普通文件卷仍需维护窗口。</p>
+      <Radio.Group aria-label="执行方案" value={mode} onChange={event => setMode(event.target.value)}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBlock: 12 }}>
+        <Radio value="">恢复与迁移</Radio>
+        <Radio value="cycle">增量复制与回切</Radio>
+        <Radio value="mirror">在线磁盘迁移</Radio>
+      </Radio.Group>
+      {!mode && <>
+        <p>整集群恢复：从已核准的原始冷备启动隔离的 libvirt 集群，核验节点、卷和工作负载。</p>
+        <p>在线多卷迁移：源端运行时预复制，停写后追平并复核所有卷，再启动目标业务。需预留停写窗口。</p>
+        <p>自动接管（takeover）：隔离恢复回执、独立写入栅栏、主备业务入口和数据检查点必须匹配。</p>
+        <p>不停机迁移（atomic）：限已接入同一事务目录的协作式对象卷。</p>
+      </>}
+      {mode === 'cycle' && <p>HAProxy 业务入口 · 独立事务日志 · 主备写入栅栏 · 回切前双端数据核对</p>}
+      {mode === 'mirror' && <p>QEMU 运行中虚机 · 1 至 16 块 raw 镜像盘 · 清单锁定期间禁止重启</p>}
       <p>在 Linux 运维机的项目根目录执行。按 docs/continuity-run.md 准备清册路径、独立摘要和批次编号。</p>
       {commands.map(([label, command]) => <div key={label}>
         <strong>{label}</strong>

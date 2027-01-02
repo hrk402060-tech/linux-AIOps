@@ -117,6 +117,6 @@ def transition(db: Session, item: Workflow, command: Command, actor: AuthPrincip
     else:
         decide(db, item, current, command, actor)
     advance(db, item.steps, current, actor.username, healthy)
-    workflow_nodes.dispatch(db, current, item.steps, actor)
+    workflow_nodes.dispatch(db, current, item, actor)
     finish(db, item, current, actor)
     return current

@@ -7,6 +7,7 @@ import { getAssets } from '../api/assets';
 import { createTerminalTicket, disconnectTerminalSession, getTerminalSessions } from '../api/terminal';
 import { TerminalConsole } from '../components/TerminalConsole';
 import { TerminalTools, type Transfer } from '../components/TerminalTools';
+import type { PartialFile } from '../components/terminalExchange';
 import { TerminalAssistantPanel } from '../components/TerminalAssistantPanel';
 import { TerminalAssetCatalog } from '../components/TerminalAssetCatalog';
 import type { Asset } from '../types/asset';
@@ -32,6 +33,7 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
   const connectionGeneration = useRef(0);
   const ticketAsset = useRef<string | null>(null);
   const transfer = useRef<Transfer | null>(null);
+  const download = useRef<PartialFile | null>(null);
   const recording = useRef<((text: string) => void) | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -93,8 +95,9 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
     setConnectionDetails(null);
     setDisconnecting(false);
     setTerminalContext('');
-    return () => { connectionGeneration.current += 1; };
+    return () => { connectionGeneration.current += 1; download.current = null; };
   }, [assetId]);
+  useEffect(() => { if (!canConnect) download.current = null; }, [canConnect]);
   const selected = useMemo(
     () => assets.find((item) => item.id === assetId) ?? null, [assetId, assets],
   );
@@ -121,8 +124,12 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
   };
   const stateChanged = useCallback((state: string, details?: TerminalConnectionDetails) => {
     setConnectionState({ connected: '已连接', closed: '已关闭', failed: '连接失败' }[state] ?? state);
-    if (state === 'connected') { setConnectionDetails(details ?? null); return; }
+    if (state === 'connected') {
+      if (!details?.files) download.current = null;
+      setConnectionDetails(details ?? null); return;
+    }
     if (details?.reason === 'revoked' || details?.reason === 'asset_access_revoked') {
+      download.current = null;
       setTerminalContext(''); setTicket(null); ticketAsset.current = null;
     }
     connectionGeneration.current += 1;
@@ -196,6 +203,7 @@ export function TerminalPage({ initialAssetId, standalone = false, canConnect = 
             {connectionState === '已连接' || disconnecting ? <Button danger loading={disconnecting} icon={<CircleStop size={17} />} onClick={() => void disconnectCurrent()}>断开</Button> : null}</div>
           <div className="terminal-security" style={{ flexWrap: 'wrap' }}>
             {canConnect && selected && <TerminalTools key={ticket?.session_id ?? assetId} transfer={transfer} output={recording}
+              download={download} sessionId={ticket?.session_id}
               connected={connectionState === '已连接'} files={!!connectionDetails?.files} viaJump={!!connectionDetails?.via_jump} />}
             <Tooltip title="凭据仅在后端解密，终端票据单次有效"><ShieldCheck size={17} /></Tooltip><Tag color={connectionState === '已连接' ? 'green' : 'default'}>{connectionState}</Tag>{canUseAssistant ? <Button type="text" icon={assistantOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />} aria-label={assistantOpen ? '收起 AI 助手' : '展开 AI 助手'} onClick={() => setAssistantOpen((current) => !current)} /> : null}</div>
         </div>

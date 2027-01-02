@@ -77,6 +77,7 @@ from src.services.terminal_connections import TerminalConnectionRegistry
 from src.services.terminal_tickets import TerminalTicketRegistry
 from src.services import terminal_sessions
 from src.services import platform_settings
+from src.services import control_worker, workflow_autorun
 from src.services.scan_schedules import run_scheduler as run_scan_schedule_scheduler
 from src.services.alert_notification_delivery import run_scheduler as run_notification_scheduler
 from src.services.platform_data_worker import run_scheduler as run_data_scheduler
@@ -130,6 +131,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stop_event, application.state.scheduler_health,
         ))
         application.state.scheduler_tasks = {"monitoring": monitoring_scheduler, "knowledge": scheduler}
+        receipts = asyncio.create_task(workflow_autorun.run(
+            session_factory, application.state.scheduler_tasks, stop_event,
+        ))
+        controls = asyncio.create_task(control_worker.run(application.state, stop_event))
         probe_scheduler = asyncio.create_task(run_probe_scheduler(
             session_factory, runtime_settings.probe_allowed_cidrs, stop_event,
         ))
@@ -159,7 +164,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await data_scheduler
             await asyncio.gather(
                 scheduler, monitoring_scheduler, scan_schedule_scheduler, probe_scheduler,
-                notification_scheduler, settings_refresh,
+                notification_scheduler, settings_refresh, receipts, controls,
             )
 
     application = FastAPI(

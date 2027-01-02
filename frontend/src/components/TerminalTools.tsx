@@ -2,12 +2,16 @@ import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { Alert, Button, Input, Modal, Space, Tag, Tooltip } from 'antd';
 import { ArrowDownToLine, ArrowUpFromLine, CircleStop, FileUp, FolderSync, Pause, Play, Trash2, Videotape } from 'lucide-react';
 import { buildCapture, durationLimit, maxImport, readCapture, saveLocal, type Capture } from './terminalCapture';
+import type { Chunk, PartialFile } from './terminalExchange';
+import { TerminalExchange } from './TerminalExchangeDialog';
 
-export type Transfer = (name: string, data?: string) => Promise<{ size: number; data: string }>;
+export type Transfer = ((name: string, data?: string) => Promise<{ size: number; data: string }>) & { block?: Chunk };
 interface Props {
   connected: boolean; viaJump: boolean; files: boolean;
   transfer: MutableRefObject<Transfer | null>;
   output: MutableRefObject<((text: string) => void) | null>;
+  download?: MutableRefObject<PartialFile | null>;
+  sessionId?: string;
 }
 
 function Replay({ capture }: { capture: Capture }) {
@@ -104,7 +108,7 @@ function Files({ transfer, close }: Pick<Props, 'transfer'> & { close: () => voi
   </Modal>;
 }
 
-export function TerminalTools({ connected, viaJump, files, transfer, output }: Props) {
+export function TerminalTools({ connected, viaJump, files, transfer, output, download, sessionId }: Props) {
   const [panel, setPanel] = useState<'files' | 'record' | null>(null);
   const [recording, setRecording] = useState(false);
   const [capture, setCapture] = useState<Capture | null>(null);
@@ -156,7 +160,9 @@ export function TerminalTools({ connected, viaJump, files, transfer, output }: P
       icon={recording ? <CircleStop size={17} /> : <Videotape size={17} />} onClick={() => {
         if (recording) stop(); setPanel('record');
       }}>{recording ? '录制中' : undefined}</Button></Tooltip>
-    {connected && files && panel === 'files' && <Files transfer={transfer} close={() => setPanel(null)} />}
+    {connected && files && panel === 'files' && (transfer.current?.block && download && sessionId
+      ? <TerminalExchange run={transfer.current.block} memory={download} sessionId={sessionId} close={() => setPanel(null)} />
+      : <Files transfer={transfer} close={() => setPanel(null)} />)}
     <Modal open={panel === 'record'} width={660} title="本地录像" footer={null} destroyOnHidden
       onCancel={() => { generation.current += 1; setPanel(null); }}>
       <Alert type="warning" showIcon message="仅录制终端输出，不采集键盘输入。屏幕回显仍可能含敏感信息。"

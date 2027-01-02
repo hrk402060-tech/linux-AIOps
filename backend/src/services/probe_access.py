@@ -10,6 +10,7 @@ from src.models.cmdb import (
 from src.models.probes import HttpProbe, HttpProbeRun
 
 ProbeRecord = TypeVar("ProbeRecord", HttpProbe, HttpProbeRun)
+GROUP = "pg-"
 
 
 class ProbeAccessError(PermissionError):
@@ -50,6 +51,8 @@ def scope_context(
 ) -> Select[tuple[ProbeRecord]]:
     if visible_asset_ids is None:
         return statement
+    key = model.probe_id if model is HttpProbeRun else model.id
+    statement = statement.where(~key.startswith(GROUP))
     relation = select(CmdbServiceAsset.id).where(
         CmdbServiceAsset.service_id == model.service_id,
         CmdbServiceAsset.asset_id == model.asset_id,

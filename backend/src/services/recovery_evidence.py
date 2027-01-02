@@ -11,12 +11,13 @@ from src.models.monitoring import MonitoringSnapshot
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.models.recovery import RecoveryVerification
 from src.services import probes
+from src.services.probe_access import GROUP
 
 METRICS = {'availability': '在线状态', 'cpu_percent': 'CPU 使用率', 'memory_percent': '内存使用率',
            'swap_percent': 'Swap 使用率', 'disk_percent': '磁盘使用率', 'inode_percent': 'inode 使用率',
            'load_1m': '1 分钟负载'}
 RULE_VERSION = 'recovery-evidence-2026.10.10'
-SAFE_PROBE_ERRORS = {'timeout', 'tls_error', 'connection_error', 'http_status_mismatch'}
+SAFE_PROBE_ERRORS = {'timeout', 'tls_error', 'connection_error', 'http_status_mismatch', 'dns_unavailable'}
 SAFE_ERROR_MESSAGE = '监控采集异常，原始错误请在受控日志中核查。'
 
 
@@ -68,6 +69,8 @@ def configuration(session: Session, asset: Asset, probe_id: str | None) -> dict[
         raise ValueError('资产必须处于启用状态')
     result: dict[str, object] = {'host': asset.host, 'ssh_port': asset.ssh_port, 'rule_version': RULE_VERSION}
     if probe_id:
+        if probe_id.startswith(GROUP):
+            raise ValueError('单台资产恢复验证不能使用多地址或负载均衡拨测')
         probe = session.scalar(select(HttpProbe).where(HttpProbe.id == probe_id).with_for_update().execution_options(populate_existing=True))
         if probe is None or probe.status != 'active' or probe.asset_id != asset.id or probe.method not in {'GET', 'HEAD'}:
             raise ValueError('拨测必须已启用且属于告警资产，仅允许 GET/HEAD')
@@ -86,7 +89,8 @@ def configuration(session: Session, asset: Asset, probe_id: str | None) -> dict[
 
 def options(session: Session, asset: Asset | None) -> dict[str, object]:
     rows = [] if asset is None else session.scalars(select(HttpProbe).where(
-        HttpProbe.asset_id == asset.id, HttpProbe.status == 'active', HttpProbe.method.in_(('GET', 'HEAD'))
+        HttpProbe.asset_id == asset.id, HttpProbe.status == 'active', HttpProbe.method.in_(('GET', 'HEAD')),
+        ~HttpProbe.id.startswith(GROUP),
     ).order_by(HttpProbe.name, HttpProbe.id).limit(100)).all()
     return {'asset_enabled': bool(asset and asset.lifecycle_status == AssetLifecycleStatus.ENABLED),
             'metrics': [{'value': key, 'label': label} for key, label in METRICS.items()],
@@ -157,8 +161,11 @@ def _probe(row: HttpProbeRun, item: RecoveryVerification) -> tuple[dict[str, obj
         'at': aware(row.checked_at).isoformat(), 'status': row.status, 'http_status': row.http_status,
         **_probe_details(row)}
     snapshot = item.config_snapshot
-    if row.asset_id != item.asset_id or any(getattr(row, key) != snapshot[key] for key in (
-        'service_id', 'application_id', 'business_id', 'api_id')) or row.config_snapshot != snapshot['probe']:
+    expected = snapshot['probe']
+    if (row.probe_id != item.probe_id or row.asset_id != item.asset_id or row.probe_id.startswith(GROUP)
+            or any(getattr(row, key) != snapshot[key] for key in ('service_id', 'application_id', 'business_id', 'api_id'))
+            or row.config_snapshot not in (expected, {**expected, 'address': snapshot['host'], 'trigger': 'manual'},
+                                           {**expected, 'address': snapshot['host'], 'trigger': 'schedule'})):
         return entry, 'configuration_changed'
     if row.status not in {'healthy', 'unhealthy', 'error'}:
         return entry, 'invalid_evidence'

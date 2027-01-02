@@ -71,12 +71,16 @@
 
 | 需求 | 操作入口 |
 | --- | --- |
-| 域名健康检查与定时运行 | 监控告警 → [API 拨测](probes.md) → 新增目标 → 定时 |
+| 单 IP、多地址域名或负载均衡 VIP 健康检查 | 监控告警 → [API 拨测](probes.md) → 新增目标 → 定时 |
 | 指定节点的 Ready 与压力状态 | 活动告警 → 只读诊断授权 → [Kubernetes 节点](kubernetes-node-diagnostics.md) |
-| 节点池处理健康检查与业务批次 | 自动化任务 → [执行节点](execution-nodes.md) → [流程编排](automation-workflows.md) → 节点业务检查 |
+| 节点池处理健康检查与业务批次 | 自动化任务 → [执行节点](execution-nodes.md) → [流程编排](automation-workflows.md) → 节点业务检查 → 自动核对节点回执 |
+| 任务核验和补丁调度 | 自动化任务 → 执行节点 → [受信任务记录](control-workers.md) |
+| 文件浏览、上传下载和续传 | 工作台 → SSH 远程 → [文件传输](terminal-operations.md) |
 | 多台服务器分批更新、回退 | 补丁管理 → [多机分批](patch-maintenance.md) |
 | 备站自动接管 | 整集群冷备 → [核对写入栅栏、恢复检查点和入口](continuity-takeover.md) |
+| 增量复制、业务流量切换和回切 | 整集群冷备 → [增量复制与回切](continuity-cycle.md) |
 | 多卷不停机迁移 | 整集群冷备 → [协作式对象卷](continuity-atomic.md)，需统一事务网关 |
+| 运行中虚拟机文件、数据库及块盘迁移 | 整集群冷备 → [在线磁盘迁移](continuity-mirror.md)，需 QEMU 运行控制接口 |
 
 管理员进入**工作台 → Kubernetes 管理**。在“集群接入”核对上次连接测试、授权检查与最近采集。在“集群总览”选对集群和命名空间，核对快照时间、节点、工作负载和告警事件。旧快照可供对照，不能用于证明当前在线。
 

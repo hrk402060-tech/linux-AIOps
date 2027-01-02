@@ -7,6 +7,7 @@ import { resourceGeneration, denyResource } from '../hooks/resourceStore';
 import { useResource } from '../hooks/useResource';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { ExecutionDispatch } from './ExecutionDispatch';
+import { ControlReview } from './ControlPool';
 
 const failures: Record<string, string> = {
   business_unhealthy: '业务健康检查失败', batch_stale: '业务回执超时', batch_failed: '业务批次失败',
@@ -79,6 +80,7 @@ function Panel({ scope }: { scope: string }) {
         <Button disabled={blocked || !label.test(name) || !label.test(pool)} icon={<Plus size={15} />}
           onClick={() => void submit('/nodes', { name, pool })}>登记节点</Button>
         <Button icon={<RefreshCw size={15} />} aria-label="刷新节点" loading={refreshing} onClick={() => void refresh()} />
+        <ControlReview disabled={blocked} />
       </Space>
       {((name && !label.test(name)) || (pool && !label.test(pool))) &&
         <Typography.Text type="warning">以英文字母或数字开头，可包含下划线和短横线。</Typography.Text>}

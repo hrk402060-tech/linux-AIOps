@@ -1,5 +1,11 @@
 import { apiFetch, parseApiResponse } from './client';
 
+export type ProbeTargetsSpec = { kind: 'members'; asset_ids: string[] }
+  | { kind: 'vip'; addresses: string[]; approved: boolean };
+export type EndpointResult = Pick<ProbeResult, 'status' | 'http_status' | 'latency_ms' | 'error_code'> & {
+  address: string;
+};
+
 export interface ProbeResult {
   id: string;
   probe_id: string;
@@ -10,7 +16,7 @@ export interface ProbeResult {
   error_message: string | null;
   error_code: string | null;
   config_snapshot: { url: string; method: 'GET' | 'HEAD'; expected_status: number;
-    trigger?: 'schedule' | 'manual'; address?: string };
+    trigger?: 'schedule' | 'manual'; address?: string; endpoints?: EndpointResult[] };
   operator_username: string;
   trace_id: string;
   business_id: string;
@@ -51,9 +57,11 @@ export interface HttpProbe {
   current_status: ProbeCurrentStatus;
   current_reason_code?: string | null;
   schedule?: ProbeSchedule | null;
+  targets?: { kind: 'members' | 'vip'; count: number } | null;
 }
 
 export interface ProbeCreate {
+  targets?: ProbeTargetsSpec;
   name: string;
   service_id: string;
   asset_id: string;

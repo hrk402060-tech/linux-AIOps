@@ -6,10 +6,13 @@ import '@xterm/xterm/css/xterm.css';
 import type { Asset } from '../types/asset';
 import type { TerminalConnectionDetails, TerminalTicket } from '../types/terminal';
 import type { Transfer } from './TerminalTools';
+import type { BlockResult, Chunk } from './terminalExchange';
 
 type ConnectionState = 'connected' | 'closed' | 'failed';
 type StateListener = (state: ConnectionState, details?: TerminalConnectionDetails) => void;
-interface TerminalMessage extends TerminalConnectionDetails { type: string; data?: string; code?: string; id?: string; size?: number; }
+interface TerminalMessage extends TerminalConnectionDetails {
+  type: string; data?: string; code?: string; id?: string; size?: number; result?: BlockResult; blocks?: boolean;
+}
 interface TerminalEvents { onStateChange: StateListener; onOutput?: (value: string) => void; }
 
 const endMessages: Record<string, string> = {
@@ -58,12 +61,14 @@ function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: Termi
   let finished = false;
   let seq = 0;
   let pending: { id: string; resolve: (v: { size: number; data: string }) => void; reject: (e: Error) => void; timer: number } | null = null;
+  let block: { id: string; resolve: (v: BlockResult) => void; reject: (e: Error) => void; timer: number } | null = null;
   function failTransfer(reason: string) {
+    if (block) { clearTimeout(block.timer); block.reject(new Error(reason)); block = null; }
     if (!pending) return;
     clearTimeout(pending.timer); pending.reject(new Error(reason)); pending = null;
   }
   const transfer: Transfer = (name, data) => new Promise((resolve, reject) => {
-    if (pending || disposed || finished || socket.readyState !== WebSocket.OPEN) {
+    if (pending || block || disposed || finished || socket.readyState !== WebSocket.OPEN) {
       reject(new Error('会话未就绪或文件正在传输')); return;
     }
     const id = String(++seq);
@@ -71,6 +76,16 @@ function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: Termi
     pending = { id, timer, resolve, reject };
     try { socket.send(JSON.stringify({ type: 'file', direction: data == null ? 'download' : 'upload', id, name, data })); }
     catch { failTransfer('文件请求未发出'); }
+  });
+  const chunk: Chunk = frame => new Promise((resolve, reject) => {
+    if (pending || block || disposed || finished || socket.readyState !== WebSocket.OPEN) {
+      reject(new Error('会话未就绪或文件正在传输')); return;
+    }
+    const id = String(++seq);
+    const timer = window.setTimeout(() => failTransfer('传输超时，请核对远端断点'), 45000);
+    block = { id, timer, resolve, reject };
+    try { socket.send(JSON.stringify({ ...frame, type: 'file', direction: 'blocks', id })); }
+    catch { failTransfer('文件分块请求未发出'); }
   });
   const send = (payload: object) => {
     if (!disposed && !finished && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
@@ -97,6 +112,15 @@ function bindTerminalSocket(socket: WebSocket, terminal: Terminal, ticket: Termi
     const message = readTerminalMessage(event.data);
     if (!message) {
       finish('failed', { reason: 'protocol_error', message: '终端响应异常，请重新连接' });
+      return;
+    }
+    if (message.type === 'connected' && message.files === true && message.blocks === true) transfer.block = chunk;
+    if (message.type === 'file_block' || (message.type === 'file_error' && block)) {
+      if (!block || block.id !== message.id) return;
+      if (message.type === 'file_error') failTransfer(message.message || '分块传输失败');
+      else if (message.result && typeof message.result === 'object' && !Array.isArray(message.result)) {
+        clearTimeout(block.timer); block.resolve(message.result); block = null;
+      } else failTransfer('无效的文件响应');
       return;
     }
     if (message.type === 'file_done' || message.type === 'file_error') {
@@ -135,8 +159,15 @@ export function TerminalConsole({ asset, ticket, onStateChange, onOutput, transf
       theme: { background: '#101713', foreground: '#d7e5dc', cursor: '#75d3aa' },
     });
     const fit = new FitAddon();
-    terminal.loadAddon(fit); terminal.open(container.current); fit.fit();
-    terminal.writeln('正在建立加密 SSH 会话...');
+    terminal.loadAddon(fit);
+    let live = true;
+    const host = container.current;
+    // Opening schedules an xterm viewport frame; skip a discarded StrictMode mount.
+    queueMicrotask(() => {
+      if (!live) return;
+      terminal.open(host); fit.fit();
+      terminal.writeln('正在建立加密 SSH 会话...');
+    });
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(protocol + '//' + window.location.host + ticket.websocket_path);
     const connection = bindTerminalSocket(socket, terminal, ticket, { onStateChange, onOutput });
@@ -150,6 +181,7 @@ export function TerminalConsole({ asset, ticket, onStateChange, onOutput, transf
     });
     observer.observe(container.current);
     return () => {
+      live = false;
       if (transfer) transfer.current = null;
       connection.dispose(); observer.disconnect(); input.dispose(); terminal.dispose();
     };

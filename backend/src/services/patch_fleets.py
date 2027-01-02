@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from src.auth import AuthPrincipal
 from src.models.cmdb import CmdbChangeAudit
 from src.models.platform_setting import PlatformSetting as Row
+from src.schemas.execution_nodes import Alias
 from src.services import patch_batch_targets as targets, patch_batches, patch_history, settings_repository
 
 PREFIX = "patch.fleet."
@@ -33,6 +34,7 @@ class Selection(BaseModel):
 class Command(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     action: Literal["preview", "execute", "rollback", "freeze"]
+    pool: Alias | None = None
     version: int = Field(strict=True, ge=1)
     confirmation: str = Field(max_length=60, default="")
     reason: str = Field(max_length=1000, default="")

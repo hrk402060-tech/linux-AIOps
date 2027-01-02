@@ -17,7 +17,18 @@ export interface RunnerJob {
 }
 export interface Inventory { nodes: Agent[]; jobs: RunnerJob[]; active: number; finished: number }
 export interface Receipt { id: string; token?: string }
+export interface ControlJob {
+  id: string; pool: string; worker: string | null; kind: 'review' | 'preview' | 'execute' | 'rollback';
+  message: string; state: 'queued' | 'claimed' | 'done' | 'blocked' | 'unknown'; reference: string;
+  created_at: string;
+}
+export interface Controls { workers: { name: string; pool: string }[]; jobs: ControlJob[] }
 const root = '/api/v1/execution';
+
+export async function getControls(signal: AbortSignal): Promise<Controls> {
+  return parseApiResponse(await apiFetch(`${root}/control`,
+    { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) }), '控制任务读取失败');
+}
 
 export async function getInventory(page: number, signal: AbortSignal): Promise<Inventory> {
   return parseApiResponse(await apiFetch(`${root}?offset=${(page - 1) * 20}&limit=20`,
@@ -26,5 +37,5 @@ export async function getInventory(page: number, signal: AbortSignal): Promise<I
 
 export async function submitAction(path: string, payload?: object): Promise<Receipt> {
   return parseApiResponse(await apiFetch(root + path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: payload ? JSON.stringify(payload) : undefined }), '未能提交，请刷新核对');
+    body: payload ? JSON.stringify(payload) : undefined, signal: AbortSignal.timeout(15000) }), '未能提交，请刷新核对');
 }

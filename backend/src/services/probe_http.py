@@ -35,7 +35,7 @@ def _resolve(host: str) -> set[str]:
         raise DnsUnavailable("域名解析失败或超时") from exc
 
 
-def _match(host: str, approved: str) -> None:
+def _match(host: str, approved: set[str]) -> None:
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
@@ -43,10 +43,10 @@ def _match(host: str, approved: str) -> None:
         if (len(host) > 253 or len(parts) < 2 or not parts[-1][0:1].isalpha()
                 or any(not _label.fullmatch(label) for label in parts)):
             raise ValueError("请输入有效的完整业务域名或资产 IP") from None
-        if _resolve(host) != {approved}:
-            raise ValueError("域名必须仅解析到此资产的批准 IP")
+        if _resolve(host) != approved:
+            raise ValueError("域名解析结果必须与批准地址集合完全一致")
     else:
-        if str(literal) != approved:
+        if {str(literal)} != approved:
             raise ValueError("Destination must match the selected linked asset IP")
 
 
@@ -79,29 +79,37 @@ def _platform_addresses() -> set[str]:
 
 
 def validate_url(url: str, asset_host: str, allowed_cidrs: str = "") -> str:
+    return validate_targets(url, [asset_host], allowed_cidrs)[0]
+
+
+def validate_targets(url: str, hosts: list[str], allowed_cidrs: str) -> list[str]:
     try:
         parsed = urlsplit(url)
-        address = ipaddress.ip_address(asset_host)
         port = parsed.port
+        addresses = [ipaddress.ip_address(host) for host in hosts]
     except ValueError as exc:
         raise ValueError("拨测须绑定有效的资产 IP 和端口") from exc
+    if not 1 <= len(addresses) <= 4 or len(set(addresses)) != len(hosts):
+        raise ValueError("批准地址需互不重复且最多 4 个")
     if parsed.scheme not in {"http", "https"} or parsed.username is not None or parsed.password is not None:
         raise ValueError("Only HTTP(S) URLs without credentials are allowed")
-    if (not parsed.hostname or parsed.netloc.endswith(":") or "%" in parsed.netloc or "%" in asset_host
+    if (not parsed.hostname or parsed.netloc.endswith(":") or "%" in parsed.netloc or any("%" in h for h in hosts)
             or any(char in url for char in "?#\\") or not url.isascii() or not url.isprintable() or " " in url):
         raise ValueError("URL 须使用标准地址和路径，不允许查询参数、锚点或空白")
-    if not any(address in network for network in approved_networks(allowed_cidrs)):
+    networks = approved_networks(allowed_cidrs)
+    if any(not any(a in network for network in networks) for a in addresses):
         raise ValueError("Destination is not in the server-approved probe allowlist")
-    if str(address) in _platform_addresses():
+    canonical = [str(a) for a in addresses]
+    if set(canonical) & _platform_addresses():
         raise ValueError("Platform management destinations are forbidden")
-    if address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified:
+    if any(a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified for a in addresses):
         raise ValueError("Loopback, metadata, link-local and multicast destinations are forbidden")
-    if address.version == 6 and address.ipv4_mapped is not None:
+    if any(a.version == 6 and a.ipv4_mapped is not None for a in addresses):
         raise ValueError("IPv4-mapped IPv6 destinations are forbidden")
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("Invalid destination port")
-    _match(parsed.hostname, str(address))
-    return str(address)
+    _match(parsed.hostname, set(canonical))
+    return canonical
 
 
 def check_http(url: str, method: str, expected_status: int, timeout: int, address: str | None = None) -> dict[str, object]:

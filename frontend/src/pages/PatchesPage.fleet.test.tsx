@@ -17,9 +17,22 @@ const record = {
 const url = '/api/v1/patches/fleets';
 afterEach(() => vi.unstubAllGlobals());
 
+it('submits a wave only to the chosen online worker pool', async () => {
+  const { dialog, writes } = await open('pending');
+  fireEvent.click(dialog.getByRole('button', { name: '查看批次' }));
+  fireEvent.click(await dialog.findByRole('switch', { name: '使用受信节点池' }));
+  const preview = dialog.getByRole('button', { name: '预检本批' });
+  expect(preview).toBeDisabled();
+  fireEvent.mouseDown(await dialog.findByRole('combobox', { name: '受信节点池' }));
+  fireEvent.click(await screen.findByText('east · 1 个进程', { selector: '.ant-select-item-option-content' }));
+  fireEvent.click(preview);
+  await waitFor(() => expect(writes[0].data).toEqual({ action: 'preview', version: 4, pool: 'east' }));
+});
+
 async function open(state = 'ready', rollback = false) {
   const writes: Array<{ path: string; data: unknown }> = [];
   vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
+    if (path === '/api/v1/execution/control') return Response.json({ workers: [{ pool: 'east', name: 'one' }], jobs: [] });
     if (init.method === 'POST') {
       writes.push({ path, data: JSON.parse(String(init.body)) });
       state = 'running';

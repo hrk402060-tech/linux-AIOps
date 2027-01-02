@@ -1,6 +1,6 @@
 import asyncio
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from functools import partial
 import json
@@ -29,7 +29,7 @@ from src.schemas.terminal_assistant import (
     TerminalCommandReview,
 )
 from src.services import terminal_assistant, terminal_gateway, terminal_sessions, terminal_lifecycle
-from src.services import terminal_files, terminal_managed
+from src.services import terminal_exchange, terminal_files, terminal_managed
 from src.services import asset_access
 from src.services.ops_redaction import redact
 from src.services.platform_settings import ai_policy
@@ -53,6 +53,7 @@ class TerminalAuthContext:
     principal: AuthPrincipal
     auth_session_id: str | None = None
     route: terminal_managed.Route | None = None
+    stream: terminal_exchange.HashStream = field(default_factory=terminal_exchange.HashStream)
 
 
 @router.post(
@@ -280,6 +281,7 @@ async def _run_terminal(
         await websocket.send_json({
             "type": "connected", "session_id": session_id,
             "files": bool(auth_context.route and auth_context.route.directory),
+            "blocks": bool(auth_context.route and auth_context.route.directory),
             "via_jump": bool(auth_context.route and auth_context.route.jump),
         })
         final_status = await _bridge(
@@ -387,7 +389,7 @@ async def _bridge(
         if message.get("type") in {"input", "resize", "approved_command", "file"} and not authorize():
             return "revoked"
         if message.get("type") == "file":
-            reply = await _transfer(session, session_id, auth_context, shell, message)
+            reply = await _transfer(session, session_id, auth_context, shell, message, asset_id)
             if stop.is_set():
                 return "terminated"
             if not authorize(touch_activity=True):
@@ -467,12 +469,16 @@ def _require_socket_access(
 
 async def _transfer(
     session: Session, session_id: str, context: TerminalAuthContext,
-    shell: terminal_gateway.InteractiveShell, message: dict[str, object],
+    shell: terminal_gateway.InteractiveShell, message: dict[str, object], asset_id: str,
 ) -> dict[str, object]:
     uid = str(message.get("id", ""))[:64]
     error = {"type": "file_error", "id": uid, "message": "此资产未启用文件传输"}
     if not context.route or not context.route.directory:
         return error
+    if message.get("direction") == "blocks":
+        return await terminal_exchange.transfer(
+            session, session_id, context.principal, asset_id, context.route, context.stream, shell, message,
+        )
     audit = partial(terminal_managed.audit, session, context.principal, session_id)
     try:
         operation = terminal_files.parse(message)

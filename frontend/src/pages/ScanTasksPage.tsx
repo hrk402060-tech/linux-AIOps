@@ -18,6 +18,7 @@ import { ScanTaskRemoveModal } from '../components/ScanTaskRemoveModal';
 import { usePageState, useResource } from '../hooks/useResource';
 import { resourceGeneration, updateResource } from '../hooks/resourceStore';
 import { ResourceFailure } from '../components/ResourceFailure';
+import { ControlReview } from './ControlPool';
 import type { ScanStatus, ScanTask, ScanTaskCreate, ScanType } from '../types/scan-task';
 
 const typeLabels: Record<ScanType, string> = {
@@ -155,6 +156,9 @@ export function ScanTasksPage({ currentUser = { role: 'auditor' } }: { currentUs
         <Button disabled={busy || !selectedTasks.length} onClick={() => setSelectedIds([])}>清空选择</Button>
       </Space> : null}<ScanTaskBatchActions tasks={selectedTasks} disabled={busy || loading} onComplete={completeBatch}
         onBusyChange={changeBatchBusy} />
+      {canRemove && selectedTasks.length === 1 && !selectedTasks[0].archived
+        && ['queued', 'completed'].includes(selectedTasks[0].status)
+        && <ControlReview id={selectedTasks[0].id} disabled={busy || loading} />}
       {canRemove && selectedTasks.length ? <Tooltip title={`可删除 ${selectedTasks.filter((item) => terminal.includes(item.status)).length} 项`}><Button danger aria-label="批量删除" icon={<Trash2 size={16} />} disabled={busy || loading || !selectedTasks.some((item) => terminal.includes(item.status))} onClick={() => openRemove(selectedTasks)}>删除</Button></Tooltip> : null}
     </div> : null}
     <ScanTaskRemoveModal tasks={removeTasks ?? []} open={removeTasks !== null} onClose={() => setRemoveTasks(null)}

@@ -5,7 +5,7 @@ from src.auth import AuthPrincipal, authenticated_operator, require_admin, requi
 from src.database import get_session
 from src.schemas.probe_policy import ProbePolicyResponse, ProbePolicyUpdate
 from src.schemas.probes import ProbeCreate, ProbeStatusUpdate
-from src.services import asset_access, probe_plans, probe_policy, probes
+from src.services import asset_access, probe_plans, probe_policy, probe_targets, probes
 from src.services.probe_access import ProbeAccessError
 
 router = APIRouter(prefix="/probes", tags=["probes"])
@@ -74,6 +74,7 @@ def create_probe(
         return probes.create_probe(
             session, payload, authenticated_operator(request), allowed,
             asset_access.visible_asset_ids(session, principal),
+            target_owner=probe_targets.require_admin(principal) if payload.targets else None,
         )
     except (ValueError, ProbeAccessError) as exc:
         raise _error(exc) from exc
@@ -86,6 +87,8 @@ def set_probe_status(
     session: Session = Depends(get_session),
 ) -> dict[str, object]:
     try:
+        if probe_id.startswith(probe_targets.GROUP):
+            probe_targets.require_admin(principal)
         return probes.set_probe_status(
             session, probe_id, payload.status, authenticated_operator(request),
             asset_access.visible_asset_ids(session, principal),
@@ -100,6 +103,8 @@ def run_probe(
     session: Session = Depends(get_session),
 ) -> dict[str, object]:
     try:
+        if probe_id.startswith(probe_targets.GROUP):
+            probe_targets.require_admin(principal)
         allowed = probe_policy.resolve_allowed_cidrs(
             session, request.app.state.runtime_settings.probe_allowed_cidrs
         )
@@ -123,7 +128,7 @@ def configure_schedule(
         return probes.configure_schedule(session, probe_id, payload, principal.user_id, principal.username, allowed)
     except probe_plans.Conflict as exc:
         raise HTTPException(409, str(exc)) from exc
-    except (ValueError, LookupError) as exc:
+    except (ValueError, LookupError, ProbeAccessError) as exc:
         raise _error(exc) from exc
 
 

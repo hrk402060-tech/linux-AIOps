@@ -18,6 +18,7 @@ class StrictModel(BaseModel):
 
 
 class DistributedTask(StrictModel):
+    auto_collect: bool = Field(default=False, strict=True)
     pool: Alias
     kind: Literal["business", "batch"]
     alias: Alias

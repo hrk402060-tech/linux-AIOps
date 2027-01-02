@@ -83,9 +83,16 @@ def test_monitor_error_evidence_is_redacted(client: TestClient, database_session
     assert 'secret' not in evidence['error_message'] and 'private' not in evidence['error_message']
 
 
-@pytest.mark.parametrize('wrong', [False, True])
+@pytest.mark.parametrize('version,wrong', [
+    ({}, False), ({}, True), ({"trigger": "manual", "address": "192.0.2.10"}, False),
+    ({"trigger": "schedule", "address": "192.0.2.10"}, False),
+    ({"trigger": "manual", "address": "192.0.2.11"}, True),
+    ({"trigger": "unknown", "address": "192.0.2.10"}, True),
+    ({"trigger": "manual"}, True), ({"address": "192.0.2.10"}, True),
+    ({"address": "192.0.2.10", "trigger": "manual", "endpoints": []}, True),
+])
 def test_probe_context_and_immutable_safe_snapshots(client: TestClient, database_session: Session,
-    recovery_alert: Alert, monkeypatch: pytest.MonkeyPatch, wrong: bool) -> None:
+    recovery_alert: Alert, monkeypatch: pytest.MonkeyPatch, version: dict, wrong: bool) -> None:
     from src.services import recovery
     business = CmdbBusiness(id=str(uuid4()), code='recovery', name='DEMO')
     application = CmdbApplication(id=str(uuid4()), business_id=business.id, code='recovery', name='DEMO')
@@ -108,9 +115,9 @@ def test_probe_context_and_immutable_safe_snapshots(client: TestClient, database
     snapshot = {key: getattr(probe, key) for key in ('name', 'url', 'method', 'expected_status', 'timeout_seconds')}
     for seconds in (1, 30, 59):
         database_session.add(HttpProbeRun(id=str(uuid4()), probe_id=probe.id, asset_id=recovery_alert.asset_id,
-            business_id=business.id, application_id=application.id, service_id='wrong' if wrong else service.id,
+            business_id=business.id, application_id=application.id, service_id='wrong' if wrong and not version else service.id,
             api_id=None, status='healthy', http_status=200, latency_ms=10, error_code=None,
-            config_snapshot=snapshot,
+            config_snapshot={**snapshot, **version},
             operator_username='test', trace_id=str(uuid4()), checked_at=origin + timedelta(seconds=seconds)))
     database_session.commit()
     monkeypatch.setattr(recovery, 'utc_now', lambda: origin + timedelta(seconds=60))

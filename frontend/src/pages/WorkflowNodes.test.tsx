@@ -22,6 +22,16 @@ it('only collects the receipt for this run without manual success', () => {
   expect(send).toHaveBeenCalledWith({ action: 'collect', step_id: 'app' });
 });
 
+it('allows explicitly switching a manual definition to automatic receipt checking', () => {
+  const save = vi.fn();
+  render(<WorkflowEditor source={item} scope="qa" submit={save} close={vi.fn()} disabled={false} busy={false} />);
+  const option = screen.getByRole('checkbox', { name: '自动核对节点回执' });
+  expect(option).not.toBeChecked();
+  fireEvent.click(option);
+  fireEvent.click(screen.getByRole('button', { name: '保存流程' }));
+  expect(save.mock.calls[0][0].steps[0].task.auto_collect).toBe(true);
+});
+
 it('only saves an explicitly named business alias', () => {
   const save = vi.fn();
   render(<WorkflowEditor source={item} scope="qa" submit={save} close={vi.fn()} disabled={false} busy={false} />);

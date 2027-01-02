@@ -54,6 +54,8 @@ export function useWorkflows(scope: string) {
   const key = [workflowDomain, scope, 'item', id];
   const detail = useResource(key, signal => getWorkflowData<Workflow>(`/${id}`, signal), {
     ...policy, enabled: !!id && draft === undefined,
+    pollMs: value => value?.run?.status === 'waiting' && value.steps.some(step =>
+      step.task?.auto_collect && value.run?.states[step.id] === 'ready') ? 5000 : 0,
   });
   const item = detail.data;
   const refresh = () => { void list.refresh(); void detail.refresh(); };

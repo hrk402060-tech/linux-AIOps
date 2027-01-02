@@ -11,11 +11,13 @@ import { usePageState, useResource } from '../hooks/useResource';
 import { usePagedResource } from '../hooks/usePagedResource';
 import { ResourceFailure } from '../components/ResourceFailure';
 import { ProbeScheduleEditor, ScheduleCell } from './ProbeSchedule';
+import { ProbeTargets, EndpointResults } from './ProbeTargets';
 
 type HistoryTarget = Pick<HttpProbe, 'id' | 'name'>;
 
 const errorLabels: Record<string, string> = { timeout: '超时', tls_error: 'TLS 校验失败', connection_error: '连接失败',
-  dns_unavailable: '域名解析失败或超时', http_status_mismatch: 'HTTP 状态不符合预期' };
+  dns_unavailable: '域名解析失败或超时', http_status_mismatch: 'HTTP 状态不符合预期',
+  endpoint_failed: '有地址未通过', capacity: '拨测繁忙' };
 const currentLabels = {
   healthy: { text: '通过', color: 'green' }, failed: { text: '失败', color: 'red' },
   stale: { text: '已过期', color: 'gold' }, disabled: { text: '已停用' },
@@ -66,7 +68,8 @@ function ProbeHistory({ target, scope }: { target: HistoryTarget; scope: string 
         { title: '操作人', width: 120, render: (_, item) => <div>{item.operator_username}
           {item.config_snapshot?.trigger === 'schedule' && <div><Tag>定时</Tag></div>}</div> },
         { title: '证据', render: (_, item) => <div style={{ overflowWrap: 'anywhere' }}>{item.method} {item.url}
-          {item.config_snapshot?.address && <div>资产 IP：{item.config_snapshot.address}</div>}
+          {item.config_snapshot?.endpoints ? <EndpointResults items={item.config_snapshot.endpoints} />
+            : item.config_snapshot?.address && <div>资产 IP：{item.config_snapshot.address}</div>}
           <div>trace: {item.trace_id}</div><div>service: {item.service_id} · asset: {item.asset_id}</div></div>, width: 260 },
       ]} />}
   </>;
@@ -109,7 +112,13 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
   const [form] = Form.useForm<ProbeCreate>();
   const [messageApi, contextHolder] = message.useMessage();
   const serviceId = Form.useWatch('service_id', form);
+  const assetId = Form.useWatch('asset_id', form);
+  const targets = Form.useWatch('targets', form);
   const service = services.find((item) => item.id === serviceId);
+  useEffect(() => {
+    setOpen(false);
+    form.resetFields();
+  }, [form, scope]);
   const fail = (value: unknown) => setError(value instanceof Error ? value.message : '拨测请求失败');
   const loadPolicy = async () => {
     const request = ++policyRequest.current;
@@ -173,7 +182,10 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     <ResourceFailure title="拨测目标" {...list} error={denied ? new Error('无权查看拨测数据') : list.error} retained={!!list.data} />
     {list.loading && <Skeleton active aria-label="正在读取拨测目标" />}
     {list.data ? <div className="table-frame probes-table-frame"><Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1450 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
-      { title: '目标 / 服务', width: 200, render: (_, item: ProbeRow) => <div><strong>{item.name}</strong><div>{item.service_name} · {item.asset_name}</div></div> },
+      { title: '目标 / 服务', width: 200, render: (_, item: ProbeRow) => <div><strong>{item.name}</strong>
+        <div>{item.service_name} · {item.asset_name}</div>
+        {item.targets && <Tag>{item.targets.kind === 'vip' ? '负载均衡 VIP' : '多服务器域名'} · {item.targets.count} 个地址</Tag>}
+      </div> },
       { title: '地址', dataIndex: 'url', width: 300, render: (value: string) => <span style={{ overflowWrap: 'anywhere' }}>{value}</span> },
       { title: '规则', width: 110, render: (_, item) => `${item.method} → ${item.expected_status}` },
       { title: '当前状态', width: 130, render: (_, item) => currentTag(item) },
@@ -181,20 +193,28 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
       { title: '执行时间', width: 170, render: (_, item) => item.latest_result ? time(item.latest_result.checked_at) : '—' },
       { title: '检查计划', width: 190, render: (_, item) => <ScheduleCell plan={item.schedule} /> },
       { title: '操作', width: 210, render: (_, item) => <Space>
-        <Tooltip title="人工检查"><Button aria-label={`检查 ${item.name}`} icon={<Play size={15} />} loading={busy === item.id} disabled={readOnly || !canProbe || !item.enabled || Boolean(busy)} onClick={() => void run(item)} /></Tooltip>
+        <Tooltip title="人工检查"><Button aria-label={`检查 ${item.name}`} icon={<Play size={15} />} loading={busy === item.id} disabled={readOnly || !canProbe || !item.enabled || Boolean(busy) || (!!item.targets && !isAdmin)} onClick={() => void run(item)} /></Tooltip>
         <Tooltip title="检查历史"><Button aria-label={`历史 ${item.name}`} icon={<History size={15} />} onClick={() => void readHistory(item)} /></Tooltip>
         {isAdmin && !readOnly && !denied && <Tooltip title="定时拨测"><Button aria-label={`定时 ${item.name}`}
           disabled={Boolean(busy) || !item.enabled} icon={<Clock3 size={15} />} onClick={() => setEditor({ row: item, scope })} /></Tooltip>}
-        <Button size="small" disabled={readOnly || Boolean(busy)} onClick={() => void toggle(item)}>{item.enabled ? '停用' : '启用'}</Button>
+        <Button size="small" disabled={readOnly || Boolean(busy) || (!!item.targets && !isAdmin)} onClick={() => void toggle(item)}>{item.enabled ? '停用' : '启用'}</Button>
       </Space> },
     ]} /></div> : null}
     <Modal title="新增拨测目标" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
-      <Form form={form} layout="vertical" initialValues={{ method: 'HEAD', expected_status: 200, timeout_seconds: 5 }} onFinish={(payload) => void save(payload)}>
+      <Form form={form} layout="vertical" initialValues={{ method: 'HEAD', expected_status: 200, timeout_seconds: 5 }}
+        onValuesChange={(changed: Partial<ProbeCreate>) => {
+          if (changed.service_id || changed.asset_id) form.setFieldValue('targets', undefined);
+          else if (!('targets' in changed) && targets?.kind === 'vip' && targets.approved) {
+            form.setFieldValue('targets', { ...targets, approved: false });
+          }
+        }}
+        onFinish={(payload) => void save(payload)}>
         <Form.Item name="name" label="目标名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
         <Form.Item name="service_id" label="目录服务" rules={[{ required: true }]}><Select options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} onChange={() => form.setFieldsValue({ asset_id: undefined, api_id: null })} /></Form.Item>
         <Form.Item name="asset_id" label="承载服务器" rules={[{ required: true }]}><Select options={(service?.assets ?? []).filter((item) => item.status === 'active').map((item) => ({ value: item.asset_id, label: `${item.asset_name} · ${item.asset_host}` }))} /></Form.Item>
-        <Form.Item name="api_id" label="关联 API"><Select allowClear options={(service?.apis ?? []).filter((item) => item.lifecycle_status === 'active' && ['GET', 'HEAD'].includes(item.http_method)).map((item) => ({ value: item.id, label: `${item.name} · ${item.http_method} ${item.path}` }))} onChange={(value) => { const api = service?.apis.find((item) => item.id === value); if (api) form.setFieldValue('method', api.http_method); }} /></Form.Item>
-        <Form.Item name="url" label="完整 URL（IP 或仅解析到承载服务器的域名）" rules={[{ required: true }]}><Input placeholder="https://orders.example.org/health" maxLength={1000} /></Form.Item>
+        <Form.Item name="api_id" label="关联 API" rules={[{ required: !!targets, message: '请关联已登记的健康 API' }]}><Select allowClear options={(service?.apis ?? []).filter((item) => item.lifecycle_status === 'active' && ['GET', 'HEAD'].includes(item.http_method)).map((item) => ({ value: item.id, label: `${item.name} · ${item.http_method} ${item.path}` }))} onChange={(value) => { const api = service?.apis.find((item) => item.id === value); if (api) form.setFieldValue('method', api.http_method); }} /></Form.Item>
+        <Form.Item name="url" label="完整 URL（IP 或业务域名）" rules={[{ required: true }]}><Input placeholder="https://orders.example.org/health" maxLength={1000} /></Form.Item>
+        {isAdmin && <ProbeTargets primary={assetId} assets={service?.assets ?? []} />}
         <Form.Item name="method" label="方法"><Select options={[{ value: 'HEAD' }, { value: 'GET' }]} /></Form.Item>
         <Space><Form.Item name="expected_status" label="预期 HTTP 状态" rules={[{ required: true }]}><InputNumber min={200} max={599} /></Form.Item><Form.Item name="timeout_seconds" label="超时（秒）" rules={[{ required: true }]}><InputNumber min={1} max={5} /></Form.Item></Space>
         <Button htmlType="submit" type="primary" loading={saving} disabled={readOnly || !canProbe}>保存目标</Button>

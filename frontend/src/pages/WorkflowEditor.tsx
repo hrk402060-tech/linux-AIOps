@@ -30,7 +30,7 @@ function StepEditor({ steps, current, change, scope }: {
         onChange={kind => change(kind === 'asset_group'
           ? { kind, task: undefined, asset_ids: [], group_name: '', when: 'success' }
           : { kind, asset_ids: undefined, group_name: undefined,
-            task: kind === 'distributed' ? { kind: 'business', pool: '', alias: '' } : undefined })} /></label>
+            task: kind === 'distributed' ? { kind: 'business', pool: '', alias: '', auto_collect: true } : undefined })} /></label>
     </div>
     {current.kind === 'asset_group' && <GroupSelector scope={scope} step={current} change={change} />}
     {current.task && <div className="wf-fields">
@@ -42,6 +42,8 @@ function StepEditor({ steps, current, change, scope }: {
       <label>业务别名<Input aria-label="业务别名" maxLength={48} value={current.task.alias}
         onChange={e => change({ task: { ...current.task!, alias: e.target.value } })} /></label>
     </div>}
+    {current.task && <Checkbox checked={current.task.auto_collect ?? false} onChange={e =>
+      change({ task: { ...current.task!, auto_collect: e.target.checked } })}>自动核对节点回执</Checkbox>}
     <fieldset className="wf-depends"><legend>前置任务</legend>
       {steps.map((step, i) => step !== current && <Checkbox key={step.id} aria-label={`前置步骤 ${i + 1}`}
         checked={depends.includes(step.id)} onChange={event => {

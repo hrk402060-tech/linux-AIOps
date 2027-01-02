@@ -185,4 +185,27 @@ describe('TerminalConsole disconnect', () => {
     await expect(second).rejects.toThrow('终端已关闭');
     expect(transfer.current).toBeNull();
   });
+
+  it('keeps directory frames out of the terminal and binds them to the active request', async () => {
+    const transfer: { current: Transfer | null } = { current: null };
+    const output = vi.fn();
+    const view = render(<TerminalConsole asset={asset} ticket={ticket} onStateChange={vi.fn()}
+      onOutput={output} transfer={transfer} />);
+    const socket = TestSocket.instances[0];
+    const receive = (data: object) => act(() => { socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) })); });
+    expect(transfer.current?.block).toBeUndefined();
+    receive({ type: 'connected', files: true, blocks: true });
+    const list = transfer.current!.block!({ action: 'list', page: 1 });
+    const frame = JSON.parse(socket.send.mock.calls.at(-1)?.[0]);
+    expect(frame).toMatchObject({ type: 'file', direction: 'blocks', action: 'list', page: 1 });
+    receive({ type: 'file_block', id: 'old', result: { entries: [], total: 0 } });
+    const result = { entries: [{ name: 'sample.bin', size: 17 }], total: 1 };
+    receive({ type: 'file_block', id: frame.id, result });
+    await expect(list).resolves.toEqual(result);
+    expect(output).not.toHaveBeenCalled();
+    expect(terminalInput.write).not.toHaveBeenCalled();
+    const read = transfer.current!.block!({ action: 'stat', name: 'sample.bin' });
+    view.unmount();
+    await expect(read).rejects.toThrow('终端已关闭');
+  });
 });

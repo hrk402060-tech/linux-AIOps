@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Modal, Radio, Space, Table, Tag } from 'antd';
+import { Alert, Button, Checkbox, Modal, Radio, Space, Switch, Table, Tag } from 'antd';
 import { ArrowLeft, Plus, RefreshCw, Server } from 'lucide-react';
 import type { PatchAdvice } from '../api/patches';
 import { getFleet, getFleetHistory, submitFleet, type CreateFleet, type FleetCommand, type FleetSummary } from '../api/patchFleets';
@@ -10,6 +10,7 @@ import { denyResource, resourceGeneration } from '../hooks/resourceStore';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import type { BatchAuthority } from './PatchBatch';
 import { PatchWave, stage } from './PatchWave';
+import { PoolPicker, useControls } from './ControlPool';
 
 type Advice = Pick<PatchAdvice, 'asset_name' | 'asset_id' | 'package_name' | 'batch_packages' | 'id' | 'cve_id'>;
 type Props = { rows: Advice[]; approvals: Map<string, BatchAuthority>; disabled: boolean };
@@ -79,6 +80,10 @@ function History({ disabled, show }: { disabled: boolean; show: (id: string) => 
 
 function Panel({ rows, approvals, disabled }: Props) {
   const [uid, setUid] = useState('');
+  const [remote, setRemote] = useState(false);
+  const [pool, setPool] = useState<string>();
+  const control = useControls(remote && !!uid);
+  const unavailable = remote && !control.pools.some(entry => entry.value === pool);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
   const pending = useRef<AbortController>();
@@ -96,7 +101,10 @@ function Panel({ rows, approvals, disabled }: Props) {
     setIssue(''); setBusy(true);
     try {
       const result = await submitFleet(uid, body, signal.signal);
-      if (live()) setUid(result.id);
+      if (live()) {
+        setUid(result.id);
+        if (uid) void detail.refresh();
+      }
     } catch (error) {
       if (!live()) return;
       if (error instanceof ApiError && [401, 403].includes(error.status)) denyResource('patches', error);
@@ -110,7 +118,7 @@ function Panel({ rows, approvals, disabled }: Props) {
       if (live()) setBusy(false);
     }
   };
-  const show = (id: string) => { setUid(id); setIssue(''); };
+  const show = (id: string) => { setUid(id); setIssue(''); setPool(undefined); setRemote(false); };
   const locked = disabled || busy;
   const value = detail.data;
   return <div style={{ display: 'grid', gap: 14, gridTemplateColumns: 'minmax(0, 1fr)' }}>
@@ -123,8 +131,16 @@ function Panel({ rows, approvals, disabled }: Props) {
           onClick={() => void detail.refresh()} />
       </Space>
       {detail.error && <Alert type="error" message={detail.error.message} />}
+      {value?.id === uid && !['complete', 'rolled_back', 'uncertain'].includes(value.state) && <Space wrap>
+        <Switch aria-label="使用受信节点池" checked={remote} disabled={locked || ['checking', 'running'].includes(value.state)}
+          onChange={checked => { setRemote(checked); setPool(undefined); }} />
+        <span>{remote ? '受信节点池' : '本机处理'}</span>
+        {remote && <PoolPicker control={control} disabled={locked || ['checking', 'running'].includes(value.state)}
+          pool={pool} onChange={setPool} />}
+      </Space>}
       {value && value.id === uid && <PatchWave key={`${uid}/${value.version}`} fleet={value}
-        disabled={locked || detail.refreshing || !!detail.error} submit={command => void send(command)} />}
+        disabled={locked || detail.refreshing || !!detail.error || (unavailable && !value.stalled)}
+        submit={command => void send(remote && command.action !== 'freeze' ? { ...command, pool } : command)} />}
     </> : <>
       <Selection rows={rows} approvals={approvals} disabled={locked} create={body => void send(body)} />
       <History disabled={locked} show={show} />

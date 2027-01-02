@@ -12,10 +12,10 @@ from src.models.asset import Asset, AssetLifecycleStatus
 from src.models.cmdb import CmdbApplication, CmdbBusiness, CmdbChangeAudit, CmdbLifecycle, CmdbService, CmdbServiceApi, CmdbServiceAsset, ServiceAssetStatus
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.schemas.probes import ProbeCreate
-from src.services import probe_plans
+from src.services import probe_plans, probe_targets
 from src.services.observability import DEFAULT_MONITORING_INTERVAL_SECONDS, freshness_threshold_seconds
 from src.services.observability_evidence import evaluate_probe_evidence, get_latest_probe_runs
-from src.services.probe_access import require_context, scope_context
+from src.services.probe_access import ProbeAccessError, require_context, scope_context
 from src.services.probe_http import DnsUnavailable, check_http, validate_url
 
 logger = logging.getLogger(__name__)
@@ -82,13 +82,19 @@ def serialize_probe(
 
 def create_probe(
     session: Session, payload: ProbeCreate, operator: str, allowed_cidrs: str = "",
-    visible_asset_ids: set[str] | None = None,
+    visible_asset_ids: set[str] | None = None, *, target_owner: str | None = None,
 ) -> dict[str, object]:
     require_context(session, payload.service_id, payload.asset_id, payload.api_id, visible_asset_ids)
     _, _, _, asset = _context(session, payload.service_id, payload.asset_id, payload.api_id)
-    validate_url(payload.url, asset.host, allowed_cidrs)
     _validate_api(session, payload.api_id, payload.url, payload.method)
-    probe = HttpProbe(id=str(uuid4()), **payload.model_dump(), operator_username=operator, status="active")
+    probe = HttpProbe(id=str(uuid4()), **payload.model_dump(exclude={"targets"}),
+                      operator_username=operator, status="active")
+    if payload.targets:
+        if not target_owner or visible_asset_ids is not None:
+            raise ProbeAccessError("需要全资产管理员批准")
+        probe_targets.approve(session, probe, payload.targets, target_owner, allowed_cidrs)
+    else:
+        validate_url(payload.url, asset.host, allowed_cidrs)
     session.add(probe)
     _audit(session, probe, "create", operator, str(uuid4()), payload.model_dump())
     _commit(session)
@@ -155,11 +161,12 @@ def list_probes(
     ).all()
     latest = get_latest_probe_runs(session, [row[0].id for row in rows], visible_asset_ids)
     plans = probe_plans.summaries(session, [row[0].id for row in rows])
+    groups = probe_targets.summaries(session, [row[0].id for row in rows])
     now = datetime.now(timezone.utc)
     threshold = timedelta(seconds=freshness_threshold_seconds(monitoring_interval_seconds))
     return {
         "items": [{**_listed_probe(row, latest.get(row[0].id), now, threshold),
-                   "schedule": plans.get(row[0].id)} for row in rows],
+                   "schedule": plans.get(row[0].id), "targets": groups.get(row[0].id)} for row in rows],
         "total": total,
     }
 
@@ -170,6 +177,8 @@ def get_probe(
     probe = session.get(HttpProbe, probe_id)
     if probe is None:
         raise LookupError("Probe not found")
+    if probe_id.startswith(probe_targets.GROUP) and visible_asset_ids is not None:
+        raise ProbeAccessError("多地址和负载均衡历史需要全部资产的查看权限")
     require_context(session, probe.service_id, probe.asset_id, probe.api_id, visible_asset_ids)
     return probe
 
@@ -197,8 +206,12 @@ def measure(
     snapshot.update(address=asset.host, trigger="schedule" if scheduled_address is not None else "manual")
     started = time.monotonic()
     try:
-        address = validate_url(probe.url, asset.host, allowed_cidrs)
-        result = check_http(probe.url, probe.method, probe.expected_status, probe.timeout_seconds, address)
+        if probe.id.startswith(probe_targets.GROUP):
+            addresses = probe_targets.approved(session, probe, allowed_cidrs)
+            result = probe_targets.execute(probe, addresses, check_http, snapshot)
+        else:
+            address = validate_url(probe.url, asset.host, allowed_cidrs)
+            result = check_http(probe.url, probe.method, probe.expected_status, probe.timeout_seconds, address)
     except DnsUnavailable:
         result = {"status": "error", "http_status": None, "error_code": "dns_unavailable",
                   "latency_ms": int((time.monotonic() - started) * 1000)}
@@ -252,7 +265,10 @@ def configure_schedule(
         _, _, _, asset = _context(session, probe.service_id, probe.asset_id, probe.api_id)
         _validate_api(session, probe.api_id, probe.url, probe.method)
         address = asset.host
-        validate_url(probe.url, address, allowed)
+        if probe.id.startswith(probe_targets.GROUP):
+            probe_targets.approved(session, probe, allowed)
+        else:
+            validate_url(probe.url, address, allowed)
     plan = probe_plans.save(session, probe_id, form, operator_id, operator, address)
     _audit(session, probe, "schedule", operator, str(uuid4()), plan.public())
     _commit(session)

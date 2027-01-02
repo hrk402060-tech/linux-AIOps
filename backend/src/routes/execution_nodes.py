@@ -14,6 +14,7 @@ from src.auth import AuthPrincipal, require_system_admin
 from src.database import get_session
 from src.schemas.execution_nodes import AgentPoll, Complete, Dispatch, Lease, Register
 from src.services import execution_nodes as service
+from src.services import control_queue
 
 
 class PrivateRoute(APIRoute):
@@ -93,3 +94,15 @@ def renew(form: Lease, db: Session = Depends(get_session), token: str = Depends(
 @router.post("/agent/complete")
 def complete(form: Complete, db: Session = Depends(get_session), token: str = Depends(machine)) -> dict | None:
     return service.handle(db, token, form)
+
+
+@router.get("/control", dependencies=[Depends(admin)])
+def controls(db: Session = Depends(get_session)) -> dict:
+    return control_queue.history(db)
+
+
+@router.post("/control/reviews", status_code=202)
+def review(form: control_queue.Review, request: Request, db: Session = Depends(get_session),
+           actor: AuthPrincipal = Depends(admin)) -> dict:
+    session_id, _, revision = request.state.read_scope
+    return control_queue.review(db, actor, form, session_id, revision)

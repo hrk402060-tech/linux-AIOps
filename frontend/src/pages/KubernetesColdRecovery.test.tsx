@@ -70,8 +70,15 @@ describe('整集群冷备与登记记录', { timeout: 25_000 }, () => {
     expect(entry.getByText(/停写/)).toBeVisible();
     expect(entry.getByText(/自动接管/)).toHaveTextContent('写入栅栏');
     expect(entry.getByText(/不停机迁移/)).toHaveTextContent('协作式对象卷');
+    expect(entry.getByText('增量复制与回切')).toBeVisible();
+    expect(entry.getByText('在线磁盘迁移')).toBeVisible();
     expect(entry.getByText(/continuity_run.py check/)).toBeVisible();
     expect(entry.getByText(/continuity_run.py run/)).toHaveTextContent('--confirm "$BATCH_ID"');
+    fireEvent.click(entry.getByText('增量复制与回切'));
+    expect(entry.getByText(/continuity_run.py run/)).toHaveTextContent('--expect-mode cycle');
+    fireEvent.click(entry.getByText('在线磁盘迁移'));
+    expect(entry.getByText(/continuity_run.py check/)).toHaveTextContent('--expect-mode mirror');
+    expect(entry.getByText(/continuity_run.py run/)).toHaveTextContent('--expect-mode mirror');
     expect(entry.queryByRole('textbox')).toBeNull();
     expect(http).toHaveBeenCalledTimes(2);
   });

@@ -13,6 +13,7 @@ export type FleetHost = {
 export type Fleet = FleetSummary & { hosts: FleetHost[] };
 export type CreateFleet = { id: string; groups: string[][]; size: number };
 export type FleetCommand = {
+  pool?: string;
   version: number; action: 'preview' | 'execute' | 'rollback' | 'freeze'; confirmation?: string; reason?: string;
 };
 const root = '/api/v1/patches/fleets';

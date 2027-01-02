@@ -14,6 +14,7 @@ from continuity_contract import Object, count, digest, encode, fields, identifie
 from continuity_volume_media import publish, regular, sync
 import continuity_live
 import continuity_atomic
+import continuity_mirror
 
 COMMON = "batch_id cluster_id cluster_revision approved_at expires_at output timeout_seconds mode "
 ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, IndexError, AttributeError,
@@ -21,6 +22,7 @@ ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, IndexError, At
 MESSAGES = {
     "approval not active": "审批尚未生效或已过期",
     "batch confirmation required": "请核对批次确认编号",
+    "operation does not match": "所选操作与清册模式不符",
     "file size or independent digest mismatch": "请核对清册大小和独立摘要",
     "fresh batch directory required": "批次输出路径无效或已存在",
     "private job parent required": "输出父目录须禁止组或其他用户写入",
@@ -51,9 +53,11 @@ def active(plan: Object) -> None:
 def validate(plan: Object) -> Path:
     require(sys.platform == "linux", "Linux required")
     modes = {"cluster": "archive inventory_sha256 cluster_uid machines workloads claims", "volumes": "source target",
+             "mirror": "vm_uid qmp pid mapping mapping_sha256 speed_mib disks",
              "atomic": "catalog group_id generation source target",
              "takeover": "recovery recovery_sha256 receipt_sha256 source_id target_id gateway generation "
                          "checkpoint failures interval_seconds marker_sha256"}
+    modes["cycle"] = modes["takeover"] + " stream returns"
     require(plan["mode"] in modes, "unknown mode")
     extra = modes[plan["mode"]]
     fields(plan, COMMON + extra)
@@ -65,7 +69,9 @@ def validate(plan: Object) -> Path:
     regular(output.parent)
     require(output.name == plan["batch_id"] and not os.path.lexists(output), "fresh batch directory required")
     require(not output.parent.stat().st_mode & 0o022, "private job parent required")
-    if plan["mode"] == "atomic":
+    if plan["mode"] == "mirror":
+        continuity_mirror.validate(plan)
+    elif plan["mode"] == "atomic":
         continuity_atomic.validate(plan, output)
     elif plan["mode"] == "volumes":
         continuity_live.validate(plan, output)
@@ -84,15 +90,19 @@ def validate(plan: Object) -> Path:
 def execute(plan: Object, pin: str, output: Path, check: bool) -> Object:
     common = {key: plan[key] for key in ("mode", "batch_id", "cluster_id", "cluster_revision")}
     common["manifest_sha256"] = pin
-    if plan["mode"] in ("cluster", "takeover"):
+    if plan["mode"] in ("cluster", "takeover", "cycle"):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
         try:
             if plan["mode"] == "cluster":
                 import continuity_libvirt as runner
+            elif plan["mode"] == "cycle":
+                import continuity_cycle as runner
             else:
                 import continuity_takeover as runner
         finally:
             del sys.path[0]
+    elif plan["mode"] == "mirror":
+        runner = continuity_mirror
     elif plan["mode"] == "atomic":
         runner = continuity_atomic
     else:
@@ -135,11 +145,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=("check", "run"))
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--expect-mode", choices=("cluster", "volumes", "atomic", "takeover", "cycle", "mirror"))
     parser.add_argument("--confirm")
     args = parser.parse_args(argv)
     os.umask(0o077)
     try:
         plan = load(args.manifest, args.manifest_sha256)
+        require(not args.expect_mode or plan["mode"] == args.expect_mode, "operation does not match")
         output = validate(plan)
         check = args.action == "check"
         require(args.confirm == (None if check else plan["batch_id"]), "batch confirmation required")

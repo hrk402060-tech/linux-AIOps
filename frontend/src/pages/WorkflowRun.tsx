@@ -23,6 +23,7 @@ function Actions({ item, scope, run, disabled, send }: Controls & { item: Workfl
     if (step.task) return <div className="wf-action" key={step.id}>
       <div style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
         <strong>{step.label} · {businessKinds[step.task.kind]}</strong>
+        {step.task.auto_collect && <div>等待自动核对</div>}
         <div>{step.task.pool} / {step.task.alias} · {run.jobs?.[step.id]}</div>
       </div>
       <Button icon={<Check size={14} />} disabled={disabled || !run.jobs?.[step.id]}
