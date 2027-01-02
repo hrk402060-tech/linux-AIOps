@@ -16,7 +16,7 @@ button.wf-node, .wf-select:enabled { cursor: pointer; }
 .wf-main, .wf-editor, .wf-run { min-width: 0; }
 .wf-run h3 { margin: 0; font-size: 16px; }
 .wf-editor, .wf-run { display: grid; gap: 14px; align-content: start; overflow-wrap: anywhere; }
-.wf-editor > label, .wf-fields label { display: grid; gap: 6px; min-width: 0; }
+.wf-editor > label:not(.ant-checkbox-wrapper), .wf-fields label:not(.ant-checkbox-wrapper) { display: grid; gap: 6px; min-width: 0; }
 .wf-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .wf-depends { display: flex; flex-wrap: wrap; gap: 8px 14px; border: none; margin: 0; padding: 0; min-width: 0; }
 .wf-depends legend { padding: 0; margin-bottom: 6px; }
