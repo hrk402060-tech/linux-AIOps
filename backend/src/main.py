@@ -72,6 +72,7 @@ from src.services import knowledge
 from src.services import knowledge_backfill
 from src.services.knowledge_sync import configure_sources, run_scheduler
 from src.services.monitoring import run_scheduler as run_monitoring_scheduler
+from src.services.probe_schedule import run_scheduler as run_probe_scheduler
 from src.services.terminal_connections import TerminalConnectionRegistry
 from src.services.terminal_tickets import TerminalTicketRegistry
 from src.services import terminal_sessions
@@ -129,6 +130,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stop_event, application.state.scheduler_health,
         ))
         application.state.scheduler_tasks = {"monitoring": monitoring_scheduler, "knowledge": scheduler}
+        probe_scheduler = asyncio.create_task(run_probe_scheduler(
+            session_factory, runtime_settings.probe_allowed_cidrs, stop_event,
+        ))
         scan_schedule_scheduler = asyncio.create_task(run_scan_schedule_scheduler(
             session_factory, application.state.credential_vault, stop_event,
         ))
@@ -154,7 +158,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if data_scheduler is not None:
                 await data_scheduler
             await asyncio.gather(
-                scheduler, monitoring_scheduler, scan_schedule_scheduler, notification_scheduler, settings_refresh,
+                scheduler, monitoring_scheduler, scan_schedule_scheduler, probe_scheduler,
+                notification_scheduler, settings_refresh,
             )
 
     application = FastAPI(

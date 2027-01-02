@@ -13,9 +13,12 @@ from src.services.automation_engine import WorkflowConflict, transition
 
 PREFIX = "automation.plan."
 BRANCH_PREFIX = "automation.branch."
+NODE_PREFIX = "automation.distributed."
 
 
 def _plan_key(item: Definition) -> str:
+    if any(step.task for step in item.steps):
+        return f"{NODE_PREFIX}{item.id}"
     return f"{BRANCH_PREFIX if guarded(item.steps) else PREFIX}{item.id}"
 
 
@@ -25,7 +28,7 @@ def _history_key(item: Workflow, number: int) -> str:
 
 def _row(db: Session, identifier: UUID, lock: bool = False) -> PlatformSetting | None:
     query = select(PlatformSetting).where(PlatformSetting.key.in_([
-        f"{PREFIX}{identifier}", f"{BRANCH_PREFIX}{identifier}",
+        f"{PREFIX}{identifier}", f"{BRANCH_PREFIX}{identifier}", f"{NODE_PREFIX}{identifier}",
     ]))
     if lock:
         query = query.with_for_update().execution_options(populate_existing=True)
@@ -52,7 +55,7 @@ def decode(row: PlatformSetting) -> Workflow:
 
 
 def listing(db: Session, limit: int, offset: int) -> dict[str, object]:
-    scope = or_(PlatformSetting.key.startswith(PREFIX), PlatformSetting.key.startswith(BRANCH_PREFIX))
+    scope = or_(*(PlatformSetting.key.startswith(key) for key in (PREFIX, BRANCH_PREFIX, NODE_PREFIX)))
     rows = db.scalars(select(PlatformSetting).where(scope).order_by(
         PlatformSetting.updated_at.desc(), PlatformSetting.key.desc(),
     ).offset(offset).limit(limit))

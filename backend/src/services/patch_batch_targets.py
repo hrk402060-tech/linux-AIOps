@@ -26,6 +26,7 @@ class Batch:
     findings: list[Finding]
     cases: dict[str, Case]
     rollback_id: str | None
+    fleet_id: str | None = None
 
     @property
     def ids(self) -> str:
@@ -114,12 +115,13 @@ def receipt(asset: Asset, item: Finding, case: Case) -> patch_history.Event | No
 
 def resolve(
     session: Session, principal: AuthPrincipal, ids: list[str], rollback_id: str | None, *, reserved: str | None = None,
+    fleet_id: str | None = None,
 ) -> Batch:
     asset_id = session.scalar(select(Finding.asset_id).where(Finding.id == ids[0]))
     if not asset_id:
         raise HTTPException(409, _STALE)
     asset_access.require_asset(session, principal, asset_id, ssh=True)
-    batch = Batch(*_lock(session, asset_id, ids), rollback_id)
+    batch = Batch(*_lock(session, asset_id, ids), rollback_id, fleet_id)
     _require_latest(session, batch)
     for item in batch.findings:
         case = batch.cases.get(item.case_id or "")
@@ -134,7 +136,8 @@ def resolve(
                 raise HTTPException(409, _STALE)
         elif rollback_id:
             event = receipt(batch.asset, item, case)
-            if not event or event.get("batch_id") != rollback_id or event.get("batch_members") != batch.ids:
+            if (not event or event.get("batch_id") != rollback_id or event.get("batch_members") != batch.ids
+                    or event.get("fleet_id") != fleet_id):
                 raise HTTPException(409, _STALE)
         elif case.status != "open" or patch_history.latest_change(case, item):
             raise HTTPException(409, _STALE)
@@ -171,7 +174,7 @@ def overview(
             fields["batch_finding_ids"] = [row.id for row in members]
         for row in members:
             event = receipt(asset, row, case)
-            if event and event.get("batch_id"):
+            if event and event.get("batch_id") and not event.get("fleet_id"):
                 receipts[str(event["batch_id"])].append((item.id, row, event))
     for receipt_id, items in receipts.items():
         members = [item for _, item, _ in items]

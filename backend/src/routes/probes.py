@@ -5,7 +5,7 @@ from src.auth import AuthPrincipal, authenticated_operator, require_admin, requi
 from src.database import get_session
 from src.schemas.probe_policy import ProbePolicyResponse, ProbePolicyUpdate
 from src.schemas.probes import ProbeCreate, ProbeStatusUpdate
-from src.services import asset_access, probe_policy, probes
+from src.services import asset_access, probe_plans, probe_policy, probes
 from src.services.probe_access import ProbeAccessError
 
 router = APIRouter(prefix="/probes", tags=["probes"])
@@ -108,6 +108,22 @@ def run_probe(
             asset_access.visible_asset_ids(session, principal),
         )
     except (ValueError, LookupError, ProbeAccessError) as exc:
+        raise _error(exc) from exc
+
+
+@router.put("/{probe_id}/schedule")
+def configure_schedule(
+    probe_id: str, payload: probe_plans.Edit, request: Request,
+    principal: AuthPrincipal = Depends(require_system_admin), session: Session = Depends(get_session),
+) -> dict[str, object]:
+    if not principal.user_id or principal.auth_type != "session":
+        raise HTTPException(403, "设置定时拨测需要管理员登录会话")
+    try:
+        allowed = probe_policy.resolve_allowed_cidrs(session, request.app.state.runtime_settings.probe_allowed_cidrs)
+        return probes.configure_schedule(session, probe_id, payload, principal.user_id, principal.username, allowed)
+    except probe_plans.Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, LookupError) as exc:
         raise _error(exc) from exc
 
 

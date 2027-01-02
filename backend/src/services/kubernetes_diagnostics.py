@@ -11,12 +11,13 @@ from src.models.asset import Asset
 from src.models.diagnostic_grant import DiagnosticGrant
 from src.services import alert_diagnostics, diagnostic_grants, kubernetes_grants
 from src.services.crypto import CredentialCryptoError, CredentialVault
-from src.services.kubernetes_projection import project_list
+from src.schemas.kubernetes_grant import NODE_ACTION, valid_scope
+from src.services.kubernetes_projection import evidence_priority as _evidence_priority, project_list, project_node
 from src.services.kubernetes_transport import (
     FAILURE_CODES, KubernetesTransport, KubernetesTransportError, NAMESPACE, TOTAL_SECONDS, endpoint_target,
 )
 
-POLICY_VERSION = 'readonly-kubernetes-2026.11.30'
+POLICY_VERSION = 'readonly-kubernetes-2027.01.02'
 MAX_EVIDENCE_CHARS = 12000
 MAX_ITEMS = 150
 MAX_PAGES = 3
@@ -71,10 +72,10 @@ def _scope(asset: Asset, grant: DiagnosticGrant) -> tuple[list[str], list[str], 
     if grant.kind != 'kubernetes' or not isinstance(config, dict):
         raise KubernetesTransportError('invalid_configuration')
     actions, namespaces, endpoint = grant.action_ids, config.get('namespaces'), config.get('endpoint')
-    if (not isinstance(actions, list) or not 1 <= len(actions) <= 3
-        or any(not isinstance(action, str) or action not in ACTIONS for action in actions)
+    if (not isinstance(actions, list) or not 1 <= len(actions) <= 4
+        or any(not isinstance(action, str) or (action not in ACTIONS and action != NODE_ACTION) for action in actions)
         or len(set(actions)) != len(actions) or not isinstance(namespaces, list)
-        or not 1 <= len(namespaces) <= 3
+        or len(namespaces) > 3 or not valid_scope(actions, namespaces, config.get('node_names', []))
         or any(not isinstance(name, str) or not NAMESPACE.fullmatch(name) for name in namespaces)
         or len(set(namespaces)) != len(namespaces) or not isinstance(endpoint, str)):
         raise KubernetesTransportError('invalid_configuration')
@@ -84,7 +85,7 @@ def _scope(asset: Asset, grant: DiagnosticGrant) -> tuple[list[str], list[str], 
             raise ValueError('invalid')
     except ValueError:
         raise KubernetesTransportError('invalid_configuration') from None
-    return actions, namespaces, endpoint
+    return [action for action in actions if action != NODE_ACTION], namespaces, endpoint
 
 
 def _credentials(grant: DiagnosticGrant, vault: CredentialVault) -> tuple[str, str]:
@@ -126,12 +127,22 @@ def collect(
     try:
         authorize()
         actions, namespaces, endpoint = _scope(asset, grant)
-        groups = len(actions) * len(namespaces)
+        nodes = grant.kubernetes_config.get('node_names', [])
+        groups = len(actions) * len(namespaces) + len(nodes)
         observation.item_quota = MAX_ITEMS // groups
         observation.evidence_quota = (MAX_EVIDENCE_CHARS - METADATA_RESERVE) // groups
         token, ca_pem = _credentials(grant, vault)
         authorize()
         transport = KubernetesTransport(endpoint, ca_pem, token, deadline, authorize)
+        for i, name in enumerate(nodes):
+            authorize()
+            try:
+                row = project_node(transport.node(name), name)
+                authorize()
+                observation.store(f'{NODE_ACTION}:{i}', _ScopeEvidence('', [row]))
+                observation.items_read += 1
+            except KubernetesTransportError as exc:
+                observation.errors[f'{NODE_ACTION}:{i}'] = exc.code
         _observe(transport, actions, namespaces, observation, authorize)
         authorize()
     except (alert_diagnostics.DiagnosticAuthorizationRequired,
@@ -220,46 +231,6 @@ def _retain_rows(rows: list[dict[str, object]], budget: int) -> list[dict[str, o
     return retained
 
 
-def _evidence_priority(row: dict[str, object]) -> int:
-    if row['kind'] == 'Event':
-        return 2 if row.get('type') == 'Warning' else 0
-    if row['kind'] == 'Pod':
-        phase = row.get('phase')
-        if phase in ('Failed', 'Unknown'):
-            return 3
-        if phase == 'Pending' or (phase == 'Running' and (
-            _count(row, 'ready_containers') < _count(row, 'container_count')
-            or _condition_matches(row, ('Ready', 'ContainersReady'), ('False', 'Unknown'))
-        )):
-            return 2
-        return 1 if phase == 'Running' and _count(row, 'restarts') else 0
-    if (any(_count(row, field) > 0 for field in ('unavailableReplicas', 'numberUnavailable'))
-        or _replicas_below(row, 'readyReplicas', 'replicas')
-        or _replicas_below(row, 'numberReady', 'desiredNumberScheduled')
-        or _condition_matches(row, ('Available', 'Progressing'), ('False', 'Unknown'))
-        or _condition_matches(row, ('ReplicaFailure',), ('True',))):
-        return 2
-    return 0
-
-
-def _count(row: dict[str, object], name: str) -> int:
-    value = row.get(name)
-    return value if isinstance(value, int) else 0
-
-
-def _replicas_below(row: dict[str, object], ready: str, expected: str) -> bool:
-    # Kubernetes omits zero ready counts for some workload kinds.
-    return _count(row, ready) < _count(row, expected)
-
-
-def _condition_matches(row: dict[str, object], types: tuple[str, ...], states: tuple[str, ...]) -> bool:
-    conditions = row.get('conditions')
-    return isinstance(conditions, list) and any(
-        isinstance(condition, dict) and condition.get('type') in types and condition.get('status') in states
-        for condition in conditions
-    )
-
-
 def _summary(observation: _Observation) -> str:
     if not observation.evidence:
         return '只读 K8s 采集失败，需管理员人工排查。'
@@ -271,6 +242,9 @@ def _summary(observation: _Observation) -> str:
         if not _evidence_priority(row):
             break
         kind = row['kind']
+        if kind == 'Node':
+            hints.setdefault(kind, f"Node/{row['name']} ({row['reason']})")
+            continue
         category = kind if kind in ('Pod', 'Event') else 'Workload'
         target = row.get('involved_object', row)
         name = target['name']

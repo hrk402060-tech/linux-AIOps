@@ -169,7 +169,7 @@ def list_grants(
                         for item in list_actions()]}
 
 
-_ACTION_LABELS = {'kubernetes.pods': 'Pod 状态', 'kubernetes.workloads': '工作负载状态',
+_ACTION_LABELS = {'kubernetes.nodes': '节点就绪与压力', 'kubernetes.pods': 'Pod 状态', 'kubernetes.workloads': '工作负载状态',
                   'kubernetes.events': '事件摘要', 'linux.uptime': '运行时间与负载', 'linux.memory': '内存与 Swap',
                   'linux.filesystem': '磁盘使用', 'linux.inodes': 'inode 使用',
                   'linux.failed_units': '失败服务', 'linux.processes': '进程资源',

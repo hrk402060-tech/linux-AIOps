@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Alias = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")]
-Kind = Literal["host", "service", "archive"]
+Kind = Literal["host", "service", "archive", "business", "batch"]
 Error = Literal["not_configured", "unavailable", "timeout", "changed", "execution_failed"]
 
 
@@ -36,6 +36,8 @@ class Dispatch(Strict):
 class AgentPoll(Strict):
     services: list[Alias] = Field(default_factory=list, max_length=32)
     archives: list[Alias] = Field(default_factory=list, max_length=32)
+    businesses: list[Alias] = Field(default_factory=list, max_length=32)
+    batches: list[Alias] = Field(default_factory=list, max_length=32)
 
 
 class Node(Register):
@@ -61,13 +63,26 @@ class ArchiveResult(Strict):
     bytes: int = Field(ge=0, le=2**53 - 1, strict=True)
 
 
+class BusinessResult(Strict):
+    http_status: int = Field(strict=True, ge=100, le=599)
+    latency_ms: int = Field(strict=True, ge=0, le=900000)
+
+
+class BatchResult(Strict):
+    batch_state: Literal["ok", "failed", "stale"]
+    age_seconds: int = Field(strict=True, ge=0, le=2**53 - 1)
+
+
+Result = HostResult | ServiceResult | ArchiveResult | BusinessResult | BatchResult
+
+
 class Lease(Strict):
     id: UUID
     lease: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
 
 
 class Complete(Lease):
-    result: HostResult | ServiceResult | ArchiveResult | None = None
+    result: Result | None = None
     error: Error | None = None
 
     @model_validator(mode="after")
@@ -87,5 +102,5 @@ class Job(Dispatch):
     lease_hash: str | None = None
     deadline: datetime | None = None
     completed_at: datetime | None = None
-    result: HostResult | ServiceResult | ArchiveResult | None = None
+    result: Result | None = None
     error: str | None = None

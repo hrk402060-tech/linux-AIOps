@@ -14,7 +14,8 @@ from src.models.auth import User
 from src.models.cmdb import CmdbChangeAudit
 from src.models.platform_setting import PlatformSetting as Row
 from src.schemas.execution_nodes import (
-    AgentPoll, ArchiveResult, Complete, Dispatch, HostResult, Job, Lease, Node, Register, ServiceResult,
+    AgentPoll, ArchiveResult, BatchResult, BusinessResult, Complete, Dispatch, HostResult, Job, Lease, Node,
+    Register, ServiceResult,
 )
 from src.services import settings_repository
 
@@ -136,6 +137,12 @@ def manage(db: Session, actor: AuthPrincipal, command: str, uid: UUID, form: Reg
 
 def dispatch(db: Session, actor: AuthPrincipal, form: Dispatch) -> dict:
     lock(db)
+    job = enqueue(db, actor, form)
+    settings_repository.commit(db)
+    return public(job)
+
+
+def enqueue(db: Session, actor: AuthPrincipal, form: Dispatch) -> Job:
     key = LIVE + str(form.id)
     if db.get(Row, key) or db.get(Row, DONE + str(form.id)):
         raise HTTPException(409, "该任务已提交，请刷新核对")
@@ -146,8 +153,8 @@ def dispatch(db: Session, actor: AuthPrincipal, form: Dispatch) -> dict:
     job = Job(**form.model_dump(), created_at=now(), owner=actor.username, owner_id=str(actor.user_id))
     db.add(Row(key=key, value=job.model_dump_json(), updated_by=actor.username))
     audit(db, job.id, "dispatch", actor, kind=job.kind, pool=job.pool)
-    settings_repository.commit(db)
-    return public(job)
+    db.flush()
+    return job
 
 
 def cancel(db: Session, actor: AuthPrincipal, uid: UUID) -> dict:
@@ -187,7 +194,9 @@ def eligible(job: Job, node: Node) -> bool:
         return False
     if job.kind == "host":
         return True
-    names = node.capabilities.services if job.kind == "service" else node.capabilities.archives
+    caps = node.capabilities
+    names = {"service": caps.services, "archive": caps.archives, "batch": caps.batches,
+             "business": caps.businesses}[job.kind]
     return job.alias in names
 
 
@@ -238,7 +247,8 @@ def report(db: Session, node: Node, form: Lease) -> dict:
         job.deadline = now() + TTL
         save(row, job)
         return {"state": "running"}
-    schema = {"host": HostResult, "archive": ArchiveResult, "service": ServiceResult}[job.kind]
+    schema = {"host": HostResult, "archive": ArchiveResult, "service": ServiceResult,
+              "business": BusinessResult, "batch": BatchResult}[job.kind]
     if form.result is not None and not isinstance(form.result, schema):
         raise HTTPException(422, "结果与任务类型不匹配")
     job.result = form.result
@@ -247,6 +257,10 @@ def report(db: Session, node: Node, form: Lease) -> dict:
         error = "digest_mismatch"
     if isinstance(form.result, ServiceResult) and form.result.state != "active":
         error = "not_active"
+    if isinstance(form.result, BusinessResult) and not 200 <= form.result.http_status < 300:
+        error = "business_unhealthy"
+    if isinstance(form.result, BatchResult) and form.result.batch_state != "ok":
+        error = "batch_" + form.result.batch_state
     finish(row, job, "failed" if error else "succeeded", error)
     audit(db, job.id, job.state, node, error=error)
     return {"state": job.state}

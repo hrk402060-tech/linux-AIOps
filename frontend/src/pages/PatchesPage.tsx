@@ -7,6 +7,7 @@ import { ResourceFailure } from '../components/ResourceFailure';
 import { usePageState, useResource, useViewVisible } from '../hooks/useResource';
 import { resourceGeneration } from '../hooks/resourceStore';
 import { usePatchBatch, type BatchAuthority } from './PatchBatch';
+import { PatchFleet } from './PatchFleet';
 
 const approvalPhrase = '确认补丁建议';
 const executionPhrase = '确认更新软件包';
@@ -78,7 +79,7 @@ function usePatchList() {
   return { ...resource, approvals: approvals.current, visible };
 }
 
-export function PatchesPage() {
+export function PatchesPage({ canFleet = false }: { canFleet?: boolean }) {
   const { data: items, loading, refreshing, error, updatedAt, refresh, approvals, visible } = usePatchList();
   const [page, setPage] = usePageState('patches:page', 1);
   const [selection, setSelection] = useState<SelectedAdvice | null>(null);
@@ -139,8 +140,11 @@ export function PatchesPage() {
     } finally { pending.current = false; setSubmitting(false); }
   };
   return <section className="scan-tasks-page">{holder}
-    <div className="page-heading"><div><h1>补丁与变更中心</h1><p className="page-subtitle">查看补丁建议与人工确认状态，跟踪修复验证。</p></div><Button aria-label="刷新补丁建议" icon={<RefreshCw size={17} />}
-      loading={loading || refreshing} onClick={() => void refresh()} /></div>
+    <div className="page-heading"><div><h1>补丁与变更中心</h1><p className="page-subtitle">查看补丁建议与人工确认状态，跟踪修复验证。</p></div>
+      <Space wrap>{canFleet && visible && items && !error && <PatchFleet rows={items} approvals={approvals}
+        disabled={!!selection || stale || submitting} />}
+        <Button aria-label="刷新补丁建议" icon={<RefreshCw size={17} />}
+          loading={loading || refreshing} onClick={() => void refresh()} /></Space></div>
     <div className="metric-band">
       <div><span>待人工确认</span><strong>{items?.filter(canApproveAdvice).length ?? '—'}</strong></div>
       <div><span>待确认高危</span><strong>{items?.filter(item => canApproveAdvice(item) && ['critical', 'high'].includes(item.severity)).length ?? '—'}</strong></div>

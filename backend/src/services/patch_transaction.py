@@ -72,7 +72,8 @@ def _rpm_plan(plan: str, changes: list[PackageChange], rollback: bool) -> bool:
     lines = summary.strip().splitlines()
     return bool(
         not expected and len(lines) >= 3 and re.fullmatch(r"=+", lines[0].strip())
-        and re.fullmatch(rf"{action}\s+{len(changes)}\s+Packages", lines[1].strip()) and not lines[2].strip()
+        and re.fullmatch(rf"{action}\s+{len(changes)}\s+Package{'s' if len(changes) > 1 else ''}", lines[1].strip())
+        and not lines[2].strip()
         and not re.search(r"(?m)^\s*(?:Install|Remove|Erase|Reinstall|Downgrade|Upgrade|Update)\s+\d+", "\n".join(lines[2:]))
         and re.search(r"Operation aborted|Exiting on user command", summary)
     )

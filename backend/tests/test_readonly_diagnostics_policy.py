@@ -12,7 +12,7 @@ def test_catalog_only_exposes_fixed_observation_actions() -> None:
     assert all("command" not in item for item in catalog)
     assert len({item["id"] for item in catalog}) == len(catalog)
     supported = {
-        'kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events',
+        'kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events', 'kubernetes.nodes',
         'docker.containers', 'docker.resources',
         'mysql.status', 'mysql.replication',
         'redis.status', 'redis.memory', 'redis.clients', 'redis.slowlog',
@@ -53,7 +53,7 @@ def test_service_actions_never_execute_via_ssh_even_with_explicit_grant(domain: 
     for action in actions:
         assert action.command is None
         if action.id == 'kubernetes.nodes':
-            assert action.available is False
+            assert action.available and action.read_only
         with pytest.raises(readonly_diagnostics.ReadOnlyPolicyError):
             readonly_diagnostics.require_action(action.id, {action.id})
         execute = Mock()

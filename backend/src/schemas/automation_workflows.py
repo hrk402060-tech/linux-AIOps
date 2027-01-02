@@ -4,6 +4,7 @@ from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from src.schemas.execution_nodes import Alias
 
 StepId = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -16,10 +17,17 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DistributedTask(StrictModel):
+    pool: Alias
+    kind: Literal["business", "batch"]
+    alias: Alias
+
+
 class Step(StrictModel):
     id: StepId
     label: Label
-    kind: Literal["health", "manual", "backup_receipt", "asset_group"]
+    kind: Literal["health", "manual", "backup_receipt", "asset_group", "distributed"]
+    task: DistributedTask | None = None
     depends_on: list[StepId] = Field(max_length=11)
     when: Literal["success", "failure"] = "success"
     asset_ids: list[AssetId] = Field(default_factory=list, max_length=20)
@@ -27,6 +35,8 @@ class Step(StrictModel):
 
     @model_validator(mode="after")
     def check_options(self) -> Self:
+        if (self.kind == "distributed") != (self.task is not None):
+            raise ValueError("节点任务必须指定业务、节点池和别名")
         if self.when == "failure" and not self.depends_on:
             raise ValueError("失败分支必须有前置任务")
         if self.kind == "asset_group":
@@ -40,7 +50,7 @@ class Step(StrictModel):
 
 
 def guarded(steps: list[Step]) -> bool:
-    return any(step.when == "failure" or step.kind == "asset_group" for step in steps)
+    return any(step.when == "failure" or step.kind in {"asset_group", "distributed"} for step in steps)
 
 
 def condition(step: Step, states: dict[str, State]) -> State:
@@ -95,7 +105,7 @@ class Batch(StrictModel):
 
 class Command(StrictModel):
     version: int = Field(strict=True, ge=1)
-    action: Literal["start", "confirm", "reject", "retry", "cancel", "apply"]
+    action: Literal["start", "confirm", "reject", "retry", "cancel", "apply", "collect"]
     step_id: StepId | None = None
     targets: list[Target] | None = Field(default=None, min_length=1, max_length=20)
 
@@ -121,6 +131,7 @@ class Run(StrictModel):
     status: Literal["waiting", "failed", "completed", "cancelled", "failed_final",
                     "rolled_back", "rollback_conflict"] = "waiting"
     states: dict[StepId, State]
+    jobs: dict[StepId, UUID] = Field(default_factory=dict, max_length=12)
     events: list[Event] = Field(default_factory=list, max_length=64)
     started_at: datetime
     started_by: str
@@ -139,6 +150,9 @@ class Workflow(Definition):
             return self
         if self.run.states.keys() != {step.id for step in self.steps}:
             raise ValueError("流程记录与步骤不一致")
+        expected = {s.id for s in self.steps if s.task and self.run.states[s.id] in {"ready", "passed", "failed"}}
+        if set(self.run.jobs) != expected or len(set(self.run.jobs.values())) != len(expected):
+            raise ValueError("流程与节点任务不一致")
         if guarded(self.steps):
             self.check_guarded()
             return self

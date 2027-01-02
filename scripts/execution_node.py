@@ -3,12 +3,15 @@
 import argparse
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import ssl
 import stat
 import subprocess
@@ -43,12 +46,12 @@ def private(path: Path) -> str:
 
 def load(path: Path) -> dict:
     cfg = json.loads(private(path))
-    if not isinstance(cfg, dict) or set(cfg) - {"url", "token_file", "ca", "services", "archives"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"url", "token_file", "ca", "services", "archives", "businesses", "batches"}:
         raise ValueError("配置项无效")
     validate_origin(cfg["url"])
     if not Path(cfg["token_file"]).is_absolute() or ("ca" in cfg and not Path(cfg["ca"]).is_absolute()):
         raise ValueError("配置需要绝对路径")
-    for key in ["services", "archives"]:
+    for key in ["services", "archives", "businesses", "batches"]:
         items = cfg.setdefault(key, {})
         if not isinstance(items, dict) or len(items) > 32 or not all(ALIAS.fullmatch(k) for k in items):
             raise ValueError("本机别名配置无效")
@@ -59,6 +62,14 @@ def load(path: Path) -> dict:
         if (not isinstance(entry, dict) or set(entry) != {"path", "sha256"} or not Path(entry["path"]).is_absolute()
                 or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])):
             raise ValueError("归档配置无效")
+    for name in cfg["businesses"].values():
+        if not isinstance(name, str) or not name.startswith("/") or len(name.encode()) > 107:
+            raise ValueError("业务接口需要本机绝对套接字路径")
+    for record in cfg["batches"].values():
+        if (not isinstance(record, dict) or set(record) != {"path", "max_age_seconds"}
+                or not isinstance(record["path"], str) or not Path(record["path"]).is_absolute()
+                or type(record["max_age_seconds"]) is not int or not 1 <= record["max_age_seconds"] <= 604800):
+            raise ValueError("业务批次配置无效")
     return cfg
 
 
@@ -105,7 +116,46 @@ def verify(entry: dict, stop: Event) -> dict:
         return {"verified": digest.hexdigest() == entry["sha256"], "bytes": before.st_size}
 
 
+def business_health(name: str) -> dict:
+    path = Path(name)
+    if path.resolve(strict=True) != path or not stat.S_ISSOCK(path.lstat().st_mode):
+        raise ValueError("需已登记的本地业务套接字")
+    start = time.monotonic()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(5)
+        sock.connect(name)
+        sock.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        try:
+            with http.client.HTTPResponse(sock) as response:
+                response.begin()
+                status = response.status
+        except http.client.HTTPException as exc:
+            raise ValueError("无效的业务健康响应") from exc
+    return {"http_status": status, "latency_ms": int(1000 * (time.monotonic() - start))}
+
+
+def business_batch(entry: dict) -> dict:
+    path = Path(entry["path"])
+    if path.resolve(strict=True) != path:
+        raise ValueError("回执路径无效")
+    record = json.loads(private(path))
+    if (not isinstance(record, dict) or set(record) != {"finished_at", "status"}
+            or record["status"] not in ("ok", "failed") or not isinstance(record["finished_at"], str)):
+        raise ValueError("回执格式无效")
+    stamp = datetime.fromisoformat(record["finished_at"])
+    current = datetime.now(timezone.utc)
+    if stamp.tzinfo is None or stamp > current:
+        raise ValueError("回执时间无效")
+    age = int((current - stamp).total_seconds())
+    state = record["status"] if age <= entry["max_age_seconds"] else "stale"
+    return {"batch_state": state, "age_seconds": age}
+
+
 def perform(config: dict, kind: str, alias: str | None, stop: Event | None = None) -> dict:
+    if kind == "business":
+        return business_health(config["businesses"][alias])
+    if kind == "batch":
+        return business_batch(config["batches"][alias])
     if kind == "host" and alias is None:
         mem = {k: int(v.split()[0]) for k, v in (line.split(":", 1)
                for line in Path("/proc/meminfo").read_text().splitlines())}
@@ -125,7 +175,7 @@ def perform(config: dict, kind: str, alias: str | None, stop: Event | None = Non
 
 
 def cycle(config: dict, call: Call) -> bool:
-    job = call("poll", {k: sorted(config[k]) for k in ("archives", "services")})
+    job = call("poll", {k: sorted(config[k]) for k in ("archives", "services", "businesses", "batches") if k in config})
     if job is None:
         return False
     if not isinstance(job, dict) or set(job) != {"id", "lease", "kind", "alias"}:

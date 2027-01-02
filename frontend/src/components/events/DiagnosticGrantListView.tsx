@@ -75,7 +75,8 @@ function GrantRow({ grant, catalog, clock, children }: RowProps) {
       <div>{grant.action_ids.map((action, index) => <Fragment key={action}>
         {index > 0 && '、'}<span>{catalog.find(({ id }) => id === action)?.label ?? action}</span>
       </Fragment>)}</div>
-      {grant.kubernetes_config && <div className="grant-meta">命名空间：{grant.kubernetes_config.namespaces.join('、')}</div>}
+      {!!grant.kubernetes_config?.namespaces.length && <div className="grant-meta">命名空间：{grant.kubernetes_config.namespaces.join('、')}</div>}
+      {!!grant.kubernetes_config?.node_names?.length && <div className="grant-meta">节点：{grant.kubernetes_config.node_names.join('、')}</div>}
       {grant.rabbitmq_config && <div className="grant-meta">vhost：{grant.rabbitmq_config.vhost}</div>}
       <div className="grant-meta"><span>身份：</span><span>{identity || '—'}</span></div>
     </div>

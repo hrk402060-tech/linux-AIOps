@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from src.auth import AuthPrincipal
 from src.models.platform_data import PlatformDataJob as Job
 from src.schemas.automation_workflows import Command, Event, Run, Step, Workflow, condition, guarded
-from src.services import workflow_assets
+from src.services import workflow_assets, workflow_nodes
 from src.services.workflow_assets import WorkflowConflict
 
 
@@ -83,7 +83,9 @@ def decide(db: Session, item: Workflow, run: Run, command: Command, actor: AuthP
         raise WorkflowConflict("当前步骤已完成或前置任务尚未通过")
     if guarded(item.steps) and run.states[step.id] != "ready":
         raise WorkflowConflict("已选定分支，请另启一次运行")
-    if step.kind == "asset_group" and command.action == "apply" and command.targets:
+    if step.task and command.action == "collect":
+        record(run, step, actor.username, *workflow_nodes.receipt(db, run, step))
+    elif step.kind == "asset_group" and command.action == "apply" and command.targets:
         workflow_assets.apply(db, item, run, actor, step, command.targets)
         record(run, step, actor.username, True, f"已核对 {len(command.targets)} 台资产，目标组：{step.group_name}")
     elif step.kind == "manual" and command.action in {"confirm", "reject"}:
@@ -96,6 +98,8 @@ def decide(db: Session, item: Workflow, run: Run, command: Command, actor: AuthP
 
 
 def transition(db: Session, item: Workflow, command: Command, actor: AuthPrincipal, healthy: bool) -> Run:
+    if any(s.task for s in item.steps):
+        workflow_nodes.authorize(db, actor)
     current = item.run
     if command.action == "start":
         if current and current.status in {"waiting", "failed"}:
@@ -105,6 +109,7 @@ def transition(db: Session, item: Workflow, command: Command, actor: AuthPrincip
     elif not current or current.status not in {"waiting", "failed"}:
         raise WorkflowConflict("当前流程没有进行中的运行")
     elif command.action == "cancel":
+        workflow_nodes.cancel(db, current, actor)
         workflow_assets.revert(db, item, current, actor)
         current.status = "rollback_conflict" if current.batch and current.batch.status == "conflict" else "cancelled"
         current.stopped_by, current.stopped_at = actor.username, datetime.now(timezone.utc)
@@ -112,5 +117,6 @@ def transition(db: Session, item: Workflow, command: Command, actor: AuthPrincip
     else:
         decide(db, item, current, command, actor)
     advance(db, item.steps, current, actor.username, healthy)
+    workflow_nodes.dispatch(db, current, item.steps, actor)
     finish(db, item, current, actor)
     return current

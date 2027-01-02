@@ -10,6 +10,7 @@ type Tone = 'complete' | 'blocked' | 'pending' | 'active';
 
 const evidencePolicies = new Set([
   'readonly-linux-2026.10.07', 'readonly-kubernetes-2026.10.15', 'readonly-kubernetes-2026.11.30',
+  'readonly-kubernetes-2027.01.02',
   'readonly-docker-2026.10.15', 'readonly-mysql-2026.10.22', 'readonly-redis-2026.10.22', 'readonly-rabbitmq-2026.10.22',
 ]);
 

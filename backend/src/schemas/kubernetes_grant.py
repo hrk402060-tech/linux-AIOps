@@ -1,14 +1,27 @@
 import ipaddress
+import re
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from src.schemas.diagnostic_grant import DiagnosticConfirmation, DiagnosticGrantInput
 
-KUBERNETES_ACTIONS = frozenset({'kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events'})
+NODE_ACTION = 'kubernetes.nodes'
+KUBERNETES_ACTIONS = frozenset({'kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events', NODE_ACTION})
 LABEL_PATTERN = r'^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+
+
+def valid_node(value: object) -> bool:
+    return isinstance(value, str) and 1 <= len(value) <= 253 and all(
+        1 <= len(label) <= 63 and re.fullmatch(LABEL_PATTERN, label) for label in value.split('.'))
+
+
+def valid_scope(actions: list[str], namespaces: list[str], nodes: object) -> bool:
+    return (isinstance(nodes, list) and len(nodes) <= 4 and all(valid_node(n) for n in nodes)
+            and len(nodes) == len(set(nodes)) and bool(nodes) == (NODE_ACTION in actions)
+            and bool(namespaces) == bool(set(actions) - {NODE_ACTION}))
 
 
 def endpoint_target(value: str) -> tuple[str, int]:
@@ -37,10 +50,11 @@ class KubernetesGrantInput(DiagnosticConfirmation):
     endpoint: str = Field(min_length=8, max_length=280)
     service_account_namespace: str = Field(min_length=1, max_length=63, pattern=LABEL_PATTERN)
     service_account_name: str = Field(min_length=1, max_length=63, pattern=LABEL_PATTERN)
-    namespaces: list[str] = Field(min_length=1, max_length=3)
+    namespaces: list[str] = Field(max_length=3)
+    node_names: list[str] = Field(default_factory=list, max_length=4)
     token: str | None = Field(default=None, min_length=1, max_length=16384)
     ca_pem: str | None = Field(default=None, min_length=1, max_length=32768)
-    action_ids: list[str] = Field(min_length=1, max_length=3)
+    action_ids: list[str] = Field(min_length=1, max_length=4)
     expires_at: datetime
     rbac_confirmed: Literal[True]
 
@@ -53,12 +67,17 @@ class KubernetesGrantInput(DiagnosticConfirmation):
     @field_validator('namespaces')
     @classmethod
     def explicit_namespaces(cls, values: list[str]) -> list[str]:
-        import re
         if len(set(values)) != len(values) or any(
             not 1 <= len(value) <= 63 or re.fullmatch(LABEL_PATTERN, value) is None for value in values
         ):
             raise ValueError('Distinct explicit namespaces are required')
         return values
+
+    @model_validator(mode='after')
+    def check_scope(self) -> Self:
+        if not valid_scope(self.action_ids, self.namespaces, self.node_names):
+            raise ValueError('Explicit node and namespace scopes must match requested actions')
+        return self
 
     @field_validator('action_ids')
     @classmethod

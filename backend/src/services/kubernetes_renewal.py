@@ -16,7 +16,7 @@ from src.services import diagnostic_grants as grants
 from src.services import kubernetes_grants as kubernetes
 from src.services.crypto import CredentialVault
 from src.services.kubernetes_diagnostics import ACTIONS
-from src.services.kubernetes_projection import project_list
+from src.services.kubernetes_projection import project_list, project_node
 from src.services.kubernetes_transport import KubernetesTransport, KubernetesTransportError
 
 
@@ -69,6 +69,7 @@ def renew(session: Session, asset_id: str, renewal: KubernetesGrantRenewal,
         **{key: config.get(key) for key in ('endpoint', 'service_account_namespace',
                                              'service_account_name', 'namespaces')},
         **renewal.model_dump(), 'asset_id': asset_id, 'kind': 'kubernetes',
+        'node_names': config.get('node_names', []),
         'action_ids': grant.action_ids, 'rbac_confirmed': True,
     })
     ca = _trusted_ca(grant, payload, vault, renewal.token)
@@ -100,9 +101,12 @@ def renew(session: Session, asset_id: str, renewal: KubernetesGrantRenewal,
 def _verify(payload: KubernetesGrantInput, token: str, ca: str, authorize: Callable[[], None]) -> None:
     try:
         client = KubernetesTransport(payload.endpoint, ca, token, time.monotonic() + 12, authorize)
+        for name in payload.node_names:
+            authorize()
+            project_node(client.node(name), name)
         for namespace in payload.namespaces:
             for action in payload.action_ids:
-                for resource in ACTIONS[action]:
+                for resource in ACTIONS.get(action, ()):
                     authorize()
                     rows, _ = project_list(client.request(namespace, resource, limit=1), resource, namespace)
                     if len(rows) > 1:

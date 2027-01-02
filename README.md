@@ -6,6 +6,8 @@
 
 [集群恢复与多卷迁移](docs/continuity-run.md) · [原生 Helm Chart](docs/helm-native.md) · [分布式执行节点](docs/execution-nodes.md)
 
+[域名及定时拨测](docs/probes.md) · [节点只读诊断](docs/kubernetes-node-diagnostics.md) · [备站自动接管](docs/continuity-takeover.md) · [多卷不停机迁移](docs/continuity-atomic.md)
+
 This repository is the Linux Intelligent Integrated Operations Platform. Its current implementation is the Security Operations Center slice of the wider operations product, with reusable asset, credential, task, audit, Web SSH, vulnerability, knowledge, and controlled AI capabilities. Operations is the primary product line; security capabilities must remain reusable platform services rather than define the whole product.
 
 ## Status

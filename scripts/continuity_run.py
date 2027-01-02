@@ -13,6 +13,7 @@ from xml.etree.ElementTree import ParseError
 from continuity_contract import Object, count, digest, encode, fields, identifier, load, require, timestamp
 from continuity_volume_media import publish, regular, sync
 import continuity_live
+import continuity_atomic
 
 COMMON = "batch_id cluster_id cluster_revision approved_at expires_at output timeout_seconds mode "
 ERRORS = (OSError, ValueError, TypeError, KeyError, RuntimeError, IndexError, AttributeError,
@@ -49,8 +50,12 @@ def active(plan: Object) -> None:
 
 def validate(plan: Object) -> Path:
     require(sys.platform == "linux", "Linux required")
-    require(plan["mode"] in ("cluster", "volumes"), "unknown mode")
-    extra = "archive inventory_sha256 cluster_uid machines workloads claims" if plan["mode"] == "cluster" else "source target"
+    modes = {"cluster": "archive inventory_sha256 cluster_uid machines workloads claims", "volumes": "source target",
+             "atomic": "catalog group_id generation source target",
+             "takeover": "recovery recovery_sha256 receipt_sha256 source_id target_id gateway generation "
+                         "checkpoint failures interval_seconds marker_sha256"}
+    require(plan["mode"] in modes, "unknown mode")
+    extra = modes[plan["mode"]]
     fields(plan, COMMON + extra)
     require(identifier(plan["batch_id"]) != identifier(plan["cluster_id"]), "batch identity reused")
     count(plan["cluster_revision"], 2**31 - 1)
@@ -60,24 +65,36 @@ def validate(plan: Object) -> Path:
     regular(output.parent)
     require(output.name == plan["batch_id"] and not os.path.lexists(output), "fresh batch directory required")
     require(not output.parent.stat().st_mode & 0o022, "private job parent required")
-    if plan["mode"] == "volumes":
+    if plan["mode"] == "atomic":
+        continuity_atomic.validate(plan, output)
+    elif plan["mode"] == "volumes":
         continuity_live.validate(plan, output)
-    else:
+    elif plan["mode"] == "cluster":
         archive = Path(plan["archive"])
         regular(archive)
         require(not output.is_relative_to(archive), "archive and output overlap")
+    else:
+        import continuity_gate
+        root = Path(plan["gateway"])
+        continuity_gate.private(root)
+        require(not output.is_relative_to(root), "output inside gateway")
     return output
 
 
 def execute(plan: Object, pin: str, output: Path, check: bool) -> Object:
     common = {key: plan[key] for key in ("mode", "batch_id", "cluster_id", "cluster_revision")}
     common["manifest_sha256"] = pin
-    if plan["mode"] == "cluster":
+    if plan["mode"] in ("cluster", "takeover"):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
         try:
-            import continuity_libvirt as runner
+            if plan["mode"] == "cluster":
+                import continuity_libvirt as runner
+            else:
+                import continuity_takeover as runner
         finally:
             del sys.path[0]
+    elif plan["mode"] == "atomic":
+        runner = continuity_atomic
     else:
         runner = continuity_live
     if check:

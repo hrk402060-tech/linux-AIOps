@@ -12,7 +12,7 @@ export interface DiagnosticGrant {
   revision: number; key_fingerprint: string; host_fingerprint: string; secret_configured: boolean;
   operator: string; updated_at: string;
   kubernetes_config?: {
-    endpoint: string; service_account_namespace: string; service_account_name: string; namespaces: string[];
+    endpoint: string; service_account_namespace: string; service_account_name: string; namespaces: string[]; node_names?: string[];
   };
   docker_config?: { endpoint: string; proxy_identity: string };
   mysql_config?: { host: string; port: number; username: string; database: string };
@@ -30,7 +30,7 @@ export interface LinuxDiagnosticGrantInput {
 export interface KubernetesDiagnosticGrantInput {
   kind: 'kubernetes'; asset_id: string; expected_revision: number; confirmation: string; reason: string;
   action_ids: string[]; expires_at: string; endpoint: string; service_account_namespace: string;
-  service_account_name: string; namespaces: string[]; token?: string; ca_pem?: string; rbac_confirmed: true;
+  service_account_name: string; namespaces: string[]; node_names?: string[]; token?: string; ca_pem?: string; rbac_confirmed: true;
 }
 export interface KubernetesGrantRenewal {
   expected_revision: number; confirmation: string; reason: string; expires_at: string; token: string;

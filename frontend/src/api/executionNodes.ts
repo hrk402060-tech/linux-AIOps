@@ -1,16 +1,18 @@
 import { apiFetch, parseApiResponse } from './client';
 
 export const executionDomain = 'execution';
-export const kinds = { host: '主机资源', service: '服务状态', archive: '归档校验' };
+export const businessKinds = { business: '业务健康', batch: '业务批次' };
+export const kinds = { host: '主机资源', service: '服务状态', archive: '归档校验', ...businessKinds };
 export const states = { queued: '排队中', running: '执行中', expired: '租约已过期', failed: '未通过', succeeded: '通过', cancelled: '已取消' };
 export interface Agent {
   id: string; name: string; pool: string; enabled: boolean; online: boolean; last_seen: string | null;
-  capabilities: { services: string[]; archives: string[] };
+  capabilities: { services: string[]; archives: string[]; businesses?: string[]; batches?: string[] };
 }
 export interface RunnerJob {
   id: string; pool: string; kind: keyof typeof kinds; alias: string | null; attempt: number;
   owner: string; node_id: string | null; runner: string | null; state: keyof typeof states;
-  result: { memory_percent?: number; disk_percent?: number; load_1m?: number; state?: string; verified?: boolean; bytes?: number } | null;
+  result: { memory_percent?: number; disk_percent?: number; load_1m?: number; state?: string; verified?: boolean; bytes?: number;
+    http_status?: number; latency_ms?: number; age_seconds?: number; batch_state?: string } | null;
   error: string | null; created_at: string; completed_at: string | null;
 }
 export interface Inventory { nodes: Agent[]; jobs: RunnerJob[]; active: number; finished: number }

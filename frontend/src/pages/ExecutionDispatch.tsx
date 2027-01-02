@@ -21,7 +21,8 @@ export function ExecutionDispatch({ nodes, busy, submit }: {
   const options = [...pools.map(pool => ({ label: `${pool} · 任一可用节点`, value: `pool:${pool}` })),
     ...enabled.map(n => ({ label: `${n.pool} · ${n.name}${n.online ? '' : '（离线）'}`, value: n.id }))];
   const recipients = enabled.filter(n => target === `pool:${n.pool}` || n.id === target);
-  const aliases = [...new Set(recipients.flatMap(n => kind === 'service' ? n.capabilities.services : n.capabilities.archives))];
+  const field = { service: 'services', archive: 'archives', business: 'businesses', batch: 'batches' } as const;
+  const aliases = [...new Set(recipients.flatMap(n => kind === 'host' ? [] : n.capabilities[field[kind]] ?? []))];
   const valid = !!recipients.length && (kind === 'host' || (!!alias && aliases.includes(alias)));
   return <Space wrap>
     <Select aria-label="任务类型" style={{ width: 132 }} value={kind}

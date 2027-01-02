@@ -7,6 +7,7 @@ import { useResource } from '../hooks/useResource';
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { WorkflowGraph } from './WorkflowGraph';
 import { GroupReceipt, GroupReview } from './WorkflowGroups';
+import { businessKinds } from '../api/executionNodes';
 
 interface Controls {
   disabled: boolean; send: (command: Command) => void;
@@ -19,6 +20,14 @@ function Actions({ item, scope, run, disabled, send }: Controls & { item: Workfl
     if (state !== 'ready' && (state !== 'failed' || hasBranches(steps))) return null;
     if (step.kind === 'asset_group') return <GroupReview key={`${step.id}-${item.version}`} step={step}
       scope={scope} id={item.id} version={item.version} disabled={disabled} send={send} />;
+    if (step.task) return <div className="wf-action" key={step.id}>
+      <div style={{ overflowWrap: 'anywhere', minWidth: 0 }}>
+        <strong>{step.label} · {businessKinds[step.task.kind]}</strong>
+        <div>{step.task.pool} / {step.task.alias} · {run.jobs?.[step.id]}</div>
+      </div>
+      <Button icon={<Check size={14} />} disabled={disabled || !run.jobs?.[step.id]}
+        onClick={() => send({ action: 'collect', step_id: step.id })}>核对节点回执</Button>
+    </div>;
     return <div className="wf-action" key={step.id}>
       <strong>{step.label} · {kinds[step.kind]}</strong>
       <div className="wf-tools">

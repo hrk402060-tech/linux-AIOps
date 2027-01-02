@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -22,6 +23,7 @@ _log = logging.getLogger(__name__)
 _REMOTE_ERRORS = (EOFError, OSError, paramiko.SSHException, ValueError, InvalidTag)
 _UNCERTAIN = "整批结果未核实，请核对每个包的版本、事务和服务后复扫，禁止直接重试"
 _STALE = "预检已过期或变更清单不符，请重新预检"
+Guard = Callable[[Batch], None]
 
 
 def _now() -> datetime:
@@ -51,6 +53,7 @@ def _record_plan(
         "reason": f"{'整批回退' if batch.rollback_id else '联合更新'}预检通过，共 {len(changes)} 个包",
         "plan_digest": _digest(token), "expires_at": expires, "batch_members": batch.ids,
         "fingerprint": _fingerprint(batch, principal, peer, changes), "rollback_of": batch.rollback_id,
+        "fleet_id": batch.fleet_id,
     }
     for case in batch.cases.values():
         case.audit_history = [*case.audit_history, event]
@@ -64,7 +67,7 @@ def _check_plan(batch: Batch, principal: AuthPrincipal, plan_id: str, fingerprin
             event.get("status") != "patch_batch_preflight" or event.get("operator") != principal.username
             or event.get("plan_digest") != _digest(plan_id) or event.get("batch_members") != batch.ids
             or event.get("rollback_of") != batch.rollback_id or (event.get("expires_at") or "") <= _now().isoformat()
-            or (fingerprint and fingerprint != event.get("fingerprint"))
+            or event.get("fleet_id") != batch.fleet_id or (fingerprint and fingerprint != event.get("fingerprint"))
         ):
             raise HTTPException(409, _STALE)
 
@@ -122,6 +125,7 @@ def _record(
             "operator": operator, "occurred_at": _now().isoformat(),
             "reason": f"{reason}；{change.name} {change.before} → {change.after}，{readback}；{detail}",
             "phase": "reserved" if observed is None else "result",
+            "fleet_id": batch.fleet_id,
         }
         case.audit_history = [*case.audit_history, event]
     for case in batch.cases.values():
@@ -133,7 +137,7 @@ def _record(
 
 def _execute(
     session: Session, batch: Batch, principal: AuthPrincipal, client: paramiko.SSHClient, peer: str,
-    changes: list[PackageChange], deadline: float, reason: str,
+    changes: list[PackageChange], deadline: float, reason: str, guard: Guard | None,
 ) -> dict[str, object]:
     ids = [item.id for item in batch.findings]
     identifier = uuid4().hex
@@ -142,14 +146,18 @@ def _execute(
     _record(batch, principal.username, reason, identifier, peer, changes)
     session.commit()
     session.expire_all()
-    locked = targets.resolve(session, principal, ids, batch.rollback_id, reserved=identifier)
+    locked = targets.resolve(session, principal, ids, batch.rollback_id, reserved=identifier, fleet_id=batch.fleet_id)
     if fingerprint != _fingerprint(locked, principal, peer, changes):
         raise HTTPException(409, _UNCERTAIN)
+    if guard:
+        guard(locked)
     success, observed = _readback(client, changes, bool(batch.rollback_id), deadline)
     _record(locked, principal.username, reason, identifier, peer, changes, success, observed)
     session.commit()
     if not success:
         raise HTTPException(409, _UNCERTAIN)
+    if batch.fleet_id:
+        return {"receipt": identifier, "observed": observed}
     return {"status": "open" if batch.rollback_id else "pending_verification", "packages": len(changes)}
 
 
@@ -166,6 +174,7 @@ def _block(session: Session, batch: Batch, principal: AuthPrincipal, detail: str
 
 def _process(
     session: Session, batch: Batch, principal: AuthPrincipal, vault: CredentialVault, plan_id: str | None, reason: str,
+    guard: Guard | None,
 ) -> dict[str, object]:
     if plan_id:
         _check_plan(batch, principal, plan_id)
@@ -193,7 +202,7 @@ def _process(
             if plan_id:
                 _check_plan(batch, principal, plan_id, _fingerprint(batch, principal, peer, changes))
                 started = True
-                return _execute(session, batch, principal, client, peer, changes, deadline, reason)
+                return _execute(session, batch, principal, client, peer, changes, deadline, reason, guard)
             result = _record_plan(batch, principal, peer, changes)
         session.commit()
         return result
@@ -208,13 +217,15 @@ def _process(
 
 def run(
     session: Session, vault: CredentialVault, principal: AuthPrincipal, ids: list[str], rollback_id: str | None,
-    plan_id: str | None = None, reason: str = "",
+    plan_id: str | None = None, reason: str = "", *, fleet_id: str | None = None, guard: Guard | None = None,
 ) -> dict[str, object]:
     if principal.auth_type != "session" or principal.role != "admin":
         raise HTTPException(403, "请使用管理员账号登录后执行变更")
     try:
-        batch = targets.resolve(session, principal, ids, rollback_id)
-        return _process(session, batch, principal, vault, plan_id, reason)
+        batch = targets.resolve(session, principal, ids, rollback_id, fleet_id=fleet_id)
+        if guard:
+            guard(batch)
+        return _process(session, batch, principal, vault, plan_id, reason, guard)
     except SQLAlchemyError as error:
         session.rollback()
         _log.error("Could not persist package batch (%s)", type(error).__name__)

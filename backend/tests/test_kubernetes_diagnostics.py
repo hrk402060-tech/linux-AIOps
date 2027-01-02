@@ -93,7 +93,7 @@ def test_http_error_does_not_read_or_echo_body(status: int, code: str, context: 
     connection.close.assert_called_once()
 
 @pytest.mark.parametrize('raw,code', [(b'not-json', 'invalid_response'),
-                                      (b'x' * (256 * 1024 + 1), 'response_limit')])
+                                      (b'x' * (256 * 1024 + 1), 'response_limit')], ids=['malformed', 'over-limit'])
 def test_response_limits_and_invalid_json(raw: bytes, code: str, context: Mock) -> None:
     connection = Mock()
     connection.getresponse.return_value = response(raw)

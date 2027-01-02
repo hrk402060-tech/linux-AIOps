@@ -1,8 +1,8 @@
 import { useId } from 'react';
-import { Activity, FileCheck2, FolderTree, UserCheck } from 'lucide-react';
+import { Activity, FileCheck2, FolderTree, Server, UserCheck } from 'lucide-react';
 import { kinds, states, type Step, type Run } from '../api/automation-workflows';
 
-const icons = { health: Activity, manual: UserCheck, backup_receipt: FileCheck2, asset_group: FolderTree };
+const icons = { health: Activity, manual: UserCheck, backup_receipt: FileCheck2, asset_group: FolderTree, distributed: Server };
 const width = 176, height = 72, col = width + 56, row = height + 20;
 
 export function layout(steps: Step[]) {

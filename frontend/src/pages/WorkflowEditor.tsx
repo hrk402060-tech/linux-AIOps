@@ -4,6 +4,9 @@ import { Plus, Save, Trash2 } from 'lucide-react';
 import { kinds, type Definition, type Step } from '../api/automation-workflows';
 import { layout, WorkflowGraph } from './WorkflowGraph';
 import { GroupSelector } from './WorkflowGroups';
+import { businessKinds } from '../api/executionNodes';
+
+const validAlias = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
 
 function createDraft(source?: Definition): Definition {
   const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
@@ -25,9 +28,20 @@ function StepEditor({ steps, current, change, scope }: {
         options={Object.entries(kinds).map(([value, label]) => ({ label, value,
           disabled: value === 'asset_group' && steps.some(step => step !== current && step.kind === value) }))}
         onChange={kind => change(kind === 'asset_group'
-          ? { kind, asset_ids: [], group_name: '', when: 'success' } : { kind, asset_ids: undefined, group_name: undefined })} /></label>
+          ? { kind, task: undefined, asset_ids: [], group_name: '', when: 'success' }
+          : { kind, asset_ids: undefined, group_name: undefined,
+            task: kind === 'distributed' ? { kind: 'business', pool: '', alias: '' } : undefined })} /></label>
     </div>
     {current.kind === 'asset_group' && <GroupSelector scope={scope} step={current} change={change} />}
+    {current.task && <div className="wf-fields">
+      <label>业务类型<Select aria-label="业务类型" value={current.task.kind}
+        options={Object.entries(businessKinds).map(([value, label]) => ({ value, label }))}
+        onChange={kind => change({ task: { ...current.task!, kind, alias: '' } })} /></label>
+      <label>节点池<Input aria-label="业务节点池" maxLength={48} value={current.task.pool}
+        onChange={e => change({ task: { ...current.task!, pool: e.target.value } })} /></label>
+      <label>业务别名<Input aria-label="业务别名" maxLength={48} value={current.task.alias}
+        onChange={e => change({ task: { ...current.task!, alias: e.target.value } })} /></label>
+    </div>}
     <fieldset className="wf-depends"><legend>前置任务</legend>
       {steps.map((step, i) => step !== current && <Checkbox key={step.id} aria-label={`前置步骤 ${i + 1}`}
         checked={depends.includes(step.id)} onChange={event => {
@@ -80,6 +94,7 @@ export function WorkflowEditor({ scope, source, busy, disabled, submit, close }:
       <Button disabled={busy} onClick={close}>取消</Button>
       <Button type="primary" icon={<Save size={15} />} aria-label="保存流程"
         disabled={disabled || cyclic || !draft.name.trim() || steps.some(step => !step.label.trim()
+          || (step.task && (!validAlias.test(step.task.pool) || !validAlias.test(step.task.alias)))
           || (step.kind === 'asset_group' && (!step.asset_ids?.length || !step.group_name?.trim())))}
         onClick={() => submit(draft)}>保存流程</Button>
     </div>

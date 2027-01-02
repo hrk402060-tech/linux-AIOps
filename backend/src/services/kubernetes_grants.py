@@ -29,7 +29,7 @@ def effective_status(grant: DiagnosticGrant, asset: Asset) -> str:
         host, port = endpoint_target(str(config['endpoint']))
         if (host, port) != (grant.host, grant.port) or ipaddress.ip_address(asset.host) != ipaddress.ip_address(host):
             return 'target_changed'
-        if not config.get('namespaces'):
+        if not config.get('namespaces') and not config.get('node_names'):
             return 'disabled'
         if _utc(grant.expires_at) <= datetime.now(timezone.utc):
             return 'expired'
@@ -50,6 +50,7 @@ def _stored_payload(grant: DiagnosticGrant) -> KubernetesGrantInput:
             if grant.expires_at.tzinfo is None else grant.expires_at,
             'endpoint': config['endpoint'], 'service_account_namespace': config['service_account_namespace'],
             'service_account_name': config['service_account_name'], 'namespaces': config['namespaces'],
+            'node_names': config.get('node_names', []),
             'rbac_confirmed': True,
         })
     except (ValueError, KeyError, TypeError) as exc:
@@ -75,8 +76,9 @@ def serialize_config(grant: DiagnosticGrant) -> dict[str, object]:
     config = grant.kubernetes_config or {}
     return {'kind': 'kubernetes', 'token_masked': '********',
             'ca_fingerprint': config.get('ca_fingerprint', ''),
-            'kubernetes_config': {key: config.get(key) for key in (
-                'endpoint', 'service_account_namespace', 'service_account_name', 'namespaces')}}
+            'kubernetes_config': {key: config[key] for key in (
+                'endpoint', 'service_account_namespace', 'service_account_name', 'namespaces', 'node_names')
+                if key in config}}
 
 
 def _validate_secret(payload: KubernetesGrantInput, token: str, ca_pem: str) -> str:
@@ -112,6 +114,8 @@ def _secret_values(payload: KubernetesGrantInput, previous: DiagnosticGrant | No
     from src.services.diagnostic_grants import DiagnosticGrantInvalid
     config = {'endpoint': payload.endpoint, 'service_account_namespace': payload.service_account_namespace,
               'service_account_name': payload.service_account_name, 'namespaces': payload.namespaces}
+    if payload.node_names:
+        config['node_names'] = payload.node_names
     old = previous.kubernetes_config if previous is not None else None
     changed = old is None or any(config[key] != old.get(key) for key in (
         'endpoint', 'service_account_namespace', 'service_account_name'))

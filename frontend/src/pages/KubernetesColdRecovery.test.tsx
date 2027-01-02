@@ -68,6 +68,8 @@ describe('整集群冷备与登记记录', { timeout: 25_000 }, () => {
     const entry = within(panel().getByRole('region', { name: 'Linux 受控执行' }));
     expect(entry.getByText(/libvirt/)).toBeVisible();
     expect(entry.getByText(/停写/)).toBeVisible();
+    expect(entry.getByText(/自动接管/)).toHaveTextContent('写入栅栏');
+    expect(entry.getByText(/不停机迁移/)).toHaveTextContent('协作式对象卷');
     expect(entry.getByText(/continuity_run.py check/)).toBeVisible();
     expect(entry.getByText(/continuity_run.py run/)).toHaveTextContent('--confirm "$BATCH_ID"');
     expect(entry.queryByRole('textbox')).toBeNull();

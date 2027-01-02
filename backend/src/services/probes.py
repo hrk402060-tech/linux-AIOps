@@ -1,4 +1,5 @@
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from urllib.parse import urlsplit
@@ -11,10 +12,11 @@ from src.models.asset import Asset, AssetLifecycleStatus
 from src.models.cmdb import CmdbApplication, CmdbBusiness, CmdbChangeAudit, CmdbLifecycle, CmdbService, CmdbServiceApi, CmdbServiceAsset, ServiceAssetStatus
 from src.models.probes import HttpProbe, HttpProbeRun
 from src.schemas.probes import ProbeCreate
+from src.services import probe_plans
 from src.services.observability import DEFAULT_MONITORING_INTERVAL_SECONDS, freshness_threshold_seconds
 from src.services.observability_evidence import evaluate_probe_evidence, get_latest_probe_runs
 from src.services.probe_access import require_context, scope_context
-from src.services.probe_http import check_http, validate_url
+from src.services.probe_http import DnsUnavailable, check_http, validate_url
 
 logger = logging.getLogger(__name__)
 
@@ -152,10 +154,12 @@ def list_probes(
         .offset(offset).limit(limit)
     ).all()
     latest = get_latest_probe_runs(session, [row[0].id for row in rows], visible_asset_ids)
+    plans = probe_plans.summaries(session, [row[0].id for row in rows])
     now = datetime.now(timezone.utc)
     threshold = timedelta(seconds=freshness_threshold_seconds(monitoring_interval_seconds))
     return {
-        "items": [_listed_probe(row, latest.get(row[0].id), now, threshold) for row in rows],
+        "items": [{**_listed_probe(row, latest.get(row[0].id), now, threshold),
+                   "schedule": plans.get(row[0].id)} for row in rows],
         "total": total,
     }
 
@@ -175,19 +179,35 @@ def run_probe(
     visible_asset_ids: set[str] | None = None,
 ) -> dict[str, object]:
     probe = get_probe(session, probe_id, visible_asset_ids)
+    run = measure(session, probe, operator, allowed_cidrs)
+    _commit(session)
+    return serialize_run(run)
+
+
+def measure(
+    session: Session, probe: HttpProbe, operator: str, allowed_cidrs: str, scheduled_address: str | None = None,
+) -> HttpProbeRun:
     if probe.status != "active":
         raise ValueError("Disabled probes cannot run")
     business, application, service, asset = _context(session, probe.service_id, probe.asset_id, probe.api_id)
-    validate_url(probe.url, asset.host, allowed_cidrs)
     _validate_api(session, probe.api_id, probe.url, probe.method)
+    if scheduled_address is not None and asset.host != scheduled_address:
+        raise ValueError("拨测资产地址已更改")
     snapshot = {key: getattr(probe, key) for key in ("name", "url", "method", "expected_status", "timeout_seconds")}
-    result = check_http(probe.url, probe.method, probe.expected_status, probe.timeout_seconds)
+    snapshot.update(address=asset.host, trigger="schedule" if scheduled_address is not None else "manual")
+    started = time.monotonic()
+    try:
+        address = validate_url(probe.url, asset.host, allowed_cidrs)
+        result = check_http(probe.url, probe.method, probe.expected_status, probe.timeout_seconds, address)
+    except DnsUnavailable:
+        result = {"status": "error", "http_status": None, "error_code": "dns_unavailable",
+                  "latency_ms": int((time.monotonic() - started) * 1000)}
     trace_id = str(uuid4())
     run = HttpProbeRun(id=str(uuid4()), probe_id=probe.id, business_id=business.id, application_id=application.id, service_id=service.id, api_id=probe.api_id, asset_id=asset.id, config_snapshot=snapshot, operator_username=operator, trace_id=trace_id, **result)
     session.add(run)
-    _audit(session, probe, "run", operator, trace_id, {"run_id": run.id, "status": run.status})
-    _commit(session)
-    return serialize_run(run)
+    _audit(session, probe, "run", operator, trace_id,
+           {"run_id": run.id, "status": run.status, "trigger": snapshot["trigger"]})
+    return run
 
 
 def list_runs(
@@ -210,9 +230,30 @@ def set_probe_status(
     session: Session, probe_id: str, status: str, operator: str,
     visible_asset_ids: set[str] | None = None,
 ) -> dict[str, object]:
-    probe = get_probe(session, probe_id, visible_asset_ids)
+    probe = probe_plans.lock_probe(session, probe_id)
+    require_context(session, probe.service_id, probe.asset_id, probe.api_id, visible_asset_ids)
     previous = probe.status
     probe.status = status
+    if status == "disabled":
+        probe_plans.deactivate(session, probe_id, operator)
     _audit(session, probe, "status", operator, str(uuid4()), {"before": previous, "after": status})
     _commit(session)
     return serialize_probe(session, probe, visible_asset_ids)
+
+
+def configure_schedule(
+    session: Session, probe_id: str, form: probe_plans.Edit, operator_id: str, operator: str, allowed: str,
+) -> dict[str, object]:
+    probe = probe_plans.lock_probe(session, probe_id)
+    address = ""
+    if form.interval_minutes is not None:
+        if probe.status != "active":
+            raise ValueError("请先启用拨测目标")
+        _, _, _, asset = _context(session, probe.service_id, probe.asset_id, probe.api_id)
+        _validate_api(session, probe.api_id, probe.url, probe.method)
+        address = asset.host
+        validate_url(probe.url, address, allowed)
+    plan = probe_plans.save(session, probe_id, form, operator_id, operator, address)
+    _audit(session, probe, "schedule", operator, str(uuid4()), plan.public())
+    _commit(session)
+    return plan.public()

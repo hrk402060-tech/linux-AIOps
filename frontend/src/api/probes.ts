@@ -9,7 +9,8 @@ export interface ProbeResult {
   checked_at: string;
   error_message: string | null;
   error_code: string | null;
-  config_snapshot: { url: string; method: 'GET' | 'HEAD'; expected_status: number };
+  config_snapshot: { url: string; method: 'GET' | 'HEAD'; expected_status: number;
+    trigger?: 'schedule' | 'manual'; address?: string };
   operator_username: string;
   trace_id: string;
   business_id: string;
@@ -23,6 +24,14 @@ export interface ProbeResult {
 }
 
 export type ProbeCurrentStatus = 'healthy' | 'failed' | 'stale' | 'unobserved' | 'disabled' | 'unknown';
+
+export interface ProbeSchedule {
+  version: number;
+  interval_minutes: number | null;
+  next_at: string | null;
+  last_at?: string | null;
+  last_status: 'pending' | 'running' | 'healthy' | 'unhealthy' | 'error' | 'blocked' | 'off';
+}
 
 export interface HttpProbe {
   id: string;
@@ -41,6 +50,7 @@ export interface HttpProbe {
   latest_result: ProbeResult | null;
   current_status: ProbeCurrentStatus;
   current_reason_code?: string | null;
+  schedule?: ProbeSchedule | null;
 }
 
 export interface ProbeCreate {
@@ -106,6 +116,11 @@ export function updateProbe(id: string, enabled: boolean): Promise<HttpProbe> {
 }
 export function runProbe(id: string): Promise<ProbeResult> {
   return request(`${endpoint}/${id}/run`, { method: 'POST' });
+}
+export function saveProbeSchedule(id: string, intervalMinutes: number | null, version: number): Promise<ProbeSchedule> {
+  return request(`${endpoint}/${encodeURIComponent(id)}/schedule`, {
+    method: 'PUT', body: JSON.stringify({ interval_minutes: intervalMinutes, expected_version: version }),
+  });
 }
 export async function getProbeResults(id: string, page = 1, signal?: AbortSignal): Promise<{ items: ProbeResult[]; total: number }> {
   const data = await request<{ total: number; items: ProbeResult[] }>(

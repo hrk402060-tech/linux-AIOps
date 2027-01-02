@@ -6,10 +6,12 @@
 |---|---|---|
 | `cluster` | 从原始归档恢复全部节点与附盘，启动新的隔离 libvirt 集群，检查 etcd、API、节点、指定 PVC 和 Deployment | `isolated_ready`，仍处于隔离网 |
 | `volumes` | 在线预复制 2–16 个普通文件卷，停源，增量追平，复读全部卷，再启目标 Deployment | `target_ready`，源副本为 0、目标 1 且就绪 |
+| `takeover` | [自动接管](continuity-takeover.md)：主站持续故障后，复查恢复回执与检查点，冻结旧站、切换本地业务入口并核准新写者 | `takeover_ready`，仅适用于已接入独立写入栅栏的业务 |
+| `atomic` | [不停机迁移](continuity-atomic.md)：同一事务目录下的 2–16 个协作式对象卷，镜像新增写入并整组切换 | `atomic_ready`，客户端继续读写 |
 
 ## 一次执行
 
-在 Linux、Python 3.12 项目环境的仓库根目录运行。两个模式共用一套参数。命令中的 `$PLAN` 为受控清册路径，`$PLAN_SHA` 为复核人独立签收的清册原始字节 SHA-256，`$BATCH_ID` 为这次批准的批次 UUID。下列示例只示意结构，时间、摘要、身份、路径和容量必须由现场方独立核准，不能用待验对象本身代替信任依据。
+在 Linux、Python 3.12 项目环境的仓库根目录运行。四个模式共用一套参数。命令中的 `$PLAN` 为受控清册路径，`$PLAN_SHA` 为复核人独立签收的清册原始字节 SHA-256，`$BATCH_ID` 为这次批准的批次 UUID。下列示例只示意结构，时间、摘要、身份、路径和容量必须由现场方独立核准，不能用待验对象本身代替信任依据。
 
 ```bash
 python3 -B scripts/continuity_run.py check --manifest "$PLAN" --manifest-sha256 "$PLAN_SHA"
@@ -107,4 +109,4 @@ PYTHONPATH=scripts python3 -B -c 'from pathlib import Path; from continuity_live
 | `stopping_source` 至 `verifying_group` 中断 | 逐端核查 Deployment、Pod、存储写者和文件摘要。部分卷可能已发布。目标保持停写；确认无目标写入且源仍完整后，才由获批流程恢复源端。 |
 | `activating_target` 或之后中断 | 目标可能已产生写入。禁止直接重试补丁或重启源端。先确认两端实际状态，保持单写，完成差异对账和增量回补后再决定切回。 |
 
-非零退出、缺失结果、核验失败或最终状态不明均不能交接。工具不覆盖旧批次、不清空目标、不自动回切、不切换外部流量。
+非零退出、缺失结果、核验失败或最终状态不明均不能交接。工具不覆盖旧批次、不清空目标、不自动回切。以上 `cluster` 和 `volumes` 不切换外部流量。仅经单独审批的 `takeover` 能切换已接入的本地业务入口。

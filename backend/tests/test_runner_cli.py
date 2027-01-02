@@ -3,6 +3,9 @@ import importlib.util
 import sys
 from pathlib import Path
 from unittest.mock import Mock
+import json
+from datetime import datetime, timedelta, timezone
+from types import ModuleType
 
 import pytest
 
@@ -51,3 +54,35 @@ def test_runner_never_resends_an_unconfirmed_result(runner) -> None:
 def test_node_url_is_a_trusted_origin_only(runner, url: str) -> None:
     with pytest.raises(ValueError):
         runner.validate_origin(url)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='private records and Unix socket')
+def test_business_files_and_http(runner: ModuleType, tmp_path: Path) -> None:
+    import socketserver
+    import threading
+    from http.server import BaseHTTPRequestHandler
+
+    class Health(BaseHTTPRequestHandler):
+        def address_string(self) -> str:
+            return "local"
+
+        def do_GET(self) -> None:
+            assert self.path == '/health'
+            self.send_response(204)
+            self.end_headers()
+
+    path = tmp_path / 'receipt.json'
+    path.touch(mode=0o600)
+    config = {'batches': {'billing': {'path': str(path), 'max_age_seconds': 3600}},
+              'businesses': {'orders': str(tmp_path / 'app.sock')}}
+    for hours, value, expected in [(0, 'ok', 'ok'), (3, 'ok', 'stale'), (0, 'failed', 'failed')]:
+        stamp = datetime.now(timezone.utc) - timedelta(hours=hours)
+        path.write_text(json.dumps({'finished_at': stamp.isoformat(), 'status': value}))
+        assert runner.perform(config, 'batch', 'billing')['batch_state'] == expected
+    with socketserver.UnixStreamServer(config['businesses']['orders'], Health) as app:
+        thread = threading.Thread(target=app.handle_request, daemon=True)
+        thread.start()
+        assert runner.perform(config, 'business', 'orders')['http_status'] == 204
+        thread.join(3)
+    with pytest.raises(KeyError):
+        runner.perform(config, 'business', '/tmp/arbitrary')

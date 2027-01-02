@@ -8,10 +8,11 @@ import type { Asset } from '../../types/asset';
 
 interface GrantValues {
   asset_id: string; endpoint: string; service_account_namespace: string; service_account_name: string;
-  namespace_text: string; action_ids: string[]; expires_at?: Dayjs; token: string; ca_pem: string;
+  namespace_text: string; node_text: string; action_ids: string[]; expires_at?: Dayjs; token: string; ca_pem: string;
   confirmation: string; reason: string; rbac_confirmed: boolean;
 }
-const actionIds = ['kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events'];
+const nodeAction = 'kubernetes.nodes';
+const actionIds = ['kubernetes.pods', 'kubernetes.workloads', 'kubernetes.events', nodeAction];
 const validName = (value: string) => value.length >= 1 && value.length <= 63 && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(value);
 const namespacesOf = (value = '') => value.split(',').map((item) => item.trim());
 const validNamespaces = (names: string[]) => names.length >= 1 && names.length <= 3
@@ -91,6 +92,7 @@ export function KubernetesGrantForm({ assets, catalog, initialGrant, busy, canSu
       endpoint: config?.endpoint ?? (host ? `https://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:6443` : ''),
       service_account_namespace: config?.service_account_namespace ?? '', service_account_name: config?.service_account_name ?? '',
       namespace_text: config?.namespaces.join(', ') ?? '', action_ids: grant?.action_ids ?? [],
+      node_text: config?.node_names?.join(', ') ?? '',
       expires_at: grant ? dayjs(grant.expires_at) : undefined, token: '', ca_pem: '', confirmation: '', reason: '', rbac_confirmed: false });
   };
   useEffect(() => { writeValues(initialGrant); return () => { generation.current += 1; }; }, []);
@@ -115,10 +117,16 @@ export function KubernetesGrantForm({ assets, catalog, initialGrant, busy, canSu
     || values?.service_account_name?.trim() !== config?.service_account_name;
   const needsToken = !current?.secret_configured || identityChanged || Boolean(caValue);
   const names = namespacesOf(values?.namespace_text);
+  const needsNodes = values?.action_ids?.includes(nodeAction);
+  const nodesOnly = needsNodes && values?.action_ids?.length === 1;
+  const nodes = namespacesOf(values?.node_text);
+  const validNodes = nodes.length <= 4 && new Set(nodes).size === nodes.length
+    && nodes.every(name => name.length <= 253 && name.split('.').every(validName));
   const ready = Boolean(asset && canSubmit && !busy && !loading && !loadError && validEndpoint(values?.endpoint?.trim() ?? '', asset)
     && validName(values?.service_account_namespace?.trim() ?? '') && validName(values?.service_account_name?.trim() ?? '')
-    && validNamespaces(names) && validExpiry(values?.expires_at) && (values?.action_ids?.length ?? 0) >= 1
-    && (values?.action_ids?.length ?? 0) <= 3 && values?.action_ids?.every((id) => available.some((item) => item.id === id))
+    && (nodesOnly || validNamespaces(names)) && (!needsNodes || validNodes)
+    && validExpiry(values?.expires_at) && (values?.action_ids?.length ?? 0) >= 1
+    && (values?.action_ids?.length ?? 0) <= 4 && values?.action_ids?.every((id) => available.some((item) => item.id === id))
     && (tokenValue ? validToken(tokenValue, values) : !needsToken)
     && (caValue ? validCa(values?.ca_pem ?? '') : Boolean(current?.ca_fingerprint))
     && values?.confirmation?.trim() === asset.name && (values?.reason?.trim().length ?? 0) >= 3
@@ -127,7 +135,8 @@ export function KubernetesGrantForm({ assets, catalog, initialGrant, busy, canSu
     if (!ready || !asset || !input.expires_at) return;
     onSubmit({ kind: 'kubernetes', asset_id: asset.id, expected_revision: current?.revision ?? 0,
       endpoint: input.endpoint.trim(), service_account_namespace: input.service_account_namespace.trim(),
-      service_account_name: input.service_account_name.trim(), namespaces: namespacesOf(input.namespace_text),
+      service_account_name: input.service_account_name.trim(), namespaces: nodesOnly ? [] : namespacesOf(input.namespace_text),
+      ...(needsNodes ? { node_names: namespacesOf(input.node_text) } : {}),
       action_ids: input.action_ids, expires_at: input.expires_at.toISOString(),
       confirmation: input.confirmation.trim(), reason: input.reason.trim(), rbac_confirmed: true,
       ...(tokenValue ? { token: tokenValue } : {}), ...(caValue ? { ca_pem: caValue } : {}) });
@@ -156,7 +165,7 @@ export function KubernetesGrantForm({ assets, catalog, initialGrant, busy, canSu
       <Form.Item name="service_account_name" label="ServiceAccount 名称">
         <Input aria-label="ServiceAccount 名称" autoComplete="off" maxLength={63} />
       </Form.Item>
-      <Form.Item name="namespace_text" label="允许的命名空间" extra="1 至 3 个明确命名空间，以逗号分隔；不接受通配符或全部集群。"
+      <Form.Item name="namespace_text" hidden={nodesOnly} label="允许的命名空间" extra="1 至 3 个明确命名空间，以逗号分隔；不接受通配符或全部集群。"
         validateStatus={values?.namespace_text && !validNamespaces(names) ? 'error' : undefined}
         help={values?.namespace_text && !validNamespaces(names) ? '需填写 1 至 3 个不重复的 DNS-label 名称' : undefined}>
         <Input aria-label="允许的命名空间" autoComplete="off" maxLength={200} />
@@ -164,6 +173,12 @@ export function KubernetesGrantForm({ assets, catalog, initialGrant, busy, canSu
       <Form.Item name="action_ids" label="允许采集的证据"><Checkbox.Group options={available.map((item) => ({
         value: item.id, label: item.label,
       }))} /></Form.Item>
+      <Form.Item name="node_text" hidden={!needsNodes} label="允许的节点名"
+        extra="节点为集群级资源，需单独授予指定节点的 get 权限。"
+        validateStatus={needsNodes && !validNodes ? 'error' : undefined}
+        help={needsNodes && !validNodes ? '请填写 1 至 4 个不重复的节点名，用英文逗号分隔' : undefined}>
+        <Input aria-label="允许的节点名" autoComplete="off" maxLength={1024} placeholder="east-1.lab, east-2.lab" />
+      </Form.Item>
       <Form.Item name="token" label="ServiceAccount Token"
         validateStatus={tokenValue && !validToken(tokenValue, values) ? 'error' : undefined}
         help={tokenValue && !validToken(tokenValue, values) ? '需使用所填专用 SA 的 JWT，且有效期覆盖授权有效期' : undefined}

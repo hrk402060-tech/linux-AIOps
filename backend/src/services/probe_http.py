@@ -1,12 +1,53 @@
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import time
+from concurrent.futures import ThreadPoolExecutor
 from threading import BoundedSemaphore, Timer
 from urllib.parse import urlsplit
 
 _connections = BoundedSemaphore(4)
+_queries = BoundedSemaphore(4)
+_resolver = ThreadPoolExecutor(max_workers=4, thread_name_prefix="probe-resolver")
+_label = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+class DnsUnavailable(ValueError):
+    """The approved asset had no observable DNS response this time."""
+
+
+def _lookup(host: str) -> set[str]:
+    try:
+        records = socket.getaddrinfo(host + ".", None, type=socket.SOCK_STREAM)
+        return {str(ipaddress.ip_address(record[4][0])) for record in records}
+    finally:
+        _queries.release()
+
+
+def _resolve(host: str) -> set[str]:
+    if not _queries.acquire(blocking=False):
+        raise DnsUnavailable("域名解析繁忙，请稍后重试")
+    try:
+        return _resolver.submit(_lookup, host).result(timeout=2)
+    except (OSError, ValueError) as exc:
+        raise DnsUnavailable("域名解析失败或超时") from exc
+
+
+def _match(host: str, approved: str) -> None:
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        parts = host.split(".")
+        if (len(host) > 253 or len(parts) < 2 or not parts[-1][0:1].isalpha()
+                or any(not _label.fullmatch(label) for label in parts)):
+            raise ValueError("请输入有效的完整业务域名或资产 IP") from None
+        if _resolve(host) != {approved}:
+            raise ValueError("域名必须仅解析到此资产的批准 IP")
+    else:
+        if str(literal) != approved:
+            raise ValueError("Destination must match the selected linked asset IP")
 
 
 class BudgetHTTPSConnection(http.client.HTTPSConnection):
@@ -40,15 +81,15 @@ def _platform_addresses() -> set[str]:
 def validate_url(url: str, asset_host: str, allowed_cidrs: str = "") -> str:
     try:
         parsed = urlsplit(url)
-        address = ipaddress.ip_address(parsed.hostname or "")
-        approved = ipaddress.ip_address(asset_host)
+        address = ipaddress.ip_address(asset_host)
         port = parsed.port
     except ValueError as exc:
-        raise ValueError("Probe destination must be the selected asset's literal IP address") from exc
+        raise ValueError("拨测须绑定有效的资产 IP 和端口") from exc
     if parsed.scheme not in {"http", "https"} or parsed.username is not None or parsed.password is not None:
         raise ValueError("Only HTTP(S) URLs without credentials are allowed")
-    if address != approved:
-        raise ValueError("Destination must match the selected linked asset IP")
+    if (not parsed.hostname or parsed.netloc.endswith(":") or "%" in parsed.netloc or "%" in asset_host
+            or any(char in url for char in "?#\\") or not url.isascii() or not url.isprintable() or " " in url):
+        raise ValueError("URL 须使用标准地址和路径，不允许查询参数、锚点或空白")
     if not any(address in network for network in approved_networks(allowed_cidrs)):
         raise ValueError("Destination is not in the server-approved probe allowlist")
     if str(address) in _platform_addresses():
@@ -57,18 +98,17 @@ def validate_url(url: str, asset_host: str, allowed_cidrs: str = "") -> str:
         raise ValueError("Loopback, metadata, link-local and multicast destinations are forbidden")
     if address.version == 6 and address.ipv4_mapped is not None:
         raise ValueError("IPv4-mapped IPv6 destinations are forbidden")
-    if parsed.query or parsed.fragment or "\\" in url or any(ord(char) < 33 for char in url):
-        raise ValueError("Query strings, fragments, whitespace and backslashes are forbidden")
     if port is not None and not 1 <= port <= 65535:
         raise ValueError("Invalid destination port")
-    return url
+    _match(parsed.hostname, str(address))
+    return str(address)
 
 
-def check_http(url: str, method: str, expected_status: int, timeout: int) -> dict[str, object]:
+def check_http(url: str, method: str, expected_status: int, timeout: int, address: str | None = None) -> dict[str, object]:
     if not _connections.acquire(blocking=False):
         raise ValueError("Probe concurrency limit reached; retry later")
     try:
-        return _check_http(url, method, expected_status, timeout)
+        return _check_http(url, method, expected_status, timeout, address)
     finally:
         _connections.release()
 
@@ -82,17 +122,21 @@ def _expire_connection(connection: http.client.HTTPConnection) -> None:
             return  # A concurrent normal close already ended the connection.
 
 
-def _check_http(url: str, method: str, expected_status: int, timeout: int) -> dict[str, object]:
+def _check_http(url: str, method: str, expected_status: int, timeout: int, address: str | None) -> dict[str, object]:
     parsed = urlsplit(url)
     started = time.monotonic()
     connection: http.client.HTTPConnection | None = None
     deadline: Timer | None = None
     try:
         host = parsed.hostname or ""
+        pinned = str(ipaddress.ip_address(address or host))
         if parsed.scheme == "https":
             connection = BudgetHTTPSConnection(host, port=parsed.port, timeout=timeout, context=ssl.create_default_context())
         else:
             connection = http.client.HTTPConnection(host, port=parsed.port, timeout=timeout)
+        if address:
+            # Keep the URL authority for Host and TLS; never resolve it again at connect time.
+            connection._create_connection = lambda pair, *args: socket.create_connection((pinned, pair[1]), *args)
         connection.connect()
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:

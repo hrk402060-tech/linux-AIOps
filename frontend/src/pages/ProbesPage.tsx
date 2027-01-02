@@ -1,7 +1,7 @@
 import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Empty, Form, Input, InputNumber, Modal, Select, Skeleton, Space, Table, Tag, Tooltip, message } from 'antd';
-import { History, Play, Plus, RefreshCw, Settings2 } from 'lucide-react';
+import { Clock3, History, Play, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import type { AuthUser } from '../api/auth';
 import { canAccessPage, permissionScope } from '../utils/pageAccess';
 import { getCmdbTree } from '../api/cmdb';
@@ -10,10 +10,12 @@ import { probeListSummary, type ProbeRow, type ResultSummary } from '../api/prob
 import { usePageState, useResource } from '../hooks/useResource';
 import { usePagedResource } from '../hooks/usePagedResource';
 import { ResourceFailure } from '../components/ResourceFailure';
+import { ProbeScheduleEditor, ScheduleCell } from './ProbeSchedule';
 
 type HistoryTarget = Pick<HttpProbe, 'id' | 'name'>;
 
-const errorLabels: Record<string, string> = { timeout: '超时', tls_error: 'TLS 校验失败', connection_error: '连接失败', http_status_mismatch: 'HTTP 状态不符合预期' };
+const errorLabels: Record<string, string> = { timeout: '超时', tls_error: 'TLS 校验失败', connection_error: '连接失败',
+  dns_unavailable: '域名解析失败或超时', http_status_mismatch: 'HTTP 状态不符合预期' };
 const currentLabels = {
   healthy: { text: '通过', color: 'green' }, failed: { text: '失败', color: 'red' },
   stale: { text: '已过期', color: 'gold' }, disabled: { text: '已停用' },
@@ -61,8 +63,11 @@ function ProbeHistory({ target, scope }: { target: HistoryTarget; scope: string 
         { title: '时间', dataIndex: 'checked_at', render: time, width: 180 }, { title: '结论', render: (_, item) => resultTag(item), width: 120 },
         { title: '实际 / 预期', render: (_, item) => `${item.http_status ?? '-'} / ${item.expected_status}`, width: 120 },
         { title: '耗时', dataIndex: 'latency_ms', render: (value: number | null) => value === null ? '—' : `${value}ms`, width: 90 },
-        { title: '操作人', dataIndex: 'operator_username', width: 120 },
-        { title: '证据', render: (_, item) => <div style={{ overflowWrap: 'anywhere' }}>{item.method} {item.url}<div>trace: {item.trace_id}</div><div>service: {item.service_id} · asset: {item.asset_id}</div></div>, width: 260 },
+        { title: '操作人', width: 120, render: (_, item) => <div>{item.operator_username}
+          {item.config_snapshot?.trigger === 'schedule' && <div><Tag>定时</Tag></div>}</div> },
+        { title: '证据', render: (_, item) => <div style={{ overflowWrap: 'anywhere' }}>{item.method} {item.url}
+          {item.config_snapshot?.address && <div>资产 IP：{item.config_snapshot.address}</div>}
+          <div>trace: {item.trace_id}</div><div>service: {item.service_id} · asset: {item.asset_id}</div></div>, width: 260 },
       ]} />}
   </>;
 }
@@ -90,6 +95,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
   const [policyError, setPolicyError] = useState('');
   const policyRequest = useRef(0);
   const [busy, setBusy] = useState<string>();
+  const [editor, setEditor] = useState<{ row: ProbeRow; scope: string }>();
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -123,9 +129,10 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
   }, [currentUser.id, currentUser.role, readOnly]);
   useEffect(() => {
     if (selection && selection.scope !== scope) setSelection(undefined);
+    if (editor && (denied || readOnly || !isAdmin || editor.scope !== scope)) setEditor(undefined);
     if (!denied) return;
     setSelection(undefined); setOpen(false); setPolicyOpen(false);
-  }, [denied, scope, selection]);
+  }, [denied, scope, selection, editor, readOnly, isAdmin]);
   const canProbe = policyReady && !policyLoading && cidrs.length > 0;
   const savePolicy = async () => {
     if (!isAdmin || !policyReady || policyLoading || policySaving) return;
@@ -165,14 +172,21 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     <ResourceFailure title="服务目录" {...catalog} retained={!!catalog.data} />
     <ResourceFailure title="拨测目标" {...list} error={denied ? new Error('无权查看拨测数据') : list.error} retained={!!list.data} />
     {list.loading && <Skeleton active aria-label="正在读取拨测目标" />}
-    {list.data ? <div className="table-frame probes-table-frame"><Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1210 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
+    {list.data ? <div className="table-frame probes-table-frame"><Table<ProbeRow> rowKey="id" dataSource={list.data.items} scroll={{ x: 1450 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无拨测目标" /> }} pagination={{ current: page, pageSize: 10, total: list.data.total, showSizeChanger: false, onChange: setPage }} columns={[
       { title: '目标 / 服务', width: 200, render: (_, item: ProbeRow) => <div><strong>{item.name}</strong><div>{item.service_name} · {item.asset_name}</div></div> },
       { title: '地址', dataIndex: 'url', width: 300, render: (value: string) => <span style={{ overflowWrap: 'anywhere' }}>{value}</span> },
       { title: '规则', width: 110, render: (_, item) => `${item.method} → ${item.expected_status}` },
       { title: '当前状态', width: 130, render: (_, item) => currentTag(item) },
       { title: '最近一次执行结果', width: 160, render: (_, item) => historicalResult(item.latest_result) },
       { title: '执行时间', width: 170, render: (_, item) => item.latest_result ? time(item.latest_result.checked_at) : '—' },
-      { title: '操作', width: 170, render: (_, item) => <Space><Tooltip title="人工检查"><Button aria-label={`检查 ${item.name}`} icon={<Play size={15} />} loading={busy === item.id} disabled={readOnly || !canProbe || !item.enabled || Boolean(busy)} onClick={() => void run(item)} /></Tooltip><Tooltip title="检查历史"><Button aria-label={`历史 ${item.name}`} icon={<History size={15} />} onClick={() => void readHistory(item)} /></Tooltip><Button size="small" disabled={readOnly || Boolean(busy)} onClick={() => void toggle(item)}>{item.enabled ? '停用' : '启用'}</Button></Space> },
+      { title: '检查计划', width: 190, render: (_, item) => <ScheduleCell plan={item.schedule} /> },
+      { title: '操作', width: 210, render: (_, item) => <Space>
+        <Tooltip title="人工检查"><Button aria-label={`检查 ${item.name}`} icon={<Play size={15} />} loading={busy === item.id} disabled={readOnly || !canProbe || !item.enabled || Boolean(busy)} onClick={() => void run(item)} /></Tooltip>
+        <Tooltip title="检查历史"><Button aria-label={`历史 ${item.name}`} icon={<History size={15} />} onClick={() => void readHistory(item)} /></Tooltip>
+        {isAdmin && !readOnly && !denied && <Tooltip title="定时拨测"><Button aria-label={`定时 ${item.name}`}
+          disabled={Boolean(busy) || !item.enabled} icon={<Clock3 size={15} />} onClick={() => setEditor({ row: item, scope })} /></Tooltip>}
+        <Button size="small" disabled={readOnly || Boolean(busy)} onClick={() => void toggle(item)}>{item.enabled ? '停用' : '启用'}</Button>
+      </Space> },
     ]} /></div> : null}
     <Modal title="新增拨测目标" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
       <Form form={form} layout="vertical" initialValues={{ method: 'HEAD', expected_status: 200, timeout_seconds: 5 }} onFinish={(payload) => void save(payload)}>
@@ -180,7 +194,7 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
         <Form.Item name="service_id" label="目录服务" rules={[{ required: true }]}><Select options={services.map((item) => ({ value: item.id, label: `${item.name} · ${item.code}` }))} onChange={() => form.setFieldsValue({ asset_id: undefined, api_id: null })} /></Form.Item>
         <Form.Item name="asset_id" label="承载服务器" rules={[{ required: true }]}><Select options={(service?.assets ?? []).filter((item) => item.status === 'active').map((item) => ({ value: item.asset_id, label: `${item.asset_name} · ${item.asset_host}` }))} /></Form.Item>
         <Form.Item name="api_id" label="关联 API"><Select allowClear options={(service?.apis ?? []).filter((item) => item.lifecycle_status === 'active' && ['GET', 'HEAD'].includes(item.http_method)).map((item) => ({ value: item.id, label: `${item.name} · ${item.http_method} ${item.path}` }))} onChange={(value) => { const api = service?.apis.find((item) => item.id === value); if (api) form.setFieldValue('method', api.http_method); }} /></Form.Item>
-        <Form.Item name="url" label="完整 URL（IP 必须与服务器一致，路径与关联 API 一致）" rules={[{ required: true }]}><Input placeholder="http://192.0.2.40:8080/health" maxLength={1000} /></Form.Item>
+        <Form.Item name="url" label="完整 URL（IP 或仅解析到承载服务器的域名）" rules={[{ required: true }]}><Input placeholder="https://orders.example.org/health" maxLength={1000} /></Form.Item>
         <Form.Item name="method" label="方法"><Select options={[{ value: 'HEAD' }, { value: 'GET' }]} /></Form.Item>
         <Space><Form.Item name="expected_status" label="预期 HTTP 状态" rules={[{ required: true }]}><InputNumber min={200} max={599} /></Form.Item><Form.Item name="timeout_seconds" label="超时（秒）" rules={[{ required: true }]}><InputNumber min={1} max={5} /></Form.Item></Space>
         <Button htmlType="submit" type="primary" loading={saving} disabled={readOnly || !canProbe}>保存目标</Button>
@@ -189,6 +203,9 @@ export function ProbesPage({ currentUser, initialServiceId, initialProbe, onBack
     <Modal title="拨测批准网段" open={isAdmin && policyOpen && policyReady} onCancel={() => setPolicyOpen(false)} onOk={() => void savePolicy()} okText="保存配置" cancelText="取消" confirmLoading={policySaving} okButtonProps={{ disabled: !isAdmin || !policyReady || policyLoading }} destroyOnHidden>
       <Input.TextArea aria-label="批准网段" value={policyText} onChange={(event) => setPolicyText(event.target.value.replace(/,/g, '\n'))} rows={5} placeholder="192.0.2.0/24&#10;198.51.100.10/32" />
     </Modal>
+    {editor && editor.scope === scope && isAdmin && !readOnly && !denied &&
+      <ProbeScheduleEditor row={editor.row} canEnable={canProbe && editor.row.enabled}
+        close={() => setEditor(active => active === editor ? undefined : active)} />}
     <Drawer title="检查历史" open={Boolean(historyTarget)} width={800} onClose={() => setSelection(undefined)} destroyOnHidden>
       {historyTarget && <ProbeHistory target={historyTarget} scope={scope} />}
     </Drawer>

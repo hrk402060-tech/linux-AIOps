@@ -86,6 +86,8 @@ function OperatorCommands() {
     <section aria-label="Linux 受控执行">
       <p>整集群恢复：从已核准的原始冷备启动隔离的 libvirt 集群，核验节点、卷和工作负载。</p>
       <p>在线多卷迁移：源端运行时预复制，停写后追平并复核所有卷，再启动目标业务。需预留停写窗口。</p>
+      <p>自动接管（takeover）：隔离恢复回执、独立写入栅栏、主备业务入口和数据检查点必须匹配。</p>
+      <p>不停机迁移（atomic）：限已接入同一事务目录的协作式对象卷，普通文件卷仍需维护窗口。</p>
       <p>在 Linux 运维机的项目根目录执行。按 docs/continuity-run.md 准备清册路径、独立摘要和批次编号。</p>
       {commands.map(([label, command]) => <div key={label}>
         <strong>{label}</strong>

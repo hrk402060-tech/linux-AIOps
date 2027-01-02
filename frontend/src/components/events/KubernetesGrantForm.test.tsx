@@ -14,7 +14,7 @@ const asset = { id: 'asset-1', name: 'cluster-1', host: '192.0.2.10', lifecycle_
 const sshCredential: NonNullable<Asset['credential']> = {
   id: 'credential-1', name: 'SSH login', username: 'root', credential_type: 'password',
 };
-const catalog = ['pods', 'workloads', 'events'].map((id) => ({
+const catalog = ['pods', 'workloads', 'events', 'nodes'].map((id) => ({
   id: `kubernetes.${id}`, label: `Kubernetes ${id}`, domain: 'kubernetes', available: true,
   read_only: true, required_permission: 'kubernetes:observe', status: 'available',
 }));
@@ -49,6 +49,21 @@ function confirm(dialog: ReturnType<typeof within>) {
 afterEach(() => { vi.clearAllMocks(); });
 
 describe('KubernetesGrantForm', () => {
+  it('restricts cluster-scoped reads to the explicitly selected nodes', async () => {
+    const { dialog, onSubmit } = show();
+    confirm(dialog);
+    const submit = dialog.getByRole('button', { name: '保存只读授权' });
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Kubernetes nodes' }));
+    const field = await dialog.findByLabelText('允许的节点名');
+    fireEvent.change(field, { target: { value: '*' } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'east-1.lab, east-2' } });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      node_names: ['east-1.lab', 'east-2'], namespaces: ['apps'],
+    })));
+  });
   it('includes enabled SSH assets in cluster mapping choices while excluding disabled and archived assets', async () => {
     const { dialog } = show(null, asset, [
       { ...asset, id: 'ssh-id', name: 'SSH ID asset', credential_id: 'credential-1' },

@@ -9,6 +9,7 @@ import { formatPlatformDateTime } from '../utils/platformPreferences';
 import { ExecutionDispatch } from './ExecutionDispatch';
 
 const failures: Record<string, string> = {
+  business_unhealthy: '业务健康检查失败', batch_stale: '业务回执超时', batch_failed: '业务批次失败',
   unavailable: '目标不可用', not_configured: '本机未配置', changed: '文件发生变化', not_active: '服务未运行',
   lease_exhausted: '领取次数已达上限', permission_revoked: '派发账号权限失效', node_disabled: '节点已停用',
   digest_mismatch: '归档摘要不匹配', queue_timeout: '任务超时', timeout: '本机检查超时', execution_failed: '检查失败',
@@ -16,6 +17,8 @@ const failures: Record<string, string> = {
 const label = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$/;
 
 function resultText(job: RunnerJob) {
+  if (job.kind === 'business' && job.result) return `HTTP ${job.result.http_status} · ${job.result.latency_ms} ms`;
+  if (job.kind === 'batch' && job.result) return `${failures[job.error ?? ''] ?? '成功'} · ${job.result.age_seconds} 秒前`;
   if (job.error) return failures[job.error] ?? '未通过';
   if (!job.result) return '—';
   const data = job.result;

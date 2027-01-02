@@ -9,7 +9,7 @@ from collections.abc import Callable
 from threading import Timer
 from urllib.parse import urlencode
 
-from src.schemas.kubernetes_grant import endpoint_target as validate_endpoint_target
+from src.schemas.kubernetes_grant import endpoint_target as validate_endpoint_target, valid_node
 
 TOTAL_SECONDS = 40
 REQUEST_SECONDS = 5
@@ -102,6 +102,14 @@ class KubernetesTransport:
         prefix = '/api/v1' if resource in {'pods', 'events'} else '/apis/apps/v1'
         query = {'limit': str(limit), **({'continue': continuation} if continuation else {})}
         path = f'{prefix}/namespaces/{namespace}/{resource}?' + urlencode(query)
+        return self._get(path)
+
+    def node(self, name: str) -> dict[str, object]:
+        if not valid_node(name):
+            raise KubernetesTransportError('invalid_action')
+        return self._get('/api/v1/nodes/' + name)
+
+    def _get(self, path: str) -> dict[str, object]:
         request_deadline = min(self.deadline, time.monotonic() + REQUEST_SECONDS)
         connection = http.client.HTTPSConnection(self.host, self.port, context=self.context,
             timeout=self._timeout(request_deadline))

@@ -35,7 +35,7 @@ ACTIONS = (
     ObservationAction("linux.processes", "linux", "Resource-consuming processes", "ps -eo pid,comm,%cpu,%mem --sort=-%cpu | head -n 15", "ssh:observe"),
     ObservationAction("docker.containers", "docker", "Container state", None, "docker:restricted_api"),
     ObservationAction("docker.resources", "docker", "Container resource sample", None, "docker:restricted_api"),
-    ObservationAction("kubernetes.nodes", "kubernetes", "Node readiness", None, "k8s:scoped_rbac", available=False),
+    ObservationAction("kubernetes.nodes", "kubernetes", "Node readiness", None, "k8s:scoped_rbac"),
     ObservationAction("kubernetes.pods", "kubernetes", "Pod readiness", None, "k8s:scoped_rbac"),
     ObservationAction("kubernetes.workloads", "kubernetes", "Workload readiness", None, "k8s:scoped_rbac"),
     ObservationAction("kubernetes.events", "kubernetes", "Namespaced event summary", None, "k8s:scoped_rbac"),

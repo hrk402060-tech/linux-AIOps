@@ -227,7 +227,7 @@ export default function App() {
         : contentPage === 'system' ? <SystemStatusPage />
         : contentPage === 'user-authorization' ? <SystemPage currentUser={currentUser} onLogout={() => void signOut()} onRecoveryCodes={showRecoveryCodes} usersOnly />
         : contentPage === 'user-security' ? <UserSecurityPage onLogout={() => void signOut()} onRecoveryCodes={showRecoveryCodes} />
-        : contentPage === 'patches' ? <PatchesPage />
+        : contentPage === 'patches' ? <PatchesPage canFleet={currentUser.role === 'admin'} />
         : contentPage === 'automation' ? <AutomationPage onNavigate={navigate} currentUser={currentUser} />
         : contentPage === 'audit-log' ? <AuditLogPage />
         : isSecurityCheckPage(contentPage) ? <SecurityChecksPage activeKey={contentPage} onNavigate={navigate} currentUser={currentUser} />

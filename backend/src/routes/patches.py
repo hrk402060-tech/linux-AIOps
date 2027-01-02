@@ -9,12 +9,14 @@ from src.database import get_session
 from src.auth import AuthPrincipal, authenticated_operator, require_admin, require_system_admin
 from src.models.asset import Asset
 from src.models.vulnerability import VulnerabilityCase, VulnerabilityFinding
+from src.routes.patch_fleets import router as fleet_router
 from src.services import vulnerabilities as vulnerability_service
 from src.services.version_safety import compare_obvious_versions
 from src.services import asset_access, patch_batch_targets, patch_batches, patch_execution, patch_history
 from src.schemas.vulnerability import VulnerabilityDispositionUpdate
 
 router = APIRouter(prefix="/patches", tags=["patches"])
+router.include_router(fleet_router)
 
 
 class PatchApprovalRequest(BaseModel):

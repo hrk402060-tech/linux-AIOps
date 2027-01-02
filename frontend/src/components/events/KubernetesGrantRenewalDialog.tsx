@@ -48,9 +48,11 @@ export function KubernetesGrantRenewalDialog({ grant, busy, canSubmit, error, on
       <dl className="grant-summary">
         <dt>服务器</dt><dd><strong>{grant.asset_name}</strong> <span>{config?.endpoint}</span></dd>
         <dt>专用身份</dt><dd>{config?.service_account_namespace} / {config?.service_account_name}</dd>
-        <dt>命名空间</dt><dd>{config?.namespaces.join('、')}</dd>
+        {!!config?.namespaces.length && <><dt>命名空间</dt><dd>{config.namespaces.join('、')}</dd></>}
+        {!!config?.node_names?.length && <><dt>节点</dt><dd>{config.node_names.join('、')}</dd></>}
         <dt>原授权范围</dt><dd>{grant.action_ids.map((id) => ({
           'kubernetes.pods': 'Pod', 'kubernetes.events': '事件', 'kubernetes.workloads': '工作负载',
+          'kubernetes.nodes': '节点就绪与压力',
         } as Record<string, string>)[id] ?? id).join('、')}</dd>
         <dt>原有效期</dt><dd>{formatPlatformDateTime(grant.expires_at)}</dd>
       </dl>

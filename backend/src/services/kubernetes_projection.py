@@ -87,6 +87,75 @@ def _reason(value: object) -> str:
     return value if isinstance(value, str) and value in REASONS else 'Other'
 
 
+def project_node(document: dict[str, object], name: str) -> dict[str, object]:
+    _bounded_shape(document)
+    item = _mapping(document)
+    metadata = _mapping(item.get('metadata'))
+    if (item.get('kind') != 'Node' or item.get('apiVersion') != 'v1' or metadata.get('name') != name
+            or 'namespace' in metadata or metadata.get('deletionTimestamp') is not None):
+        _invalid()
+    raw = _mapping(item.get('status')).get('conditions')
+    cordoned = _mapping(item.get('spec', {})).get('unschedulable', False)
+    if type(cordoned) is not bool or not isinstance(raw, list) or len(raw) > 32:
+        _invalid()
+    states: dict[str, str] = {}
+    for entry in raw:
+        condition = _mapping(entry)
+        kind, status = condition.get('type'), condition.get('status')
+        if not isinstance(kind, str):
+            _invalid()
+        if kind not in {'Ready', 'MemoryPressure', 'DiskPressure', 'PIDPressure', 'NetworkUnavailable'}:
+            continue
+        if kind in states or not isinstance(status, str) or status not in {'True', 'False', 'Unknown'}:
+            _invalid()
+        states[kind] = status
+    if 'Ready' not in states:
+        _invalid()
+    issues = [key for key, value in states.items() if key != 'Ready' and value != 'False']
+    if states['Ready'] != 'True':
+        issues.insert(0, '未就绪' if states['Ready'] == 'False' else '就绪状态未知')
+    if cordoned:
+        issues.append('禁止调度')
+    return {'kind': 'Node', 'name': name, 'states': states, 'unschedulable': cordoned, 'reason': '、'.join(issues)}
+
+
+def evidence_priority(row: dict[str, object]) -> int:
+    if row['kind'] == 'Node':
+        return 3 if row['reason'] else 0
+    if row['kind'] == 'Event':
+        return 2 if row.get('type') == 'Warning' else 0
+    if row['kind'] == 'Pod':
+        phase = row.get('phase')
+        if phase in ('Failed', 'Unknown'):
+            return 3
+        if phase == 'Pending' or (phase == 'Running' and (
+            _below(row, 'ready_containers', 'container_count')
+            or _condition_matches(row, ('Ready', 'ContainersReady'), ('False', 'Unknown'))
+        )):
+            return 2
+        return 1 if phase == 'Running' and row.get('restarts') else 0
+    if (any(row.get(field) for field in ('unavailableReplicas', 'numberUnavailable'))
+        or _below(row, 'readyReplicas', 'replicas')
+        or _below(row, 'numberReady', 'desiredNumberScheduled')
+        or _condition_matches(row, ('Available', 'Progressing'), ('False', 'Unknown'))
+        or _condition_matches(row, ('ReplicaFailure',), ('True',))):
+        return 2
+    return 0
+
+
+def _below(row: dict[str, object], ready: str, expected: str) -> bool:
+    # Kubernetes omits zero ready counts for some workload kinds.
+    return _count(row.get(ready, 0)) < _count(row.get(expected, 0))
+
+
+def _condition_matches(row: dict[str, object], types: tuple[str, ...], states: tuple[str, ...]) -> bool:
+    conditions = row.get('conditions')
+    return isinstance(conditions, list) and any(
+        isinstance(condition, dict) and condition.get('type') in types and condition.get('status') in states
+        for condition in conditions
+    )
+
+
 def _conditions(value: object) -> list[dict[str, str]]:
     if not isinstance(value, list) or len(value) > 32:
         _invalid()
